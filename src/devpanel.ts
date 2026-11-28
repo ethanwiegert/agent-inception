@@ -1,6 +1,9 @@
 import type { LinkState } from "./agentlink.ts";
 import {
+  bdi,
+  bidiIsolate,
   formatDateTime,
+  isRtlPack,
   type MessageKey,
   onLocaleChange,
   populateLanguageSelect,
@@ -128,6 +131,7 @@ const css = `
 .ai-panel-bar .dot.off{background:#e07b67}
 .ai-panel-bar .chev{flex:none;opacity:.75;transition:transform .15s}
 .ai-panel.closed .chev{transform:rotate(-90deg)}
+[dir="rtl"] .ai-panel.closed .chev{transform:rotate(90deg)}
 .ai-panel-bar:focus-visible{outline:2px solid #b8df90;outline-offset:-2px}
 .ai-panel-body{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;overflow:auto;
   padding:2px 14px 12px;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
@@ -412,8 +416,13 @@ export function createDevPanel(on: DevHandlers) {
         }
         // World and villager names are text, never HTML.
         label.textContent = t("panel.slotLabel", { slot: w.slot + 1, name: w.name, day: w.day });
+        const villagersText = w.villagers.length
+          ? (isRtlPack()
+            ? w.villagers.map((v) => bidiIsolate(v)).join("، ")
+            : w.villagers.join(", "))
+          : t("panel.slotNobody");
         label.title = t("panel.slotSeed", { seed: w.seed }) +
-          (w.villagers.length ? ` · ${w.villagers.join(", ")}` : ` · ${t("panel.slotNobody")}`) +
+          ` · ${villagersText}` +
           (w.savedAt ? ` · ${t("panel.slotSaved", { date: formatDateTime(w.savedAt) })}` : "");
         const smallBtn = (text: string, title: string, f: () => void) => {
           const b = button(text, f);
@@ -474,7 +483,11 @@ export function createDevPanel(on: DevHandlers) {
         }),
         // Villagers' names go in as text, never HTML.
         ...names.map((n) =>
-          Object.assign(document.createElement("option"), { value: n, textContent: n })
+          Object.assign(document.createElement("option"), {
+            value: n,
+            textContent: n,
+            dir: "auto",
+          })
         ),
       );
       wishFor.value = names.includes(was) ? was : "";
@@ -483,6 +496,7 @@ export function createDevPanel(on: DevHandlers) {
       boardVersion = s.boardVersion;
       const openCount = s.board.filter((w) => !w.done).length;
       board.head.textContent = t("panel.boardHead", { open: openCount, max: BOARD_LIMITS.open });
+      const arrow = isRtlPack() ? " ← " : " → ";
       wishes.replaceChildren(
         ...[...s.board].reverse().map((w) => {
           const el = document.createElement("div");
@@ -493,11 +507,15 @@ export function createDevPanel(on: DevHandlers) {
           x.setAttribute("aria-label", t("panel.wishUnpin"));
           x.classList.add("small");
           x.style.cssText = "float:inline-end;margin-inline-start:4px";
-          // Spectators' and villagers' words are text, never HTML.
-          head.textContent = `#${w.id}${w.for ? ` → ${w.for}` : ""}${
-            w.done ? ` ✓ ${w.done.by}` : ""
-          }: ${w.text}`;
-          head.prepend(x);
+          // Spectators' and villagers' words are text nodes, isolated with `<bdi>` for BiDi safety.
+          head.append(
+            x,
+            bdi(`#${w.id}`, "ltr"),
+            ...(w.for ? [arrow, bdi(w.for)] : []),
+            ...(w.done ? [" ✓ ", bdi(w.done.by)] : []),
+            ": ",
+            bdi(w.text),
+          );
           el.append(head);
           w.replies.forEach((r, i) => {
             const line = document.createElement("div");
@@ -508,14 +526,13 @@ export function createDevPanel(on: DevHandlers) {
             hide.setAttribute("aria-label", hide.title);
             hide.classList.add("small");
             hide.style.cssText = "float:inline-end;margin-inline-start:4px";
-            line.textContent = `${r.by}: ${r.text}`;
-            line.prepend(hide);
+            line.append(hide, bdi(r.by), ": ", bdi(r.text));
             el.append(line);
           });
           if (w.done?.note) {
             const line = document.createElement("div");
             line.style.cssText = "padding-inline-start:10px;color:#a9c48b";
-            line.textContent = `${w.done.by}: ${w.done.note}`;
+            line.append(bdi(w.done.by), ": ", bdi(w.done.note));
             el.append(line);
           }
           return el;
@@ -556,7 +573,8 @@ export function createDevPanel(on: DevHandlers) {
         errands.replaceChildren(
           ...(life ? v.errands : []).map((errand) => {
             const el = document.createElement("div");
-            // Errands can name villagers' Designs: text, never HTML.
+            // Errands can name villagers' Designs: text, never HTML; `dir="auto"` handles English in RTL.
+            el.dir = "auto";
             el.textContent = el.title = errand;
             el.style.cssText = "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" +
               "opacity:.85";
@@ -568,24 +586,27 @@ export function createDevPanel(on: DevHandlers) {
     // Each villager's needs, to the nearest tenth, so the buttons don't rebuild every tick.
     const needs = new Map((s.village?.needs ?? []).map(([id, f, r]) => [id, [f, r]]));
     const tenth = (val: number) => Math.round(val * 10) * 10;
-    const label = (a: { id: number; name: string }) => {
+    const labelKey = (a: { id: number; name: string }) => {
       const need = needs.get(a.id);
       return need && life ? `${a.name} ${tenth(need[0])}·${tenth(need[1])}` : a.name;
     };
-    const key = JSON.stringify([s.agents.map(label), s.following]);
+    const key = JSON.stringify([s.agents.map(labelKey), s.following]);
     if (key !== agentsKey) {
       agentsKey = key;
       agents.body.replaceChildren(
         ...(s.agents.length
           ? s.agents.map((a) => {
-            const b = button(label(a), () => {
+            const b = button("", () => {
               on.follow(s.following === a.id ? null : a.id);
               // On a phone, get the sheet out of the way of the villager being followed.
               if (small.matches && s.following !== a.id) setOpen(false, false);
             });
             const need = needs.get(a.id);
             if (need && life) {
+              b.append(bdi(a.name), " ", bdi(`${tenth(need[0])}·${tenth(need[1])}`, "ltr"));
               b.title = t("panel.needsTitle", { fed: tenth(need[0]), rested: tenth(need[1]) });
+            } else {
+              b.append(bdi(a.name));
             }
             mark(b, s.following === a.id);
             return b;
@@ -632,7 +653,12 @@ export function createDevPanel(on: DevHandlers) {
       );
       if (!catalog.body.childElementCount) catalog.body.append(line(t("panel.catalogEmpty")));
     }
-    stats.textContent = s.stats.join("  ·  ");
+    const statNodes: (HTMLElement | string)[] = [];
+    s.stats.forEach((item, i) => {
+      if (i > 0) statNodes.push("  ·  ");
+      statNodes.push(bdi(item));
+    });
+    stats.replaceChildren(...statNodes);
   };
 
   const applyStaticLocale = () => {
