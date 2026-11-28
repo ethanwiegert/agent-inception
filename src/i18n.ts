@@ -355,12 +355,46 @@ export function onLocaleChange(cb: (state: LocaleState) => void): () => void {
   return () => listeners.delete(cb);
 }
 
+const FSI = "\u2068";
+const PDI = "\u2069";
+/** Unbalanced directional overrides/isolates stripped from dynamic values before isolation. */
+const BIDI_CONTROL_RE = /[\u202A-\u202E\u2066-\u2069]/g;
+/** Copy-pasteable agent prompts stay pure printable text (no invisible Unicode isolate controls). */
+const RAW_COPY_KEYS = new Set<MessageKey>(["connect.agentPrompt", "connect.agentCloudHook"]);
+
+/**
+ * Wrap a dynamic value (e.g. an English villager/world name or number) in Unicode First-Strong
+ * Isolate (`FSI` … `PDI`) so it never reorders adjacent RTL text or leaks directional overrides.
+ */
+export function bidiIsolate(value: string | number): string {
+  const clean = String(value).replace(BIDI_CONTROL_RE, "");
+  return `${FSI}${clean}${PDI}`;
+}
+
+/** Create a `<bdi>` element (safe text-only DOM node) to isolate mixed-direction inline text. */
+export function bdi(text: string | number, dir: "auto" | "ltr" | "rtl" = "auto"): HTMLElement {
+  const el = document.createElement("bdi");
+  if (dir !== "auto") el.dir = dir;
+  el.textContent = String(text);
+  return el;
+}
+
+/** Whether the resolved UI pack for `locale` renders right-to-left. */
+export function isRtlPack(locale = state.uiLocale): boolean {
+  const pack = packs.get(locale) ?? packs.get(matchLocale([locale]) ?? "en") ?? packs.get("en")!;
+  return pack.dir === "rtl";
+}
+
 /** Single-pass `{key}` interpolation (substituted values are never re-parsed). */
-function interpolate(template: string, params?: Params): string {
+function interpolate(template: string, params?: Params, isolate = false): string {
   if (!params) return template;
   return template.replace(
     /\{(\w+)\}/g,
-    (match, key) => Object.prototype.hasOwnProperty.call(params, key) ? String(params[key]) : match,
+    (match, key) => {
+      if (!Object.prototype.hasOwnProperty.call(params, key)) return match;
+      const raw = params[key];
+      return isolate ? bidiIsolate(raw) : String(raw);
+    },
   );
 }
 
@@ -368,7 +402,8 @@ function interpolate(template: string, params?: Params): string {
 export function t(key: MessageKey, params?: Params, locale = state.uiLocale): string {
   const pack = packs.get(locale) ?? packs.get(matchLocale([locale]) ?? "en") ?? packs.get("en")!;
   const template = pack.messages[key] ?? packs.get("en")!.messages[key];
-  return interpolate(template, params);
+  const isolate = pack.dir === "rtl" && !RAW_COPY_KEYS.has(key);
+  return interpolate(template, params, isolate);
 }
 
 /** Plural-aware helper using native `Intl.PluralRules`. */

@@ -8,6 +8,7 @@ import type { LinkState } from "./agentlink.ts";
 import {
   agentCloudHook,
   agentPrompt,
+  bdi,
   type MessageKey,
   onLocaleChange,
   populateLanguageSelect,
@@ -108,13 +109,14 @@ const CHAT_STEPS: Record<
   },
 };
 
-/** Text with **bold** runs, built as nodes (never HTML). */
+/** Text with **bold** runs, built as nodes (never HTML). `dir="auto"` isolates LTR menu paths in RTL. */
 const rich = (text: string) => {
   const span = document.createElement("span");
   text.split("**").forEach((part, i) => {
     if (!part) return;
     if (i % 2) {
       const b = document.createElement("b");
+      b.dir = "auto";
       b.textContent = part;
       span.append(b);
     } else span.append(part);
@@ -403,7 +405,7 @@ export function createConnectCard(
     refresh = () => {
       if (!root) return;
       const i = info();
-      title.textContent = `agent-inception · ${i.worldName}`;
+      title.replaceChildren(bdi("agent-inception", "ltr"), " · ", bdi(i.worldName));
       for (const r of rows) r.set();
       // Not .hidden: small is display:block here, which beats the attribute.
       localWarn.style.display = current === "code" || reachableFromCloud(i.agentUrl) ? "none" : "";

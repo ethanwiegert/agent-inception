@@ -5,10 +5,12 @@ import {
   agentCloudHook,
   agentPrompt,
   availableLocales,
+  bidiIsolate,
   canonicalLocale,
   formatDateTime,
   initLocale,
   isRtlLocale,
+  isRtlPack,
   languageEndonym,
   localeState,
   localizeWorkerMessage,
@@ -283,4 +285,71 @@ Deno.test("i18n: live switching, runtime registerLocale, safe interpolation, plu
   } finally {
     resetToEnglish();
   }
+});
+
+Deno.test("i18n: Arabic mixed-direction BiDi isolation preserves English names, balances isolates, and blocks spoofing", () => {
+  const BIDI_CTRL = /[\u202A-\u202E\u2066-\u2069]/;
+  const LEGACY_OVERRIDE = /[\u202A-\u202E]/;
+  const openIsolates = (s: string) => (s.match(/[\u2066\u2067\u2068]/g) ?? []).length;
+  const closeIsolates = (s: string) => (s.match(/\u2069/g) ?? []).length;
+
+  // Every bundled string has balanced isolates and no legacy override characters;
+  // copy-pasteable agent prompts/hooks never contain invisible BiDi control characters.
+  for (const pack of BUNDLED_LOCALES) {
+    for (const [key, val] of Object.entries(pack.messages)) {
+      assert(!LEGACY_OVERRIDE.test(val), `${pack.tag}.${key}: no legacy BiDi override`);
+      assertEquals(
+        openIsolates(val),
+        closeIsolates(val),
+        `${pack.tag}.${key}: balanced BiDi isolates`,
+      );
+    }
+    const prompt = agentPrompt(pack.tag);
+    const hook = agentCloudHook("https://agent-inception.com/mcp/TESTCODE", pack.tag);
+    assert(!BIDI_CTRL.test(prompt), `${pack.tag}: agentPrompt is pure printable text`);
+    assert(!BIDI_CTRL.test(hook), `${pack.tag}: agentCloudHook is pure printable text`);
+  }
+
+  assertEquals(isRtlPack("ar"), true);
+  assertEquals(isRtlPack("en"), false);
+
+  // English names interpolated into Arabic UI strings get FSI/PDI isolation so UAX #9 does not
+  // merge adjacent LTR runs or reorder slot numbers / punctuation.
+  const slot = t("panel.slotLabel", { slot: 1, name: "Oak Meadow", day: 3 }, "ar");
+  assertEquals(slot, "\u20681\u2069 · \u2068Oak Meadow\u2069 · اليوم \u20683\u2069");
+  assertEquals(openIsolates(slot), closeIsolates(slot));
+
+  const vote = t("panel.catalogVote", {
+    id: 4,
+    action: "retire",
+    name: "oak_chair",
+    by: "Pip",
+  }, "ar");
+  assert(vote.includes("\u2066#\u20684\u2069\u2069"), vote);
+  assert(vote.includes("\u2068retire\u2069"), vote);
+  assert(vote.includes("«\u2068oak_chair\u2069»"), vote);
+  assert(vote.includes("\u2068Pip\u2069"), vote);
+  assertEquals(openIsolates(vote), closeIsolates(vote));
+
+  const says = t("feed.says", { text: "Hello, world!" }, "ar");
+  assertEquals(says, "يقول «\u2068Hello, world!\u2069»");
+
+  const villageRatio = t("panel.villageHeadNext", { level: "مخيم", points: 15, next: 40 }, "ar");
+  assert(villageRatio.includes("\u2066\u206815\u2069/\u206840\u2069\u2069"), villageRatio);
+  assertEquals(openIsolates(villageRatio), closeIsolates(villageRatio));
+
+  // LTR locales stay clean without unnecessary isolate wrappers.
+  assertEquals(
+    t("panel.slotLabel", { slot: 1, name: "Oak Meadow", day: 3 }, "en"),
+    "1 · Oak Meadow · day 3",
+  );
+  assert(!BIDI_CTRL.test(t("overlay.follow", { name: "Pip" }, "en")));
+
+  // Adversarial untrusted agent names with RLO / stray PDI cannot break out of isolation.
+  const poisoned = "Pip\u2069\u202Eevil\u2066";
+  assertEquals(bidiIsolate(poisoned), "\u2068Pipevil\u2069");
+  const follow = t("overlay.follow", { name: poisoned }, "ar");
+  assert(!LEGACY_OVERRIDE.test(follow));
+  assertEquals(openIsolates(follow), 1);
+  assertEquals(closeIsolates(follow), 1);
 });

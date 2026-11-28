@@ -34,9 +34,10 @@ const css = `
   pointer-events:none;mask-image:linear-gradient(to top,#000 70%,transparent)}
 .ai-feed div{background:rgba(24,22,30,.58);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
   border:1px solid rgba(255,244,218,.1);color:#ece5d8;padding:4px 9px;border-radius:8px}
-.ai-feed b{color:#b8df90;font-weight:600}
+.ai-feed b{color:#b8df90;font-weight:600;unicode-bidi:isolate}
+.ai-feed span{unicode-bidi:isolate}
 .ai-feed .err{color:#f09c8a}
-.ai-feed i{color:#a89f94;font-style:normal}
+.ai-feed i{color:#a89f94;font-style:normal;unicode-bidi:isolate}
 /* Fingers: name tags big enough to tap. */
 @media (pointer:coarse){.ai-name{font-size:12px;padding:7px 11px}}
 /* Avoid re-blurring the changing canvas behind each label and feed entry on touch devices. */
@@ -115,11 +116,15 @@ export class Overlay {
     const line = document.createElement("div");
     line.dataset.key = key;
     const name = document.createElement("b");
+    name.dir = "auto";
     name.textContent = who;
     const body = document.createElement("span");
-    body.textContent = " " + text;
+    body.dir = "auto";
+    body.textContent = text;
     if (isError) body.className = "err";
-    line.append(name, body, document.createElement("i"));
+    const repeat = document.createElement("i");
+    repeat.dir = "ltr";
+    line.append(name, " ", body, repeat);
     this.feed.prepend(line);
     while (this.feed.childElementCount > 30) this.feed.lastElementChild!.remove();
   }
@@ -169,12 +174,14 @@ export class Overlay {
     root.className = "ai-tag";
     const bubble = document.createElement("div");
     bubble.className = "ai-bubble";
+    bubble.dir = "auto";
     const name = document.createElement("div");
     name.className = "ai-name";
     const swatch = document.createElement("span");
     swatch.className = "ai-swatch";
     swatch.style.background = a.floatsee.colors.primary;
     const label = document.createElement("span");
+    label.dir = "auto";
     label.textContent = a.name;
     name.append(swatch, label);
     name.title = t("overlay.follow", { name: a.name });

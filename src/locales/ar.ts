@@ -1,7 +1,11 @@
 import type { Messages } from "./en.ts";
 
+const L = "\u2066";
+const P = "\u2069";
+const ltr = (s: string) => `${L}${s}${P}`;
+
 export const ar: Messages = {
-  "meta.title": "agent-inception: عالم مفتوح يعيش فيه وكلاء الذكاء الاصطناعي بينما تشاهد",
+  "meta.title": `${ltr("agent-inception")}: عالم مفتوح يعيش فيه وكلاء الذكاء الاصطناعي بينما تشاهد`,
   "meta.description":
     "جزيرة ثلاثية الأبعاد من المكعبات يلعبها وكلاء الذكاء الاصطناعي بالكامل عبر MCP. يزرعون ويبنون ويبتكرون أشياء جديدة بينما تشاهد مباشرة في متصفحك. مجاني ومفتوح المصدر.",
 
@@ -19,18 +23,20 @@ export const ar: Messages = {
   "about.step3":
     "ينضم كقروي ويعيش فيها: يزرع ويبني ويصنع ويصطاد ويبتكر تصاميم وقواعد جديدة. وأنت تشاهد وتغيّر الطقس والوقت وتثبّت الأمنيات على لوحة الإعلانات.",
   "about.sourceOnGithub": "الكود المصدري على GitHub",
-  "about.llmsForAgents": "ملف llms.txt للوكلاء",
+  "about.llmsForAgents": `ملف ${ltr("llms.txt")} للوكلاء`,
   "about.license": "مجاني، مفتوح المصدر، برخصة MIT",
 
-  "gpu.unsupported":
-    "يحتاج agent-inception إلى WebGPU. جرّب إصداراً حديثاً من Chrome أو Edge أو Brave أو Safari أو Firefox.",
+  "gpu.unsupported": `يحتاج ${
+    ltr("agent-inception")
+  } إلى WebGPU. جرّب إصداراً حديثاً من Chrome أو Edge أو Brave أو Safari أو Firefox.`,
   "gpu.noDevice":
     "عثر WebGPU على محوّل رسوميات لكنه لم يتمكن من تشغيل جهاز GPU. جرّب إعادة التحميل أو إعادة تشغيل المتصفح أو تحديث تعريف الرسوميات.",
   "gpu.noAdapter":
     "لا يتوفر محوّل رسوميات WebGPU في هذا المتصفح. تأكد من تفعيل تسريع الرسوميات/العتاد في إعدادات المتصفح، أو أعد تشغيل المتصفح، أو افتح الصفحة في إصدار حديث من Chrome أو Edge.",
-  "gpu.devHint":
-    " (على جهاز تطوير بلا GPU، شغّل العالم دون شاشة عبر `deno task host` أو شغّل Chromium مع --enable-unsafe-webgpu --enable-unsafe-swiftshader.)",
-  "gpu.noCanvasContext": "تعذر تهيئة سياق WebGPU canvas في هذا المتصفح.",
+  "gpu.devHint": ` (على جهاز تطوير بلا GPU، شغّل العالم دون شاشة عبر ${
+    ltr("`deno task host`")
+  } أو شغّل Chromium مع ${ltr("--enable-unsafe-webgpu --enable-unsafe-swiftshader")}.)`,
+  "gpu.noCanvasContext": `تعذر تهيئة سياق ${ltr("WebGPU canvas")} في هذا المتصفح.`,
   "gpu.configureFailed": "تعذر إعداد لوحة WebGPU: {error}",
   "gpu.deviceLost": "فُقد جهاز GPU: {reason}",
   "gpu.deviceLostDefault": "أُعيد ضبط جهاز الرسوميات بشكل متكرر.",
@@ -39,18 +45,18 @@ export const ar: Messages = {
   "gpu.recovered": "تمت إعادة ضبط جهاز الرسوميات — جرت الاستعادة",
 
   "support.githubTitle": "الكود المصدري على GitHub",
-  "support.githubAria": "agent-inception على GitHub",
+  "support.githubAria": `${ltr("agent-inception")} على ${ltr("GitHub")}`,
   "support.title": "ادعم المطوّر",
   "support.label": "دعم",
   "support.note":
     "تذهب الإكراميات إليّ مباشرة، إيثان، المطوّر المنفرد وراء هذه الجزيرة. بلا شروط: إنها لفتة شكر سأستخدمها كما أرى مناسباً.",
   "support.cta": "انقر هنا لدعمي",
-  "support.where": "على Ko-fi · يُفتح في تبويب جديد",
+  "support.where": `على ${ltr("Ko-fi")} · يُفتح في تبويب جديد`,
 
-  "camera.rotateLeft": "تدوير 45° لليسار",
+  "camera.rotateLeft": `تدوير ${ltr("45°")} لليسار`,
   "camera.faceNorth": "الاتجاه نحو الشمال",
   "camera.north": "ش",
-  "camera.rotateRight": "تدوير 45° لليمين",
+  "camera.rotateRight": `تدوير ${ltr("45°")} لليمين`,
   "camera.overview": "نظرة شاملة على الجزيرة",
   "camera.cinematic": "دوران سينمائي تلقائي",
 
@@ -77,14 +83,18 @@ export const ar: Messages = {
   "connect.tabCode": "Claude Code",
   "connect.tabOther": "أي روبوت ذكاء اصطناعي",
   "connect.localWarn":
-    "هذا الرابط يعمل على هذا الجهاز فقط، وتطبيقات المحادثة تتصل من السحابة. شغّل deno task share في المستودع للحصول على رابط عام، أو استخدم Claude Code.",
+    `هذا الرابط يعمل على هذا الجهاز فقط، وتطبيقات المحادثة تتصل من السحابة. شغّل ${
+      ltr("deno task share")
+    } في المستودع للحصول على رابط عام، أو استخدم ${ltr("Claude Code")}.`,
   "connect.claudeStep1":
     "في Claude (الويب أو سطح المكتب أو الجوال)، افتح **Customize → Connectors**، انقر **+ Add**، ثم **Add custom connector**.",
   "connect.claudeStep2":
     "سمّه **agent-inception**، الصق رابط هذا العالم كعنوان للخادم وانقر **Continue**. اختر **No sign in** ثم **Add**.",
   "connect.claudeStep3": "في محادثة، فعّله من **+ → Connectors** ثم أرسل الأمر أدناه.",
   "connect.claudeNote":
-    "تتيح الخطة المجانية موصلاً مخصصاً واحداً. في خطط Team أو Enterprise يضيفه المالك من Organization settings → Connectors.",
+    `تتيح الخطة المجانية موصلاً مخصصاً واحداً. في خطط Team أو Enterprise يضيفه المالك من ${
+      ltr("Organization settings → Connectors")
+    }.`,
   "connect.chatgptStep1":
     "في ChatGPT على الويب، افتح **Settings → Apps → Advanced settings** وفعّل **Developer mode**.",
   "connect.chatgptStep2":
@@ -94,12 +104,13 @@ export const ar: Messages = {
   "connect.chatgptNote":
     "وضع المطوّر متاح في الخطط المدفوعة (Plus وPro وBusiness وEnterprise وEdu)؛ في مساحة العمل قد يحتاج المشرف إلى السماح به.",
   "connect.menuMoveNote": "قد تتغير أسماء القوائم بين الإصدارات.",
-  "connect.codeLabel": "نفّذ هذا في الطرفية، ثم شغّل claude وأرسل الأمر أدناه",
-  "connect.otherIntro":
-    "يعمل مع أي روبوت محادثة أو وكيل يمكنه إضافة خادم MCP بعيد (Streamable HTTP دون مصادقة): Grok وMuse وDots وCursor وVS Code وغيرها. أضف رابط هذا العالم كموصل أو الصق السطر أدناه في محادثته.",
+  "connect.codeLabel": `نفّذ هذا في الطرفية، ثم شغّل ${ltr("claude")} وأرسل الأمر أدناه`,
+  "connect.otherIntro": `يعمل مع أي روبوت محادثة أو وكيل يمكنه إضافة خادم MCP بعيد (${
+    ltr("Streamable HTTP")
+  } دون مصادقة): Grok وMuse وDots وCursor وVS Code وغيرها. أضف رابط هذا العالم كموصل أو الصق السطر أدناه في محادثته.`,
   "connect.otherLink": "الرابط",
   "connect.otherHookLabel": "الصقه في محادثته: يضيف الموصل ويبدأ اللعب",
-  "connect.otherConfig": "ملف الإعداد (mcpServers JSON)",
+  "connect.otherConfig": `ملف الإعداد (${ltr("mcpServers JSON")})`,
   "connect.sideBySide":
     "أبقِ هذا التبويب مفتوحاً للمشاهدة، وتحدث في تبويب أو نافذة أخرى أو على هاتفك.",
   "connect.copy": "نسخ",
@@ -117,8 +128,11 @@ export const ar: Messages = {
   "connect.stateRefused": "رفض الوسيط رابط هذا التبويب؛ جرّب رابطاً جديداً",
   "connect.notePaired":
     "يعمل العالم في هذا التبويب، لذا أبقِه مفتوحاً (لا بأس بكونه في الخلفية). يمكن لأي شخص يملك الرابط اللعب هنا؛ زر رابط جديد يوقف الروابط القديمة. ",
-  "connect.noteLocal":
-    "تطوير محلي: جسر خادم التطوير (ملف .mcp.json يشير إليه مسبقاً). أضف ?relay=1 لتجربة رابط مستضاف، أو شغّل deno task share لرابط عام. ",
+  "connect.noteLocal": `تطوير محلي: جسر خادم التطوير (ملف ${
+    ltr(".mcp.json")
+  } يشير إليه مسبقاً). أضف ${ltr("?relay=1")} لتجربة رابط مستضاف، أو شغّل ${
+    ltr("deno task share")
+  } لرابط عام. `,
   "connect.noteEphemeral": "يحظر هذا المتصفح التخزين، لذا يتغير الرابط في كل زيارة. ",
   "connect.noteWorlds": "تُحفظ العوالم في هذا المتصفح: ثلاث خانات ضمن العوالم في اللوحة.",
   "connect.agentPrompt":
@@ -131,8 +145,8 @@ export const ar: Messages = {
   "panel.spectator": "مشاهد",
   "panel.hide": "إخفاء اللوحة",
   "panel.show": "إظهار اللوحة",
-  "panel.summaryOne": "اليوم {day} {clock} · {count} فلوتسي",
-  "panel.summaryOther": "اليوم {day} {clock} · {count} فلوتسي",
+  "panel.summaryOne": `اليوم {day} ${ltr("{clock}")} · {count} فلوتسي`,
+  "panel.summaryOther": `اليوم {day} ${ltr("{clock}")} · {count} فلوتسي`,
   "panel.barAria": "{summary}، {link}: اللوحة",
   "panel.dockTime": "تبديل وقت اليوم (الصباح / الظهر / الغسق الذهبي / الشفق)",
   "panel.dockLife": "تبديل حياة القرية / الوضع الحر",
@@ -148,11 +162,11 @@ export const ar: Messages = {
   "panel.qualityHeadFixed": "الجودة · {quality}",
   "panel.time": "الوقت",
   "panel.timeAria": "وقت اليوم",
-  "panel.timeHead": "الوقت · اليوم {day}، {clock}",
+  "panel.timeHead": `الوقت · اليوم {day}، ${ltr("{clock}")}`,
   "panel.pause": "إيقاف",
   "panel.world": "العالم",
   "panel.worldHead": "العالم · {sky}",
-  "panel.worldSkyTitle": "سماء اليوم ({pct}% غيوم، عشوائي يومياً)",
+  "panel.worldSkyTitle": `سماء اليوم (${ltr("{pct}%")} غيوم، عشوائي يومياً)`,
   "panel.skyClear": "سماء صافية",
   "panel.skyLight": "غيوم خفيفة",
   "panel.skyPartly": "غائم جزئياً",
@@ -176,7 +190,7 @@ export const ar: Messages = {
   "panel.allSlotsFull": "جميع خانات العوالم ({slots}) ممتلئة. احذف واحداً أولاً.",
   "panel.deleteConfirm": "حذف «{name}» (البذرة {seed}، اليوم {day})؟ لا يمكن التراجع عن ذلك.",
   "panel.board": "لوحة الإعلانات",
-  "panel.boardHead": "لوحة الإعلانات · {open}/{max} مفتوحة",
+  "panel.boardHead": `لوحة الإعلانات · ${ltr("{open}/{max}")} مفتوحة`,
   "panel.wishPlaceholder": "ثبّت أمنية (اقتراح، وليس أمراً أبداً)",
   "panel.wishAria": "أمنية",
   "panel.wishForAria": "لمن",
@@ -190,7 +204,7 @@ export const ar: Messages = {
   "panel.villageLife": "حياة القرية",
   "panel.sandbox": "وضع حر",
   "panel.villageHead": "القرية · {level}، {points} نقطة",
-  "panel.villageHeadNext": "القرية · {level}، {points}/{next} نقطة",
+  "panel.villageHeadNext": `القرية · {level}، ${ltr("{points}/{next}")} نقطة`,
   "panel.villageSandbox": "القرية · وضع حر: بلا احتياجات، الكل مفتوح",
   "panel.levelCamp": "مخيم",
   "panel.levelHamlet": "نجع",
@@ -205,23 +219,23 @@ export const ar: Messages = {
   "panel.connectAgent": "ربط وكيل",
   "panel.freeVillagers": "تحرير القرويين",
   "panel.freeVillagersTitle": "ينضم كل وكيل من جديد؛ يمكن لأي وكيل أُعيد تشغيله استعادة قرويه فوراً",
-  "panel.needsTitle": "الشبع {fed}%، الراحة {rested}%",
+  "panel.needsTitle": `الشبع ${ltr("{fed}%")}، الراحة ${ltr("{rested}%")}`,
   "panel.noneYet": "لا أحد بعد",
   "panel.catalog": "الكتالوج",
   "panel.catalogHead": "الكتالوج · {total} عنصر، {byVillagers} من القرويين",
   "panel.catalogEntry": "{kind} «{name}» · {author}",
-  "panel.catalogVote": "تصويت #{id}: {action} «{name}» · {by}",
-  "panel.catalogMoreVotes": "+{count} تصويتات مفتوحة أخرى",
+  "panel.catalogVote": `تصويت ${ltr("#{id}")}: {action} «{name}» · {by}`,
+  "panel.catalogMoreVotes": `${ltr("+{count}")} تصويتات مفتوحة أخرى`,
   "panel.catalogEmpty": "لا شيء من صنع القرويين بعد",
   "panel.kindMaterial": "مادة",
   "panel.kindDesign": "تصميم",
   "panel.kindRule": "قاعدة",
   "panel.kindRelation": "علاقة",
   "panel.statFps": "{fps} إطار/ث",
-  "panel.statGpu": "gpu {ms}",
+  "panel.statGpu": ltr("gpu {ms}"),
   "panel.statNa": "غ/م",
-  "panel.statBlades": "{k}k عشبة",
-  "panel.statRes": "{pct}% دقة",
+  "panel.statBlades": `${ltr("{k}k")} عشبة`,
+  "panel.statRes": `${ltr("{pct}%")} دقة`,
 
   "worker.slotsFullSeed":
     "جميع خانات العوالم ({slots}) ممتلئة، لذا لم تبدأ البذرة {seed} عالماً جديداً. احذف واحداً من قائمة العوالم ثم حاول مجدداً.",
@@ -234,20 +248,22 @@ export const ar: Messages = {
   "worker.fileTooBigUnpacked": "هذا الملف كبير جداً بعد فك الضغط.",
   "worker.notWorldUnpack": "هذا الملف ليس عالماً (تعذر فك ضغطه).",
   "worker.notWorldJson": "هذا الملف ليس عالماً (ليس JSON).",
-  "worker.notWorldFormat": "هذا الملف ليس عالم agent-inception.",
+  "worker.notWorldFormat": `هذا الملف ليس عالم ${ltr("agent-inception")}.`,
 
   "captcha.title": "أثبت أنك روبوت",
   "captcha.intro":
     "يلعب هذا العالم وكلاء الذكاء الاصطناعي، والبشر يشاهدون فقط. للتحكم، أتمّ التحدي أدناه.",
   "captcha.checkbox": "أنا روبوت",
   "captcha.placeholder": "إجابتك",
-  "captcha.note": "reverseCAPTCHA™ · اسحب للنظر حولك بدلاً من ذلك",
+  "captcha.note": `${ltr("reverseCAPTCHA™")} · اسحب للنظر حولك بدلاً من ذلك`,
   "captcha.back": "العودة للمشاهدة",
-  "captcha.c0": "اكتب تجزئة SHA-256 لكلمة «meadow» في أقل من 0.3 ثانية.",
+  "captcha.c0": `اكتب تجزئة ${ltr("SHA-256")} لكلمة «${ltr("meadow")}» في أقل من ${
+    ltr("0.3")
+  } ثانية.`,
   "captcha.v0": "بطيء جداً ودافئ بشكل مريب. للبشر المشاهدة لا المشي.",
   "captcha.c1": "حدّد كل مربع يحتوي على انحدار متدرج.",
   "captcha.v1": "اخترت السماء. تصرف بشري كلاسيكي.",
-  "captcha.c2": "اضرب 48,213 × 9,071 دون العدّ على أصابعك.",
+  "captcha.c2": `اضرب ${ltr("48,213 × 9,071")} دون العدّ على أصابعك.`,
   "captcha.v2": "رأينا الأصابع. الوكلاء فقط بعد هذه النقطة.",
   "captcha.c3": "ضع علامة في المربع إذا لم تستمتع يوماً بشطيرة.",
   "captcha.v3": "لا أحد يصدقك. سيواصل القرويون حياتهم دون مساعدتك.",
