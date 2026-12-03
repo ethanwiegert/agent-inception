@@ -667,10 +667,39 @@ Decided in the build (M14):
 - **Render scale** adapts: two 2-second windows with most frames over 20 ms drop it 10% (to 50%),
   three with headroom (on time, GPU timer under 7 ms) raise it back; `?scale=` fixes it.
 
+## V1.1
+
+Planned on branch `v1.1` (~100 hours across 8 dependency-ordered features). Full execution playbook,
+constraints, and per-feature specs live in [`docs/v1.1/README.md`](v1.1/README.md):
+
+1. [`01-performance-scaling.md`](v1.1/01-performance-scaling.md) — GPU & sim performance foundation
+   (incremental `FieldMap`, windowed 3D `LightTexture`, greedy terrain meshing, far-shadow flora
+   culling, physics spatial hash + sleeping islands, headless `bench` harness).
+2. [`02-world-expansion-biomes.md`](v1.1/02-world-expansion-biomes.md) — `512×512×64` island with
+   cohesive biomes, tributaries, rare natural landmarks, terrain/water/flora graphical detail pass,
+   and `SAVE_VERSION` 4 → 5 migration preserving `256²` saves.
+3. [`03-living-weather-atmosphere.md`](v1.1/03-living-weather-atmosphere.md) — Deterministic
+   directional wind, gusts, roof-occluded GPU rain, water ripples, wet-surface sheen/puddles,
+   valley mist, Rule/audio hooks, and 12-locale UI controls.
+4. [`04-wildlife-detail-ecosystems.md`](v1.1/04-wildlife-detail-ecosystems.md) — Visual & animation
+   detail pass across existing fauna, fish, and world-anchored ambient life, plus 3 curated cozy
+   critters (songbirds, frogs, pollinator bees).
+5. [`05-alive-physics-swimming.md`](v1.1/05-alive-physics-swimming.md) — Dedicated wading/swimming
+   strokes with wakes & splashes, deterministic river/coastal currents, wave buoyancy, wind forces,
+   expanded grass pushers, `sail` / `spring` / `tether` Parts, and playful `toss`.
+6. [`06-boats-carts-riding.md`](v1.1/06-boats-carts-riding.md) — `seat` Part, worked-example boats
+   and wagons, `ride` / `steer` / `dismount` tools, reliable cargo riding, and wake/dust trails.
+7. [`07-living-villagers-moments.md`](v1.1/07-living-villagers-moments.md) — Expressive idle
+   Floatsee habits & emote bursts, multi-ingredient recipes, circular `terraform`, deeper
+   `catalog_find`, per-villager Rule cooldowns, and deterministic World Moments log.
+8. [`08-chronicle-postcard-studio.md`](v1.1/08-chronicle-postcard-studio.md) — Automatic Background
+   World Chronicle (IndexedDB) + one-click Social Share Studio (painterly vintage Postcard PNG and
+   zero-dep MP4/WebM timelapse & live clip exporter in 16:9, 1:1, and 9:16 presets).
+
 ## V2 (unordered)
 
-Water flow; shared worlds (server sim behind the relay); a global Catalog shared between worlds;
-agent-authored species; WebMCP; Firefox/Safari once their WebGPU is solid.
+Full fluid/block water flow; shared worlds (server sim behind the relay); a global Catalog shared
+between worlds; agent-authored species; WebMCP; Firefox/Safari once their WebGPU is solid.
 
 ## Catalog ideas from playtests
 

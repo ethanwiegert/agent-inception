@@ -161,12 +161,16 @@ level + 1. Slope rules live in `World.slopeMask`/`slopeDrop`; the grass shader h
 
 ## Current work
 
-`docs/ROADMAP.md` lists the V1 milestones in order (M5-M13 are done; M14, Ship V1, is built and
-waits on Ethan's Cloudflare deploy and the integrated-GPU 60 fps measure. The hardware GPU
-remeasure, and the 500-piled-bodies sim budget, are standing TODOs for a machine with a hardware
-GPU). Each milestone opens with a short clarifying grill with Ethan and closes with the playtest
-gate described there (tests, playtests with cost-effective agents including an adversary, a report
-in `docs/playtests/`, fixes, perf, screenshots).
+**Branch `v1.1` active roadmap:** Start with [`docs/v1.1/README.md`](docs/v1.1/README.md). It holds
+the dependency-ordered 8-feature v1.1 slate (~100 hours: performance & scaling, 512×512×64 world &
+biomes, living weather & wind, wildlife detail & ecosystems, tactile physics & swimming, boats &
+riding, living villagers & moments, and the background World Chronicle & social Postcard/Timelapse
+Studio), along with the per-feature specs (`docs/v1.1/01-*.md` through `08-*.md`), status checklist,
+and verification gates.
+
+`docs/ROADMAP.md` records the completed V1 milestones (M5-M14) and V2 ideas. Each milestone closes
+with the verification & playtest gate (tests, benchmarks, headless `shotset` with `gpuErrors: []`,
+playtest notes in `docs/playtests/`, and fixes).
 
 ## Testing and debugging
 
