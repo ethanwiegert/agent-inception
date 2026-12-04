@@ -280,7 +280,7 @@ export class Renderer {
       magFilter: "linear",
       minFilter: "linear",
     });
-    this.lightField = new LightTexture(device, world);
+    this.lightField = new LightTexture(device, world, options.lightweight ?? false);
     this.fieldmap = new FieldMap(device, world);
     this.materialTexture = createMaterialTexture(device);
     this.frameBindGroup = device.createBindGroup({
@@ -431,7 +431,11 @@ export class Renderer {
     fd[F.cameraPos + 3] = time;
     applyLook(fd, look, timeOfDay, scene.day, scene.weather);
     fd[F.extra + 2] = SEA_LEVEL;
-    this.lightField.update(scene.light);
+    this.lightField.update(scene.light, camera.target[0], camera.target[2]);
+    fd[F.lightOrigin] = this.lightField.originX;
+    fd[F.lightOrigin + 1] = this.lightField.originZ;
+    fd[F.lightOrigin + 2] = 1 / this.lightField.window;
+    fd[F.lightOrigin + 3] = 1 / this.lightField.window;
     fd[F.extra + 3] = scene.light?.lit ? 1 : 0;
     fd[F.weather + 2] = scene.tick - scene.cropsTick;
     const skipBloom = low || this.debug.has("bloom");
@@ -736,8 +740,8 @@ export class Renderer {
 
   /** Rough VRAM footprint of the big GPU allocations (world textures, terrain, grass, shadows). */
   private estimateVramMB(): number {
-    const w = this.world.sizeX, h = this.world.sizeY, d = this.world.sizeZ;
-    const light = Math.min(w, 256) * h * Math.min(d, 256) * 4;
+    const w = this.world.sizeX, d = this.world.sizeZ;
+    const light = this.lightField.bytes;
     const shadow = this.shadowSize * this.shadowSize * 2 * 4;
     const fieldmap = w * d * 2;
     const surface = w * d * 8;

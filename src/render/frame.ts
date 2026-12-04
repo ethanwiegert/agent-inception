@@ -31,7 +31,9 @@ export const F = {
   lookParams: 196,
   /** x quality tier (0 low, 1 medium, 2 high), y wide shadow on, z/w unused. */
   qualityParams: 200,
-  size: 116 + 16 * 4 + 16 + 8,
+  /** Light-field window: origin x, origin z, 1/width, 1/depth. */
+  lightOrigin: 204,
+  size: 116 + 16 * 4 + 16 + 12,
 } as const;
 
 export const frameWgsl = /* wgsl */ `
@@ -60,6 +62,7 @@ struct Frame {
   lightViewProj1: mat4x4f,
   lookParams: vec4f,
   qualityParams: vec4f,
+  lightOrigin: vec4f,
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 `;
@@ -218,8 +221,11 @@ fn selfLit(c: vec3f) -> vec3f {
 /** Lamplight reaching a surface at world with normal n: the field in the open cell in front of it. */
 fn lampLight(world: vec3f, n: vec3f) -> vec3f {
   if (frame.extra.w <= 0.0) { return vec3f(0.0); }
+  let p = world + n * 0.45;
+  let local = (p.xz - frame.lightOrigin.xy) * frame.lightOrigin.zw;
+  if (local.x < 0.0 || local.y < 0.0 || local.x >= 1.0 || local.y >= 1.0) { return vec3f(0.0); }
   let size = vec3f(textureDimensions(lightField));
-  let s = textureSampleLevel(lightField, lightSampler, (world + n * 0.45) / size, 0.0);
+  let s = textureSampleLevel(lightField, lightSampler, vec3f(local, clamp(p.y / size.y, 0.0, 1.0)), 0.0);
   let t = frame.cameraPos.w;
   let flicker = 1.0 + s.a * ((valueNoise(world.xz * 0.9 + vec2f(t * 6.0, t * 2.3)) - 0.5) * 0.7);
   // Eyes open up in the dark, but a lamp's pool of light shouldn't look like noon.
