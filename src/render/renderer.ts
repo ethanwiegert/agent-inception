@@ -385,7 +385,7 @@ export class Renderer {
       : (this.viewTargets = this.sceneTargets(this.viewTargets, out, depthEffects));
 
     this.terrain.setBlocks(scene.blocks);
-    this.stats.chunksRebuilt = this.terrain.update();
+    this.stats.chunksRebuilt = this.terrain.update(camera.target[0], camera.target[2]);
     this.stats.terrainQuads = this.terrain.totalQuads;
     this.surface.update();
     const fieldT = performance.now();

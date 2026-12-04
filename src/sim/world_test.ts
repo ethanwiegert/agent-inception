@@ -58,9 +58,9 @@ Deno.test("a lone block meshes to six quads with full AO", () => {
     assertEquals(verts[i] >>> 24, Block.Dirt);
     assertEquals((verts[i] >>> 22) & 3, 3);
   }
-  // A neighbour on top hides the top face of the lower block and the bottom face of the upper.
+  // A neighbour on top hides the two touching faces; the four walls merge into one quad each.
   w.set(4, 3, 4, Block.Dirt);
-  assertEquals(meshChunk(w, 0, 0).length, 10 * 4 * 2);
+  assertEquals(meshChunk(w, 0, 0).length, 6 * 4 * 2);
 });
 
 Deno.test("a pocket dug deep inside solid ground still meshes its inner walls", () => {

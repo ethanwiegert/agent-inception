@@ -481,10 +481,34 @@ export class TerrainRenderer {
     this.device.queue.writeBuffer(this.paletteBuffer, 0, this.palette);
   }
 
-  /** Remesh chunks whose world version moved. Returns how many were rebuilt. */
-  update(): number {
+  /** Set once the first full pass has built every stale chunk (world load). */
+  private warmedUp = false;
+
+  /**
+   * Remesh chunks whose world version moved. The first call builds everything (world
+   * load); later calls rebuild at most `maxChunks` nearest-to-camera chunks per frame,
+   * so a big terraform never stalls a frame. Returns how many were rebuilt.
+   */
+  update(cameraX = 0, cameraZ = 0, maxChunks = 4, budgetMs = 2): number {
     let rebuilt = 0;
+    const dirty: number[] = [];
     for (let i = 0; i < this.chunks.length; i++) {
+      if (this.chunks[i].version !== this.world.chunkVersion[i]) dirty.push(i);
+    }
+    if (this.warmedUp && dirty.length > 1) {
+      const cx = this.world.chunksX;
+      dirty.sort((a, b) => {
+        const ax = (a % cx) * CHUNK + CHUNK / 2 - cameraX,
+          az = Math.floor(a / cx) * CHUNK + CHUNK / 2 - cameraZ;
+        const bx = (b % cx) * CHUNK + CHUNK / 2 - cameraX,
+          bz = Math.floor(b / cx) * CHUNK + CHUNK / 2 - cameraZ;
+        return ax * ax + az * az - (bx * bx + bz * bz);
+      });
+    }
+    const t0 = performance.now();
+    for (const i of dirty) {
+      if (this.warmedUp && rebuilt >= maxChunks) break;
+      if (this.warmedUp && performance.now() - t0 >= budgetMs) break;
       const chunk = this.chunks[i];
       const version = this.world.chunkVersion[i];
       if (chunk.version === version) continue;
@@ -508,6 +532,7 @@ export class TerrainRenderer {
       }
       rebuilt++;
     }
+    if (!this.warmedUp) this.warmedUp = true;
     return rebuilt;
   }
 
