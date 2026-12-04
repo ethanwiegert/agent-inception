@@ -4,6 +4,8 @@ import type { Layouts } from "./renderer.ts";
 
 /** Blades the compact buffer can hold (32 bytes each). */
 export const MAX_BLADES = 900_000;
+/** Blades on lightweight (mobile/software) adapters — 18 MB less VRAM. */
+export const MAX_BLADES_LIGHT = 320_000;
 /** Wildflower blades held in a separate small buffer so opaque grass keeps hardware Early-Z. */
 const MAX_FLOWERS = 32_768;
 const WORKGROUP = 64;
@@ -19,11 +21,12 @@ const CANOPY_BUDGET = 600_000;
  *  2. Two indirect draws render the survivors: opaque 5-vertex strips (Early-Z enabled) for grass,
  *     and 8-vertex strips for the small fraction of nodding wildflowers.
  */
-const common = frameWgsl + lightingWgsl + slopeDropWgsl + grassWeightWgsl + /* wgsl */ `
+const makeCommon = (maxBlades: number) =>
+  frameWgsl + lightingWgsl + slopeDropWgsl + grassWeightWgsl + /* wgsl */ `
 const GRASS = 1u;
 const GRASS_SEGMENTS = 2u;
 const FLOWER_SEGMENTS = 3u;
-const MAX_BLADES = ${MAX_BLADES}u;
+const MAX_BLADES = ${maxBlades}u;
 const MAX_FLOWERS = ${MAX_FLOWERS}u;
 
 struct Blade {
@@ -36,7 +39,8 @@ struct Blade {
 };
 `;
 
-const cullShader = common + /* wgsl */ `
+const makeCullShader = (maxBlades: number) =>
+  makeCommon(maxBlades) + /* wgsl */ `
 struct DrawArgs { vertexCount: u32, instanceCount: atomic<u32>, firstVertex: u32, firstInstance: u32 };
 
 @group(1) @binding(0) var surface: texture_2d<u32>;
@@ -202,7 +206,8 @@ fn rand(seed: ptr<function, u32>) -> f32 {
 }
 `;
 
-const drawGrassShader = common + /* wgsl */ `
+const makeDrawGrassShader = (maxBlades: number) =>
+  makeCommon(maxBlades) + /* wgsl */ `
 @group(1) @binding(0) var<storage, read> blades: array<Blade>;
 
 struct Out {
@@ -285,7 +290,8 @@ struct Out {
 }
 `;
 
-const drawFlowerShader = common + /* wgsl */ `
+const makeDrawFlowerShader = (maxBlades: number) =>
+  makeCommon(maxBlades) + /* wgsl */ `
 @group(1) @binding(0) var<storage, read> blades: array<Blade>;
 
 struct Out {
@@ -385,9 +391,15 @@ export class GrassRenderer {
   private flowers: GPUBuffer;
   private static readonly ZERO = new Uint32Array([0]);
 
-  constructor(private device: GPUDevice, surface: SurfaceTexture, layouts: Layouts) {
+  constructor(
+    private device: GPUDevice,
+    surface: SurfaceTexture,
+    layouts: Layouts,
+    lightweight = false,
+  ) {
+    const maxBlades = lightweight ? MAX_BLADES_LIGHT : MAX_BLADES;
     const blades = this.blades = device.createBuffer({
-      size: MAX_BLADES * 32,
+      size: maxBlades * 32,
       usage: GPUBufferUsage.STORAGE,
     });
     const flowers = this.flowers = device.createBuffer({
@@ -429,7 +441,7 @@ export class GrassRenderer {
       label: "grass-cull",
       layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, cullLayout] }),
       compute: {
-        module: device.createShaderModule({ code: cullShader, label: "grass-cull" }),
+        module: device.createShaderModule({ code: makeCullShader(maxBlades), label: "grass-cull" }),
         entryPoint: "cull",
       },
     });
@@ -468,8 +480,8 @@ export class GrassRenderer {
         multisample: { count: layouts.samples },
       });
     };
-    this.drawPipeline = makeDraw(drawGrassShader, "grass");
-    this.flowerPipeline = makeDraw(drawFlowerShader, "grass-flowers");
+    this.drawPipeline = makeDraw(makeDrawGrassShader(maxBlades), "grass");
+    this.flowerPipeline = makeDraw(makeDrawFlowerShader(maxBlades), "grass-flowers");
   }
 
   /** Write the two GPU grid dimensions and bound the dispatch even for large imported worlds. */

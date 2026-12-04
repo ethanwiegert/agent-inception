@@ -18,7 +18,7 @@ import { FieldMap } from "./fieldmap.ts";
 import { buildAnimals, buildFish, defineFishModels, FaunaModels, type FishModel } from "./fauna.ts";
 import { anyGrowing, buildObjects, buildProps, CropLooks, FloraModels } from "./flora.ts";
 import { F } from "./frame.ts";
-import { GrassRenderer, MAX_BLADES } from "./grass.ts";
+import { GrassRenderer, MAX_BLADES, MAX_BLADES_LIGHT } from "./grass.ts";
 import { applyLook, type Look, type Weather } from "./look.ts";
 import { LightTexture } from "./lighttex.ts";
 import { InstanceBatch, MeshLibrary } from "./meshes.ts";
@@ -180,7 +180,7 @@ export class Renderer {
   private faunaModels: FaunaModels;
   private fishModels: FishModel[];
   /** Culled on the GPU twice: for the view (0) and for the shadow map (1). */
-  private flora = new ModelBatch(new InstanceBatch(), 0, 2);
+  private flora = new ModelBatch(new InstanceBatch(), 0, 3);
   private groundCover = new ModelBatch(new InstanceBatch(), 70, 1);
   private floraVersion = -1;
   private floraBuiltAt = 0;
@@ -201,10 +201,13 @@ export class Renderer {
   readonly life: LifeRenderer;
 
   private shadowSize: number;
+  /** Lightweight (mobile/software) tier: smaller buffers everywhere. */
+  private lightweightTier = false;
 
   constructor(private device: GPUDevice, private world: World, options: RendererOptions = {}) {
     const samples = options.lightweight ? 1 : 4;
     this.shadowSize = options.lightweight ? SHADOW_SIZE / 2 : SHADOW_SIZE;
+    this.lightweightTier = options.lightweight ?? false;
     // Grass culls in a compute pass and samples shadows there, so the frame group is visible everywhere.
     const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE;
     this.layouts = {
@@ -321,7 +324,12 @@ export class Renderer {
 
     this.surface = new SurfaceTexture(device, world);
     this.terrain = new TerrainRenderer(device, world, this.surface, this.layouts);
-    this.grass = new GrassRenderer(device, this.surface, this.layouts);
+    this.grass = new GrassRenderer(
+      device,
+      this.surface,
+      this.layouts,
+      options.lightweight ?? false,
+    );
     this.water = new WaterRenderer(device, this.surface, this.layouts, world.sizeY);
     this.sky = new SkyRenderer(device, this.layouts);
     this.post = new PostRenderer(device, this.layouts);
@@ -478,6 +486,20 @@ export class Renderer {
     // The GPU timer's start stamp goes on the frame's first pass, whatever it turns out to be
     // (cull compute today; the cloud slab once it exists); the end stays on the post pass.
     this.stampStarted = false;
+    // Cascade 1 decision, made before the cull pass: its flora cull only runs when it repaints.
+    let farWillDraw = false;
+    if (!low) {
+      const fm0 = fd.subarray(F.lightViewProj1, F.lightViewProj1 + 16);
+      let moved = false;
+      for (let i = 0; i < 16; i++) {
+        if (Math.abs(fm0[i] - this.farDrawn[i]) > 1e-5) moved = true;
+      }
+      this.farFrames++;
+      const cadence = this.quality === "medium" ? 4 : 2;
+      // Posed captures always get a fresh cascade; with debug=shadow it still runs so the layer clears.
+      farWillDraw = capture || !this.farEverDrawn || (moved && this.farFrames % cadence === 0) ||
+        this.debug.has("shadow");
+    }
     const lodDist = LOD_DISTANCES[this.quality];
     if (!this.debug.has("props")) {
       const cull = encoder.beginComputePass({
@@ -486,6 +508,7 @@ export class Renderer {
       });
       this.models.cull(cull, this.flora, 0, this.planes, camera.eye, lodDist);
       this.models.cull(cull, this.flora, 1, this.lightPlanes, camera.eye, 0);
+      if (farWillDraw) this.models.cull(cull, this.flora, 2, this.farLightPlanes, camera.eye, 0);
       this.models.cull(cull, this.groundCover, 0, this.planes, camera.eye, lodDist);
       cull.end();
     }
@@ -508,41 +531,27 @@ export class Renderer {
     }
     shadowPass.end();
 
-    // Cascade 1 is skipped on low quality and amortized on medium/high: it redraws only when
-    // its snapped matrix actually moved (sun turning or target leaving a texel).
-    if (!low) {
+    // Cascade 1 is skipped on low quality and amortized on medium/high; it repaints exactly
+    // when the pre-pass `farWillDraw` was set, so its flora cull matches this pass.
+    if (!low && farWillDraw) {
       const fm = fd.subarray(F.lightViewProj1, F.lightViewProj1 + 16);
-      let moved = false;
-      for (let i = 0; i < 16; i++) {
-        if (Math.abs(fm[i] - this.farDrawn[i]) > 1e-5) moved = true;
+      this.farDrawn.set(fm);
+      this.farEverDrawn = true;
+      const farPass = encoder.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: {
+          view: this.shadowFarView,
+          depthClearValue: 1,
+          depthLoadOp: "clear",
+          depthStoreOp: "store",
+        },
+      });
+      farPass.setBindGroup(0, this.farFrameBindGroup);
+      if (!this.debug.has("shadow")) {
+        this.terrain.drawShadow(farPass, this.farLightPlanes);
+        if (!this.debug.has("props")) this.models.drawShadow(farPass, this.flora, 2);
       }
-      this.farFrames++;
-      const cadence = this.quality === "medium" ? 4 : 2;
-      // Posed captures always get a fresh cascade — the amortized layer could belong to the
-      // previous frame's pose. With ?debug=shadow the pass still runs so the layer is cleared.
-      if (
-        capture || !this.farEverDrawn || moved && this.farFrames % cadence === 0 ||
-        this.debug.has("shadow")
-      ) {
-        this.farDrawn.set(fm);
-        this.farEverDrawn = true;
-        const farPass = encoder.beginRenderPass({
-          colorAttachments: [],
-          depthStencilAttachment: {
-            view: this.shadowFarView,
-            depthClearValue: 1,
-            depthLoadOp: "clear",
-            depthStoreOp: "store",
-          },
-        });
-        farPass.setBindGroup(0, this.farFrameBindGroup);
-        if (!this.debug.has("shadow")) {
-          this.terrain.drawShadow(farPass, this.farLightPlanes);
-          // Flora draws uncullled at its low mesh (view 2 doesn't exist, so drawWith draws all).
-          if (!this.debug.has("props")) this.models.drawShadow(farPass, this.flora, 2);
-        }
-        farPass.end();
-      }
+      farPass.end();
     }
     if (!this.debug.has("grass")) this.grass.cull(encoder, this.frameBindGroup, blades);
 
@@ -746,7 +755,7 @@ export class Renderer {
     const fieldmap = w * d * 2;
     const surface = w * d * 8;
     const terrain = this.terrain.totalQuads * 56;
-    const grass = (MAX_BLADES + 32768) * 32;
+    const grass = ((this.lightweightTier ? MAX_BLADES_LIGHT : MAX_BLADES) + 32768) * 32;
     return (light + shadow + fieldmap + surface + terrain + grass) / (1024 * 1024);
   }
 

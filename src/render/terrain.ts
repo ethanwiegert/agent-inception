@@ -386,6 +386,8 @@ export class TerrainRenderer {
       () => ({ buffer: null, quads: 0, version: 0 }),
     );
 
+    this.maxY = new Float32Array(this.chunks.length);
+    this.computeMaxY();
     const origins = new Float32Array(this.chunks.length * 4);
     for (let i = 0; i < this.chunks.length; i++) {
       origins[i * 4] = (i % world.chunksX) * CHUNK;
@@ -481,6 +483,40 @@ export class TerrainRenderer {
     this.device.queue.writeBuffer(this.paletteBuffer, 0, this.palette);
   }
 
+  /** Per-chunk top of the highest solid column + 1: a tight AABB for frustum culling. */
+  private maxY = new Float32Array(0);
+
+  private computeMaxY() {
+    const { world } = this;
+    const cx = world.chunksX;
+    for (let i = 0; i < this.chunks.length; i++) {
+      const ox = (i % cx) * CHUNK, oz = Math.floor(i / cx) * CHUNK;
+      let max = 0;
+      for (let z = oz; z < Math.min(world.sizeZ, oz + CHUNK); z++) {
+        for (let x = ox; x < Math.min(world.sizeX, ox + CHUNK); x++) {
+          const t = world.top[z * world.sizeX + x];
+          if (t + 1 > max) max = t + 1;
+        }
+      }
+      this.maxY[i] = max;
+    }
+  }
+
+  /** Refresh the tight AABB of one chunk after a remesh. */
+  private computeChunkMaxY(i: number) {
+    const { world } = this;
+    const cx = world.chunksX;
+    const ox = (i % cx) * CHUNK, oz = Math.floor(i / cx) * CHUNK;
+    let max = 0;
+    for (let z = oz; z < Math.min(world.sizeZ, oz + CHUNK); z++) {
+      for (let x = ox; x < Math.min(world.sizeX, ox + CHUNK); x++) {
+        const t = world.top[z * world.sizeX + x];
+        if (t + 1 > max) max = t + 1;
+      }
+    }
+    this.maxY[i] = max;
+  }
+
   /** Set once the first full pass has built every stale chunk (world load). */
   private warmedUp = false;
 
@@ -530,6 +566,7 @@ export class TerrainRenderer {
         this.device.queue.writeBuffer(chunk.buffer, 0, verts);
         this.ensureIndices(chunk.quads);
       }
+      this.computeChunkMaxY(i);
       rebuilt++;
     }
     if (!this.warmedUp) this.warmedUp = true;
@@ -553,12 +590,12 @@ export class TerrainRenderer {
   private drawChunks(pass: GPURenderPassEncoder, planes: Float32Array) {
     if (!this.indexBuffer) return;
     pass.setIndexBuffer(this.indexBuffer, "uint32");
-    const { chunksX } = this.world, h = this.world.sizeY;
+    const { chunksX } = this.world;
     for (let i = 0; i < this.chunks.length; i++) {
       const chunk = this.chunks[i];
       if (!chunk.buffer) continue;
       const x = (i % chunksX) * CHUNK, z = Math.floor(i / chunksX) * CHUNK;
-      if (!aabbVisible(planes, x, 0, z, x + CHUNK, h, z + CHUNK)) continue;
+      if (!aabbVisible(planes, x, 0, z, x + CHUNK, this.maxY[i], z + CHUNK)) continue;
       pass.setVertexBuffer(0, chunk.buffer);
       pass.drawIndexed(chunk.quads * 6, 1, 0, 0, i);
     }

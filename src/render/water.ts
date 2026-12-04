@@ -279,6 +279,8 @@ export class WaterRenderer {
   private ocean: GPURenderPipeline[] = [];
   private wet: GPUBuffer | null = null;
   private keys: Uint32Array;
+  /** Per chunk: highest water level (texel a), for tight frustum culling. */
+  private maxA = new Uint16Array(0);
   /** Per chunk: first entry and count in `wet`. */
   private first: Uint32Array;
   private counts: Uint32Array;
@@ -298,6 +300,7 @@ export class WaterRenderer {
     const chunks = this.chunksX * Math.ceil(height / CHUNK);
     this.first = new Uint32Array(chunks);
     this.counts = new Uint32Array(chunks);
+    this.maxA = new Uint16Array(chunks);
     const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
     this.layout = device.createBindGroupLayout({
       entries: [
@@ -358,13 +361,19 @@ export class WaterRenderer {
     for (let c = 0; c < this.counts.length; c++) {
       const x0 = (c % this.chunksX) * CHUNK, z0 = Math.floor(c / this.chunksX) * CHUNK;
       this.first[c] = n;
+      let maxA = 0;
       for (let z = z0; z < Math.min(height, z0 + CHUNK); z++) {
         for (let x = x0; x < Math.min(width, x0 + CHUNK); x++) {
           const key = z * width + x;
-          if (s.texels[key * 4 + 3] > 0) this.keys[n++] = key;
+          const a = s.texels[key * 4 + 3];
+          if (a > 0) {
+            this.keys[n++] = key;
+            if (a > maxA) maxA = a;
+          }
         }
       }
       this.counts[c] = n - this.first[c];
+      this.maxA[c] = maxA;
     }
     const bytes = Math.max(4, n * 4);
     if (!this.wet || this.wet.size < bytes) {
@@ -399,7 +408,7 @@ export class WaterRenderer {
       const n = this.counts[c];
       if (!n) continue;
       const x = (c % this.chunksX) * CHUNK, z = Math.floor(c / this.chunksX) * CHUNK;
-      if (!aabbVisible(planes, x, 0, z, x + CHUNK, this.worldHeight, z + CHUNK)) continue;
+      if (!aabbVisible(planes, x, 0, z, x + CHUNK, this.maxA[c], z + CHUNK)) continue;
       pass.draw(4, n, 0, this.first[c]);
     }
   }
