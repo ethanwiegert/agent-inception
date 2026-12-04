@@ -57,16 +57,16 @@ flowchart LR
   F7 --> F8["08 Chronicle, Postcards & Timelapse (~14h)"]
 ```
 
-| #  | Feature                                             | Spec                                                                   | Est. Effort | Depends On | Save Bump                     | Status     |
-| -- | --------------------------------------------------- | ---------------------------------------------------------------------- | ----------- | ---------- | ----------------------------- | ---------- |
-| 01 | Performance & Scaling Foundation (GPU + Sim)        | [`01-performance-scaling.md`](01-performance-scaling.md)               | ~14 h       | —          | None                          | `[ ]` Todo |
-| 02 | Expanded 512×512×64 World, Biomes & Visual Detail   | [`02-world-expansion-biomes.md`](02-world-expansion-biomes.md)         | ~14 h       | 01         | v4 → v5                       | `[ ]` Todo |
-| 03 | Living Weather, Directional Wind & Atmosphere       | [`03-living-weather-atmosphere.md`](03-living-weather-atmosphere.md)   | ~12 h       | 01, 02     | v5 → v6 (optional fields)     | `[ ]` Todo |
-| 04 | Living Ecosystems — Fauna Detail & Curated Critters | [`04-wildlife-detail-ecosystems.md`](04-wildlife-detail-ecosystems.md) | ~14 h       | 02, 03     | Compatible (defaulted)        | `[ ]` Todo |
-| 05 | Tactile World Physics — Swimming, Currents & Wind   | [`05-alive-physics-swimming.md`](05-alive-physics-swimming.md)         | ~14 h       | 01, 03, 04 | v6 → v7 (if Part/state added) | `[ ]` Todo |
-| 06 | Boats, Carts & Riding Across the Island             | [`06-boats-carts-riding.md`](06-boats-carts-riding.md)                 | ~12 h       | 05         | Compatible (defaulted)        | `[ ]` Todo |
-| 07 | Living Villagers, Expressive Habits & World Moments | [`07-living-villagers-moments.md`](07-living-villagers-moments.md)     | ~10 h       | 04, 06     | v7 → v8 (moments log)         | `[ ]` Todo |
-| 08 | Background World Chronicle & Social Share Studio    | [`08-chronicle-postcard-studio.md`](08-chronicle-postcard-studio.md)   | ~14 h       | 02, 07     | Separate IDB store            | `[ ]` Todo |
+| #  | Feature                                             | Spec                                                                   | Est. Effort | Depends On | Save Bump                     | Status                                                                         |
+| -- | --------------------------------------------------- | ---------------------------------------------------------------------- | ----------- | ---------- | ----------------------------- | ------------------------------------------------------------------------------ |
+| 01 | Performance & Scaling Foundation (GPU + Sim)        | [`01-performance-scaling.md`](01-performance-scaling.md)               | ~14 h       | —          | None                          | `[ ]` A–E done; F blocked on `physics_500_piled` (see [BLOCKERS](BLOCKERS.md)) |
+| 02 | Expanded 512×512×64 World, Biomes & Visual Detail   | [`02-world-expansion-biomes.md`](02-world-expansion-biomes.md)         | ~14 h       | 01         | v4 → v5                       | `[ ]` Todo                                                                     |
+| 03 | Living Weather, Directional Wind & Atmosphere       | [`03-living-weather-atmosphere.md`](03-living-weather-atmosphere.md)   | ~12 h       | 01, 02     | v5 → v6 (optional fields)     | `[ ]` Todo                                                                     |
+| 04 | Living Ecosystems — Fauna Detail & Curated Critters | [`04-wildlife-detail-ecosystems.md`](04-wildlife-detail-ecosystems.md) | ~14 h       | 02, 03     | Compatible (defaulted)        | `[ ]` Todo                                                                     |
+| 05 | Tactile World Physics — Swimming, Currents & Wind   | [`05-alive-physics-swimming.md`](05-alive-physics-swimming.md)         | ~14 h       | 01, 03, 04 | v6 → v7 (if Part/state added) | `[ ]` Todo                                                                     |
+| 06 | Boats, Carts & Riding Across the Island             | [`06-boats-carts-riding.md`](06-boats-carts-riding.md)                 | ~12 h       | 05         | Compatible (defaulted)        | `[ ]` Todo                                                                     |
+| 07 | Living Villagers, Expressive Habits & World Moments | [`07-living-villagers-moments.md`](07-living-villagers-moments.md)     | ~10 h       | 04, 06     | v7 → v8 (moments log)         | `[ ]` Todo                                                                     |
+| 08 | Background World Chronicle & Social Share Studio    | [`08-chronicle-postcard-studio.md`](08-chronicle-postcard-studio.md)   | ~14 h       | 02, 07     | Separate IDB store            | `[ ]` Todo                                                                     |
 
 **Total target budget:** ~104 hours (including tests, benchmarks, visual checks, and playtest
 gates).

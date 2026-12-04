@@ -126,6 +126,8 @@ export interface Shape {
   pointPart: Int16Array;
   /** Farthest any point or sphere reaches from the center of mass. */
   radius: number;
+  /** Half extents of the shape's own bounding box in the body frame. */
+  box: Float64Array;
   /** Built into its blocks, or anchored: it never moves. */
   fixed: boolean;
 }
@@ -410,6 +412,20 @@ export function compileShape(catalog: Catalog, d: DesignContent, piece = -1): Sh
     }
   }
   const [points, pointPart] = thin(pts, keep, owner);
+  const box = new Float64Array(3);
+  for (let i = 0; i < points.length; i += 3) {
+    for (let k = 0; k < 3; k++) {
+      const v = Math.abs(points[i + k]);
+      if (v > box[k]) box[k] = v;
+    }
+  }
+  for (const p of shapes) {
+    if (!p.r) continue;
+    for (let k = 0; k < 3; k++) {
+      const v = Math.abs(p.c[k]) + p.r;
+      if (v > box[k]) box[k] = v;
+    }
+  }
   return {
     mass,
     invMass: 1 / mass,
@@ -419,6 +435,7 @@ export function compileShape(catalog: Catalog, d: DesignContent, piece = -1): Sh
     points,
     pointPart,
     radius,
+    box,
     fixed: piece <= 0 && (!!d.blocks || !!d.anchored),
   };
 }
@@ -611,11 +628,17 @@ class Rt {
   pts = new Float64Array(0);
   partC = new Float64Array(0);
   partR = new Float64Array(0);
+  /** Half extents of the pose's world-aligned bounding box. */
+  ext = new Float64Array(3);
   /** Pose the world arrays were last computed for (sleeping bodies keep theirs). */
   posed = false;
   dynamic = false;
   /** Fastest approach to the ground or a resting body this tick, for landings. */
   impact = 0;
+  /** The island this piece belonged to after the last island pass (null until then). */
+  island: Rt | null = null;
+  /** True while listed in this.awake this step (dedupes the wake path). */
+  queued = false;
   /** Its place in the solver's arrays this step. */
   index = 0;
   /** The last step its group was settled in. */
@@ -626,6 +649,8 @@ class Rt {
 }
 
 const tmp = new Float64Array(9), tmp2 = new Float64Array(9);
+const tmpCenter = new Float64Array(9);
+const tmpApply = new Float64Array(9);
 
 /** Contacts, struct-of-arrays, grown as needed and reused every step. */
 class Contacts {
@@ -745,11 +770,13 @@ export class Physics {
   /** Where a body's center of mass is (its root piece's). */
   center(o: BodyState): Vec3 {
     const s = this.shape(o.design);
-    const R = quatMatrix(o.rot, tmp);
+    const R = quatMatrix(o.rot, tmpCenter);
     const c = s?.com ?? [0, 0, 0];
-    return [0, 1, 2].map((k) =>
-      o.pos[k] + R[k * 3] * c[0] + R[k * 3 + 1] * c[1] + R[k * 3 + 2] * c[2]
-    ) as Vec3;
+    return [
+      o.pos[0] + R[0] * c[0] + R[1] * c[1] + R[2] * c[2],
+      o.pos[1] + R[3] * c[0] + R[4] * c[1] + R[5] * c[2],
+      o.pos[2] + R[6] * c[0] + R[7] * c[1] + R[8] * c[2],
+    ];
   }
 
   /** Lowest point of a body turned `rot` as built, relative to its root's center of mass. */
@@ -774,8 +801,215 @@ export class Physics {
     return low;
   }
 
-  /** Wake an Object: every piece that can move. */
+  /** Broadphase cell size in blocks: bodies are binned into every cell their bounds reach. */
+  private static readonly CELL = 4;
+  private gridHead = new Int32Array(1 << 13);
+  private entBody = new Int32Array(1 << 13);
+  private entNext = new Int32Array(1 << 13);
+  private entCount = 0;
+  /** Candidate pairs, packed i * 2^24 + j, each emitted once by the canonical-cell rule. */
+  private pairs = new Float64Array(1 << 13);
+  private pairCount = 0;
+  /** Union-find scratch for the sleep islands, rebuilt each tick. */
+  private islandParent = new Int32Array(0);
+  private islandBins = new Map<number, BodyState[]>();
+
+  private cellHash(x: number, y: number, z: number): number {
+    const h = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) >>> 0;
+    return h & (this.gridHead.length - 1);
+  }
+
+  /** Bin every body into the grid, then collect the candidate pairs once per cell. */
+  private buildGrid() {
+    const all = this.all, C = Physics.CELL;
+    const head = this.gridHead;
+    head.fill(-1);
+    this.entCount = 0;
+    for (let i = 0; i < all.length; i++) {
+      const p = all[i].p, e = all[i].ext;
+      const x0 = Math.floor((p[0] - e[0]) / C), x1 = Math.floor((p[0] + e[0]) / C);
+      const y0 = Math.floor((p[1] - e[1]) / C), y1 = Math.floor((p[1] + e[1]) / C);
+      const z0 = Math.floor((p[2] - e[2]) / C), z1 = Math.floor((p[2] + e[2]) / C);
+      for (let z = z0; z <= z1; z++) {
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            if (this.entCount === this.entBody.length) this.growEntries();
+            const h = this.cellHash(x, y, z);
+            const n = this.entCount++;
+            this.entBody[n] = i;
+            this.entNext[n] = head[h];
+            head[h] = n;
+          }
+        }
+      }
+    }
+    this.pairCount = 0;
+    for (let i = 0; i < all.length; i++) {
+      const p = all[i].p, e = all[i].ext;
+      const x0 = Math.floor((p[0] - e[0]) / C), x1 = Math.floor((p[0] + e[0]) / C);
+      const y0 = Math.floor((p[1] - e[1]) / C), y1 = Math.floor((p[1] + e[1]) / C);
+      const z0 = Math.floor((p[2] - e[2]) / C), z1 = Math.floor((p[2] + e[2]) / C);
+      for (let z = z0; z <= z1; z++) {
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            for (let n = head[this.cellHash(x, y, z)]; n !== -1; n = this.entNext[n]) {
+              const j = this.entBody[n];
+              if (j <= i) continue;
+              const q = all[j].p, f = all[j].ext;
+              // Emit each pair only from the lowest cell both bodies share, so a pair that
+              // overlaps several cells is still tested once.
+              if (Math.max(x0, Math.floor((q[0] - f[0]) / C)) !== x) continue;
+              if (Math.max(y0, Math.floor((q[1] - f[1]) / C)) !== y) continue;
+              if (Math.max(z0, Math.floor((q[2] - f[2]) / C)) !== z) continue;
+              if (this.pairCount === this.pairs.length) {
+                const grown = new Float64Array(this.pairs.length * 2);
+                grown.set(this.pairs);
+                this.pairs = grown;
+              }
+              this.pairs[this.pairCount++] = i * 16777216 + j;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private growEntries() {
+    const b = new Int32Array(this.entBody.length * 2);
+    b.set(this.entBody);
+    this.entBody = b;
+    const n = new Int32Array(this.entNext.length * 2);
+    n.set(this.entNext);
+    this.entNext = n;
+  }
+
+  private findIsland(p: Int32Array, x: number): number {
+    let r = x;
+    while (p[r] !== r) r = p[r];
+    let y = x;
+    while (p[y] !== r) {
+      const next = p[y];
+      p[y] = r;
+      y = next;
+    }
+    return r;
+  }
+
+  private unionIsland(p: Int32Array, a: number, b: number) {
+    const ra = this.findIsland(p, a), rb = this.findIsland(p, b);
+    if (ra === rb) return;
+    if (ra < rb) p[rb] = ra;
+    else p[ra] = rb;
+  }
+
+  /**
+   * Group everything that touches into islands: pieces of one Object, plus any pieces the
+   * solver found touching. An island sleeps as one and wakes as one.
+   */
+  private computeIslands() {
+    const all = this.all, n = all.length;
+    if (this.islandParent.length < n) this.islandParent = new Int32Array(Math.max(16, n));
+    const p = this.islandParent;
+    for (let i = 0; i < n; i++) p[i] = i;
+    // Pieces of one Object were pushed consecutively by step().
+    for (let i = 1; i < n; i++) if (all[i].o === all[i - 1].o) this.unionIsland(p, i - 1, i);
+    const c = this.contacts;
+    for (let k = 0; k < c.n; k++) {
+      const a = this.ia[k], b = this.ib[k];
+      if (a >= 0 && b >= 0) this.unionIsland(p, a, b);
+    }
+    const bins = this.islandBins;
+    for (const arr of bins.values()) arr.length = 0;
+    for (let i = 0; i < n; i++) {
+      const rt = all[i];
+      if (rt.shape.fixed) {
+        rt.island = null;
+        continue;
+      }
+      const root = this.findIsland(p, i);
+      rt.island = all[root];
+      let arr = bins.get(root);
+      if (!arr) {
+        arr = [];
+        bins.set(root, arr);
+      }
+      const o = rt.o;
+      if (arr[arr.length - 1] !== o) arr.push(o);
+    }
+  }
+
+  /** An island sleeps only when every Object in it is still and no motor or limit is mid-move. */
+  private sleepIslands(dt: number) {
+    const need = SLEEP_TICKS * Math.max(1, Math.round(0.05 / dt));
+    for (const objs of this.islandBins.values()) {
+      if (!objs.length) continue;
+      let allStill = true;
+      for (const o of objs) {
+        if (o.asleep) continue;
+        if ((o.still ?? 0) < need || this.motorActive(o)) {
+          allStill = false;
+          break;
+        }
+      }
+      if (!allStill) continue;
+      for (const o of objs) {
+        if (o.asleep) continue;
+        o.asleep = true;
+        const a = this.assembly(o.design);
+        for (let k = 0; k < (a?.shapes.length ?? 0); k++) {
+          const rt = this.rts.get(o.id * 16 + k);
+          if (!rt || !rt.dynamic) continue;
+          rt.s.vel.fill(0);
+          rt.s.spin.fill(0);
+          rt.v.fill(0);
+          rt.w.fill(0);
+        }
+        delete o.mover;
+        delete o.quiet;
+        delete o.still;
+        delete o.air;
+      }
+    }
+  }
+
+  /** A motor still driving, or a joint short of its target: the island must stay awake. */
+  private motorActive(o: BodyState): boolean {
+    if (!o.joints) return false;
+    const defs = this.assembly(o.design)?.joints;
+    if (!defs) return false;
+    for (let i = 0; i < o.joints.length; i++) {
+      const j = o.joints[i];
+      if (j.on) return true;
+      const lim = defs[i]?.limits;
+      if (lim) {
+        const to = Math.max(lim[0], Math.min(lim[1], j.target ?? 0));
+        if (Math.abs((j.at ?? 0) - to) > 0.06) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Wake an Object and the rest of its sleep island: a pile comes up as one, never piecemeal. */
   wake(o: BodyState) {
+    const a = this.assembly(o.design);
+    if (!a?.movable || o.held) return;
+    if (!o.asleep) {
+      this.wakeObject(o);
+      return;
+    }
+    const seed = this.rts.get(o.id * 16);
+    const root = seed?.island ?? null;
+    if (!root) {
+      this.wakeObject(o);
+      return;
+    }
+    for (const rt of this.all) {
+      if (rt.island === root) this.wakeObject(rt.o);
+    }
+  }
+
+  /** Wake one Object: flags its pieces to re-pose and counts as awake from the next tick. */
+  private wakeObject(o: BodyState) {
     const a = this.assembly(o.design);
     if (!a?.movable || o.held) return;
     if (o.asleep) o.asleep = false;
@@ -785,7 +1019,6 @@ export class Physics {
       if (rt) rt.posed = false;
     }
   }
-
   /**
    * Push body `o` with impulse (jx, jy, jz) (tonne · blocks/s) at world point (px, py, pz): it
    * speeds up and, off its center, spins. Wakes it.
@@ -805,7 +1038,7 @@ export class Physics {
     const c = this.center(o);
     const R = quatMatrix(o.rot, tmp), I = tmp2;
     // R I⁻¹ Rᵀ
-    const A = new Float64Array(9);
+    const A = tmpApply;
     mul3(R, s.invI, A);
     for (let i = 0; i < 3; i++) {
       for (let j = 0; j < 3; j++) {
@@ -908,6 +1141,7 @@ export class Physics {
         else if (rt.group !== group) rt.group = group!;
         group![k] = rt;
         all.push(rt);
+        rt.queued = rt.dynamic;
         if (rt.dynamic) awake.push(rt);
       }
       group!.length = asm.shapes.length;
@@ -923,17 +1157,18 @@ export class Physics {
     this.wakeByMovers();
     if (!awake.length) return;
     for (const rt of awake) rt.impact = 0;
-    all.sort((a, b) => a.p[0] - a.shape.radius - (b.p[0] - b.shape.radius));
     const h = dt / SUBSTEPS;
     for (let s = 0; s < SUBSTEPS; s++) this.substep(h);
+    this.computeIslands();
     const stamp = ++this.stampNow;
     for (const rt of awake) this.writeBack(rt);
     for (const rt of awake) {
       if (rt.group[0].stamp === stamp) continue;
       rt.group[0].stamp = stamp;
-      this.settle(rt.group, dt);
+      this.settle(rt.group);
     }
     for (const o of list) delete o.force;
+    this.sleepIslands(dt);
   }
 
   /** A villager or animal walking into a sleeping body wakes it, so they can shove it. */
@@ -942,22 +1177,25 @@ export class Physics {
     for (let m = 0; m < movers.length; m++) {
       const mv = movers[m];
       if (Math.abs(mv.vx) + Math.abs(mv.vz) < 0.2) continue;
-      for (const rt of all) {
+      for (let i = 0; i < all.length; i++) {
+        const rt = all[i];
         if (rt.dynamic || rt.shape.fixed) continue;
         const r = rt.shape.radius, reach = r + mv.radius, p = rt.p;
         if ((mv.x - p[0]) ** 2 + (mv.z - p[2]) ** 2 >= reach * reach) continue;
         if (p[1] - r >= mv.y + mv.top || p[1] + r <= mv.y) continue;
         this.wake(rt.o);
-        let joined = false;
-        for (const g of rt.group) {
-          if (g.dynamic || g.shape.fixed) continue;
-          g.dynamic = true, g.invMass = g.shape.invMass;
-          this.awake.push(g);
-          joined = true;
-        }
-        const root = rt.group[0];
-        if (joined && rt.group.length > 1 && !this.jointed.includes(root)) this.jointed.push(root);
       }
+    }
+    // Everything woken above joins the dynamics this tick, its whole island with it.
+    for (let i = 0; i < all.length; i++) {
+      const rt = all[i];
+      if (rt.queued || rt.shape.fixed || rt.o.asleep || rt.o.held) continue;
+      rt.dynamic = true;
+      rt.invMass = rt.shape.invMass;
+      rt.queued = true;
+      this.awake.push(rt);
+      const group = rt.group;
+      if (group.length > 1 && !this.jointed.includes(group[0])) this.jointed.push(group[0]);
     }
   }
 
@@ -994,6 +1232,11 @@ export class Physics {
   private pose(rt: Rt) {
     const s = rt.shape, R = rt.R, p = rt.p;
     quatMatrix(rt.q, R);
+    const box = s.box, ext = rt.ext;
+    for (let k = 0; k < 3; k++) {
+      ext[k] = Math.abs(R[k * 3]) * box[0] + Math.abs(R[k * 3 + 1]) * box[1] +
+        Math.abs(R[k * 3 + 2]) * box[2];
+    }
     const pts = s.points, out = rt.pts;
     for (let i = 0; i < pts.length; i += 3) {
       const x = pts[i], y = pts[i + 1], z = pts[i + 2];
@@ -1028,27 +1271,24 @@ export class Physics {
       this.collideWorld(rt);
       this.collideMovers(rt);
     }
-    // Pairs: sorted along x (nearly sorted from last step, so insertion sort is quick), each body
-    // against the ones whose reach overlaps along x, at least one of them awake.
+    // Broadphase: fixed 4-block 3D hash grid. Each pair is emitted once, by body order then
+    // cell order, so narrowphase sees the same sequence on every run.
     const all = this.all;
-    for (let i = 1; i < all.length; i++) {
-      const rt = all[i], lo = rt.p[0] - rt.shape.radius;
-      let j = i - 1;
-      while (j >= 0 && all[j].p[0] - all[j].shape.radius > lo) all[j + 1] = all[j], j--;
-      all[j + 1] = rt;
-    }
-    for (let i = 0; i < all.length; i++) {
-      const a = all[i], ra = a.shape.radius, hi = a.p[0] + ra;
-      for (let j = i + 1; j < all.length; j++) {
-        const b = all[j];
-        if (b.p[0] - b.shape.radius > hi) break;
-        if (!a.dynamic && !b.dynamic) continue;
-        if (a.o === b.o) continue; // pieces of one Object pass through each other
-        const r = ra + b.shape.radius;
-        const dx = a.p[0] - b.p[0], dy = a.p[1] - b.p[1], dz = a.p[2] - b.p[2];
-        if (dx * dx + dy * dy + dz * dz > r * r) continue;
-        this.collidePair(a, b);
+    this.buildGrid();
+    const pairs = this.pairs;
+    for (let s = 0; s < this.pairCount; s++) {
+      const packed = pairs[s];
+      const a = all[Math.floor(packed / 16777216)], b = all[packed % 16777216];
+      if (!a.dynamic && !b.dynamic) continue;
+      if (a.o === b.o) continue; // pieces of one Object pass through each other
+      const ea = a.ext, eb = b.ext;
+      const dx = a.p[0] - b.p[0], dy = a.p[1] - b.p[1], dz = a.p[2] - b.p[2];
+      if (
+        Math.abs(dx) > ea[0] + eb[0] || Math.abs(dy) > ea[1] + eb[1] || Math.abs(dz) > ea[2] + eb[2]
+      ) {
+        continue;
       }
+      this.collidePair(a, b);
     }
     this.prepare(h);
     for (let it = 0; it < ITERATIONS; it++) this.solve();
@@ -1118,10 +1358,21 @@ export class Physics {
     nz: number,
     d: number,
   ) {
-    if (cand.n * 7 >= cand.f.length) return;
-    const f = cand.f, o = cand.n++ * 7;
-    f[o] = px, f[o + 1] = py, f[o + 2] = pz, f[o + 3] = nx, f[o + 4] = ny, f[o + 5] = nz;
-    f[o + 6] = d;
+    const n = cand.n;
+    if (n >= cand.f.length / 7) {
+      const f = new Float64Array(cand.f.length * 2);
+      f.set(cand.f);
+      cand.f = f;
+    }
+    const o = n * 7;
+    cand.f[o] = px;
+    cand.f[o + 1] = py;
+    cand.f[o + 2] = pz;
+    cand.f[o + 3] = nx;
+    cand.f[o + 4] = ny;
+    cand.f[o + 5] = nz;
+    cand.f[o + 6] = d;
+    cand.n = n + 1;
   }
 
   /**
@@ -1400,7 +1651,15 @@ export class Physics {
       const ix = Math.floor(x0), iy = Math.floor(y0), iz = Math.floor(z0);
       this.cubeExit(cx, cy, cz, ix, iy, iz);
       const n = this.hn;
-      this.candidate(cx - n[0] * r, cy - n[1] * r, cz - n[2] * r, n[0], n[1], n[2], n[3] + r);
+      this.candidate(
+        cx - n[0] * r,
+        cy - n[1] * r,
+        cz - n[2] * r,
+        n[0],
+        n[1],
+        n[2],
+        n[3] + r,
+      );
       return;
     }
     if (!dx && !dy && !dz) {
@@ -1409,7 +1668,15 @@ export class Physics {
       let k = 0;
       for (let i = 1; i < 6; i++) if (faces[i] < faces[k]) k = i;
       const n = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]][k];
-      this.candidate(cx - n[0] * r, cy - n[1] * r, cz - n[2] * r, n[0], n[1], n[2], faces[k] + r);
+      this.candidate(
+        cx - n[0] * r,
+        cy - n[1] * r,
+        cz - n[2] * r,
+        n[0],
+        n[1],
+        n[2],
+        faces[k] + r,
+      );
       return;
     }
     if (grid) {
@@ -2081,21 +2348,57 @@ export class Physics {
 
   private solve() {
     if (this.rows.n) this.solveJoints();
-    const c = this.contacts, f = c.f, v = this.sv;
+    const c = this.contacts, f = c.f, v = this.sv, sm = this.sm;
     for (let k = 0; k < c.n; k++) {
       const o = k * Contacts.F, qn = o + DIR;
-      const vn = this.rel(v, k, qn);
-      const old = f[qn + 16];
-      const total = Math.min(f[o + CAP], Math.max(0, old + f[qn + 15] * (f[o + BIAS] - vn)));
-      f[qn + 16] = total;
-      if (total !== old) this.push(v, k, qn, total - old);
-      const limit = f[o + MU] * total;
-      for (let d = 1; d < 3; d++) {
+      const a = this.ia[k], b = this.ib[k];
+      const a6 = a * 6, b6 = b * 6;
+      let avx = v[a6], avy = v[a6 + 1], avz = v[a6 + 2];
+      let awx = v[a6 + 3], awy = v[a6 + 4], awz = v[a6 + 5];
+      let bvx = 0, bvy = 0, bvz = 0, bwx = 0, bwy = 0, bwz = 0;
+      if (b >= 0) {
+        bvx = v[b6], bvy = v[b6 + 1], bvz = v[b6 + 2];
+        bwx = v[b6 + 3], bwy = v[b6 + 4], bwz = v[b6 + 5];
+      }
+      const kv = o + KV, kvx = f[kv], kvy = f[kv + 1], kvz = f[kv + 2];
+      const cap = f[o + CAP],
+        bias = f[o + BIAS],
+        mu = f[o + MU],
+        ma = sm[a],
+        mb = b >= 0 ? sm[b] : 0;
+      let limit = 0;
+      for (let d = 0; d < 3; d++) {
         const q = qn + d * ROW;
+        const dx = f[q], dy = f[q + 1], dz = f[q + 2];
+        let vn = dx * avx + dy * avy + dz * avz +
+          f[q + 3] * awx + f[q + 4] * awy + f[q + 5] * awz;
+        if (b >= 0) {
+          vn -= dx * bvx + dy * bvy + dz * bvz +
+            f[q + 9] * bwx + f[q + 10] * bwy + f[q + 11] * bwz;
+        }
+        vn -= dx * kvx + dy * kvy + dz * kvz;
         const was = f[q + 16];
-        const now = Math.max(-limit, Math.min(limit, was - f[q + 15] * this.rel(v, k, q)));
+        let now: number;
+        if (d === 0) {
+          now = Math.min(cap, Math.max(0, was + f[q + 15] * (bias - vn)));
+          limit = mu * now;
+        } else now = Math.max(-limit, Math.min(limit, was - f[q + 15] * vn));
         f[q + 16] = now;
-        if (now !== was) this.push(v, k, q, now - was);
+        const j = now - was;
+        if (!j) continue;
+        const m = ma * j;
+        avx += dx * m, avy += dy * m, avz += dz * m;
+        awx += f[q + 6] * j, awy += f[q + 7] * j, awz += f[q + 8] * j;
+        if (b < 0) continue;
+        const n = mb * j;
+        bvx -= dx * n, bvy -= dy * n, bvz -= dz * n;
+        bwx -= f[q + 12] * j, bwy -= f[q + 13] * j, bwz -= f[q + 14] * j;
+      }
+      v[a6] = avx, v[a6 + 1] = avy, v[a6 + 2] = avz;
+      v[a6 + 3] = awx, v[a6 + 4] = awy, v[a6 + 5] = awz;
+      if (b >= 0) {
+        v[b6] = bvx, v[b6 + 1] = bvy, v[b6 + 2] = bvz;
+        v[b6 + 3] = bwx, v[b6 + 4] = bwy, v[b6 + 5] = bwz;
       }
     }
   }
@@ -2169,8 +2472,8 @@ export class Physics {
     for (let i = 0; i < 4; i++) st.rot[i] = rt.q[i];
   }
 
-  /** After a tick: note landings, and let an Object sleep once all its pieces are still. */
-  private settle(group: Rt[], dt: number) {
+  /** After a tick: note landings, and count how long each Object has been still. */
+  private settle(group: Rt[]) {
     const o = group[0].o;
     this.moved.push(o);
     let impact = 0, still = true;
@@ -2184,28 +2487,9 @@ export class Physics {
         still = false;
       }
     }
-    // A running motor keeps it awake, and so does a door that hasn't got where it was sent.
-    if (o.joints) {
-      const defs = this.assembly(o.design)?.joints;
-      for (let i = 0; i < o.joints.length; i++) {
-        const j = o.joints[i], lim = defs?.[i]?.limits;
-        if (j.on) still = false;
-        const to = lim ? Math.max(lim[0], Math.min(lim[1], j.target ?? 0)) : 0;
-        if (lim && Math.abs((j.at ?? 0) - to) > 0.06) still = false;
-      }
-    }
     const air = o.air ?? 0;
     if (impact > LAND_SPEED && air > 2) this.landings.push({ body: o, speed: impact });
     o.air = impact > 0 ? 0 : air + 1;
     o.still = still ? (o.still ?? 0) + 1 : 0;
-    if (o.still >= SLEEP_TICKS * Math.max(1, Math.round(0.05 / dt))) {
-      o.asleep = true;
-      for (const rt of group) {
-        if (!rt.dynamic) continue;
-        rt.s.vel.fill(0), rt.s.spin.fill(0);
-        rt.v.fill(0), rt.w.fill(0);
-      }
-      delete o.mover, delete o.quiet, delete o.still, delete o.air;
-    }
   }
 }
