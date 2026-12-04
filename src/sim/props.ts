@@ -102,6 +102,14 @@ export function habitatRefusal(
 export class Props {
   readonly map: Map<number, Prop>;
   version = 0;
+  private dirtyTiles = new Set<number>();
+
+  /** Tile keys whose props were added, removed or replaced since the last call. */
+  takeDirtyTiles(): Set<number> {
+    const d = this.dirtyTiles;
+    this.dirtyTiles = new Set();
+    return d;
+  }
   private generated: Map<number, Prop>;
 
   /**
@@ -129,6 +137,7 @@ export class Props {
     if (prop) this.map.set(key, prop);
     else this.map.delete(key);
     this.world.propSolid[key] = prop && this.solid(prop) ? 1 : 0;
+    this.dirtyTiles.add(key);
     this.version++;
   }
 
