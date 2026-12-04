@@ -43,6 +43,7 @@ Inspect these files before editing:
 ## Detailed Deliverables
 
 ### Sub-Task A — Deterministic Sim Weather & Wind Engine (`src/sim/weather.ts`, `src/sim/sim.ts`, `src/sim/protocol.ts`)
+
 Create a clean, deterministic weather state in `src/sim/` that both the sim and renderer read.
 
 1. Define `WeatherState`:
@@ -55,32 +56,35 @@ Create a clean, deterministic weather state in `src/sim/` that both the sim and 
 2. Keep weather progression **100% deterministic** from `(seed, tick)` + spectator/Rule overrides:
    - Most of the time the island stays cozy and bright (clear/partly cloudy ~70% of days, gentle
      showers ~20%, brisk breezy/stormy spells ~10%). Never trap a world in endless grey drizzle.
-   - Support spectator weather presets via panel/dock & URL param (`?weather=natural|clear|breezy|
+   - Support spectator weather presets via panel/dock & URL param
+     (`?weather=natural|clear|breezy|
      cloudy|rain|storm`).
 3. Stream compact weather floats in `TickMessage` (avoid allocations; reuse flat fields or small
    `Float32Array`) and keep existing `clouds` / `spectatorClouds` save fields backward-compatible.
 
 ### Sub-Task B — GPU Rain Streaks, Water Ripples & Roof Occlusion (`src/render/particles.ts` or `src/render/rain.ts`, `src/render/water.ts`, `src/render/frame.ts`)
+
 Make rain look painterly, tactile, and physically grounded — never like flat 2D screen noise.
 
 1. **Uniform packing (`src/render/frame.ts`):** Pack `rain`, `wetness`, `mist`, and `gust` cleanly
    into a new `weather2: vec4f` uniform in `F` and `Frame` (keeping `F` and WGSL in exact lockstep)
    and feed real sim `windDir` + `windSpeed` into `frame.wind.xyz`!
 2. **Roof-occluded GPU rain pass (`src/render/rain.ts`, `?debug=rain`):**
-   - Pure vertex-shader instanced rain streaks (no CPU per-drop loop!) placed in a camera-local
-     3D volume (e.g., 1,200 drops on `high`, 600 on `medium`, 250 on `low`), slanted dynamically
-     along `frame.wind.xy * frame.wind.z`.
+   - Pure vertex-shader instanced rain streaks (no CPU per-drop loop!) placed in a camera-local 3D
+     volume (e.g., 1,200 drops on `high`, 600 on `medium`, 250 on `low`), slanted dynamically along
+     `frame.wind.xy * frame.wind.z`.
    - Read `surface` texture height (`s.r`) in the vertex shader so raindrops **vanish cleanly below
      any solid block roof or ground surface** (staying dry inside agent-built houses and under
      arches!).
-   - Subtle splash flecks where streaks strike ground/roof tops; completely skipped (0 GPU cost) when
-     `rain < 0.01`.
+   - Subtle splash flecks where streaks strike ground/roof tops; completely skipped (0 GPU cost)
+     when `rain < 0.01`.
 3. **Water surface raindrop ripples (`src/render/water.ts`):**
    - Add animated expanding concentric ripple rings perturbed into `waveSlope` when `rain > 0.01`
      (procedural hash grid in world XZ, zero extra textures or passes), plus wind-direction-aligned
      choppier wave crests when `windSpeed` is high.
 
 ### Sub-Task C — Wet Surfaces, Puddles & Atmospheric Depth (`src/render/terrain.ts`, `src/render/models.ts`, `src/render/sky.ts`, `src/render/shafts.ts`)
+
 Raise overall graphical quality across dry, wet, dawn, dusk, and night scenes.
 
 1. **Wet-surface material response (`terrain.ts`, `models.ts`):**
@@ -98,15 +102,16 @@ Raise overall graphical quality across dry, wet, dawn, dusk, and night scenes.
      painterly, never garish!
 
 ### Sub-Task D — Gameplay, Rules, Audio & Localized UI (`src/sim/rules.ts`, `src/sim/fire.ts`, `src/sim/tools.ts`, `src/audio.ts`, `src/devpanel.ts`, `src/locales/*.ts`)
+
 Connect living weather seamlessly to agents, Rules, and spectators.
 
 1. **Gameplay & Rules:**
    - Wild fire (`src/sim/fire.ts`) is quenched quickly by real `rain > 0.25` (while tame `flame`
      parts under cover or campfires flicker/sizzle and stay cozy).
    - Crops outdoors receive a gentle growth boost during rain (~1.35× rate while `rain > 0.2`).
-   - Add Rule conditions `rain_above`, `rain_below`, `wind_above` (matching existing `clouds_above` /
-     `clouds_below` schema & validation in `src/sim/rules.ts`), plus extend `weather` Rule effect to
-     optionally request `rain` or `clear` (still yielding to a spectator hold).
+   - Add Rule conditions `rain_above`, `rain_below`, `wind_above` (matching existing `clouds_above`
+     / `clouds_below` schema & validation in `src/sim/rules.ts`), plus extend `weather` Rule effect
+     to optionally request `rain` or `clear` (still yielding to a spectator hold).
    - `look` reports concise weather + wind direction (e.g. `"Weather: light rain, breeze from NW"`).
 2. **Positional & ambient audio (`src/audio.ts`):**
    - Add zero-dep WebAudio synthesized rain patter (filtered pink noise scaling smoothly with
@@ -130,8 +135,8 @@ Connect living weather seamlessly to agents, Rules, and spectators.
 - [ ] `deno task check` and `deno task test` pass (including new weather determinism tests, Rule
       condition tests, fire-in-rain tests, and `src/i18n_test.ts` across all 12 locales).
 - [ ] `deno task shotset /tmp/after-03` passes with `gpuErrors: []`, including new poses:
-      `rain-day`, `rain-night-lamps` (wet sheen + lantern reflections), `post-rain-clearing`
-      (mist + soft rainbow), and `breezy-meadow`.
+      `rain-day`, `rain-night-lamps` (wet sheen + lantern reflections), `post-rain-clearing` (mist +
+      soft rainbow), and `breezy-meadow`.
 - [ ] Verify `?debug=rain` cleanly skips rain pass, and clear-sky frames pay **0 ms** rain overhead.
 - [ ] Verify dry shelter check: raindrops do not visibly pass through a roofed build in `village`
       rain capture.

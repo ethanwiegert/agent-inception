@@ -12,8 +12,8 @@
 
 ## Goal & Design Intent
 
-Make the physical world feel **tactile, playful, and genuinely alive** — upgrading how water,
-wind, grass, bodies, and swimmers physically respond to one another rather than adding dry academic
+Make the physical world feel **tactile, playful, and genuinely alive** — upgrading how water, wind,
+grass, bodies, and swimmers physically respond to one another rather than adding dry academic
 complexity.
 
 When a Floatsee steps into a river, they should splash in, bob on the surface, swim with visible
@@ -33,19 +33,21 @@ Inspect these files before editing:
 - [`src/sim/physics.ts`](../../src/sim/physics.ts): deterministic sampled-point rigid-body + joint
   solver with vertical-only per-part buoyancy (`forces()`, lines ~1072–1098) and uniform
   `WATER_DRAG`, no water flow velocity, no wind forces, and no elastic/rope constraints.
-- [`src/render/frame.ts`](../../src/render/frame.ts) & [`src/render/renderer.ts`](../../src/render/renderer.ts):
-  `frame.pushers` holds up to 16 `(x, y, z, radius)` spheres for grass bending (currently filled
-  from villagers and animals near the target, not rolling Objects).
+- [`src/render/frame.ts`](../../src/render/frame.ts) &
+  [`src/render/renderer.ts`](../../src/render/renderer.ts): `frame.pushers` holds up to 16
+  `(x, y, z, radius)` spheres for grass bending (currently filled from villagers and animals near
+  the target, not rolling Objects).
 - [`src/render/particles.ts`](../../src/render/particles.ts): procedural quads for `Flame`, `Halo`,
   `Spark`, and `Smoke` (`MAX = 2048`). Cleanly extensible for water splashes, wake rings, and soft
   landing dust!
 - [`src/sim/catalog.ts`](../../src/sim/catalog.ts): engine Parts (`box`, `sphere`, `cylinder`,
-  `cone`, joints `hinge`/`axle`/`slider`/`motor`, devices `lamp`/`flame`/`lever`/`plate`,
-  furniture `mattress`).
+  `cone`, joints `hinge`/`axle`/`slider`/`motor`, devices `lamp`/`flame`/`lever`/`plate`, furniture
+  `mattress`).
 
 ## Detailed Deliverables
 
 ### Sub-Task A — True Swimming, Wading, Wakes & Splashes (`src/sim/sim.ts`, `src/sim/path.ts`, `src/render/body.ts`, `src/render/particles.ts`, `src/render/water.ts`, `src/audio.ts`)
+
 Make entering, crossing, and exiting water feel joyful and alive.
 
 1. **Dedicated `Wade` & `Swim` animation states (`src/sim/sim.ts`, `src/sim/protocol.ts`):**
@@ -67,6 +69,7 @@ Make entering, crossing, and exiting water feel joyful and alive.
      positional splash audio in `src/audio.ts`.
 
 ### Sub-Task B — Deterministic River & Coastal Currents + Wave Buoyancy (`src/sim/waterflow.ts`, `src/sim/physics.ts`, `src/render/water.ts`)
+
 Give rivers direction, motion, and real physical push without an expensive cellular fluid solver.
 
 1. **Lightweight deterministic 2D flow field (`src/sim/waterflow.ts`):**
@@ -78,9 +81,9 @@ Give rivers direction, motion, and real physical push without an expensive cellu
      just 512 KB on 512²!), regenerated deterministically from `World` so **nothing extra needs to
      be saved**!
 2. **Currents & multi-point wave buoyancy in `Physics` (`src/sim/physics.ts`):**
-   - Inside `Physics.forces()`, apply water drag relative to `(flowX, flowZ)` rather than `(0, 0)` so
-     floating crates, logs, barrels, and boats naturally **drift downstream** along rivers and turn
-     gently in eddies!
+   - Inside `Physics.forces()`, apply water drag relative to `(flowX, flowZ)` rather than `(0, 0)`
+     so floating crates, logs, barrels, and boats naturally **drift downstream** along rivers and
+     turn gently in eddies!
    - Sample buoyancy at 4 corners/endpoints of wide submerged parts (using the deterministic wave
      height function shared with `water.ts`!) so rafts and floating Objects **pitch and roll
      organically on waves** instead of bobbing rigidly flat!
@@ -92,15 +95,17 @@ Give rivers direction, motion, and real physical push without an expensive cellu
      drift!
 
 ### Sub-Task C — Physical Wind Forces & World Foliage Contact (`src/sim/physics.ts`, `src/render/renderer.ts`, `src/render/grass.ts`, `src/render/particles.ts`)
+
 Connect Feature 03's wind and Feature 05's physical motion across every surface.
 
 1. **Wind forces on rigid bodies & mechanisms (`src/sim/physics.ts`):**
    - Pass deterministic `(windX, windZ, windSpeed)` from `Sim` into `Physics.step()`.
    - Apply gentle aerodynamic push to awake/light Objects proportional to exposed area and wind
-     gusts (heavy stone/anchored builds stay rock solid; light crates, hanging hinged lanterns/signs,
-     and `sail` parts sway, billow, or roll!).
+     gusts (heavy stone/anchored builds stay rock solid; light crates, hanging hinged
+     lanterns/signs, and `sail` parts sway, billow, or roll!).
    - Free axles/unpowered windmills with broad blades catch gusts and turn softly on breezy days!
-2. **Rich grass & dust contact (`src/render/renderer.ts`, `src/render/grass.ts`, `src/render/particles.ts`):**
+2. **Rich grass & dust contact (`src/render/renderer.ts`, `src/render/grass.ts`,
+   `src/render/particles.ts`):**
    - Expand `frame.pushers` from `16` to **`32`** `vec4f` slots (`src/render/frame.ts`, lockstep TS
      & WGSL) and include moving/awake rigid bodies alongside villagers and animals so rolling
      barrels, sliding carts, and hopping bunnies visibly bend grass & wildflowers aside!
@@ -108,6 +113,7 @@ Connect Feature 03's wind and Feature 05's physical motion across every surface.
      trees) via `src/render/particles.ts`.
 
 ### Sub-Task D — Curated Tactile Parts (`sail`, `spring`, `tether`) & Playful `toss` (`src/sim/catalog.ts`, `src/sim/physics.ts`, `src/sim/nature.ts`, `src/sim/bodytools.ts`, `src/sim/tools.ts`, `src/render/flora.ts`)
+
 Extend the Catalog with **3 high-leverage alive Parts** (strictly bounded, deterministic) plus
 playful tossing:
 
@@ -144,8 +150,8 @@ playful tossing:
 
 ## Verification & Acceptance Gate
 
-- [ ] `deno task check` and `deno task test` pass, including new unit tests in `src/sim/physics_test.ts`
-      and `src/sim/joints_test.ts` for:
+- [ ] `deno task check` and `deno task test` pass, including new unit tests in
+      `src/sim/physics_test.ts` and `src/sim/joints_test.ts` for:
   - River current drifting a floating crate downstream deterministically.
   - Wind pushing a `sail` Object and gently spinning an unpowered windmill.
   - `spring` bounce & damping stability (never explodes / NaN across 500 ticks).
@@ -156,4 +162,5 @@ playful tossing:
 - [ ] `deno task shotset /tmp/after-05` passes with `gpuErrors: []`, including new poses:
       `villager-swimming` (Floatsee stroke + wake ring), `river-drift` (floating objects & flow
       streaks), `breezy-sails`, and `grass-pushers`.
-- [ ] Write report in `docs/playtests/0018-v1.1-05-alive-physics.md` and update `docs/v1.1/README.md`.
+- [ ] Write report in `docs/playtests/0018-v1.1-05-alive-physics.md` and update
+      `docs/v1.1/README.md`.

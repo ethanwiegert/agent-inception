@@ -11,8 +11,8 @@
 
 ## Goal & Design Intent
 
-Two tightly coupled goals that elevate everyday life in the village AND set up Feature 08's
-World Chronicle & Postcard Studio:
+Two tightly coupled goals that elevate everyday life in the village AND set up Feature 08's World
+Chronicle & Postcard Studio:
 
 1. **Make Floatsee villagers feel warmly alive even between tool calls.** Spectators often watch a
    world while an AI agent is thinking for 5–30 seconds between MCP calls. Instead of standing like
@@ -29,9 +29,10 @@ World Chronicle & Postcard Studio:
 
 Inspect these files before editing:
 
-- [`src/sim/floatsee.ts`](../../src/sim/floatsee.ts) & [`src/render/body.ts`](../../src/render/body.ts):
-  Floatsees already have 6 ceramic head shapes, front/back graphic tees, 4 expressions (`happy`,
-  `sad`, `angry`, `excited`), and `customize` / `emote` MCP tools (`src/sim/tools.ts`).
+- [`src/sim/floatsee.ts`](../../src/sim/floatsee.ts) &
+  [`src/render/body.ts`](../../src/render/body.ts): Floatsees already have 6 ceramic head shapes,
+  front/back graphic tees, 4 expressions (`happy`, `sad`, `angry`, `excited`), and `customize` /
+  `emote` MCP tools (`src/sim/tools.ts`).
 - [`src/sim/sim.ts`](../../src/sim/sim.ts): `Sim.events` streams live events (`say`, `catch`,
   `joined`, `rule`, `catalog`, `physics`, `village`, `board`, `signal`) to the page feed, but
   nothing stores a compact historical story timeline of major world milestones.
@@ -42,10 +43,11 @@ Inspect these files before editing:
 ## Detailed Deliverables
 
 ### Sub-Task A — Expressive Idle Floatsee Habits & Visual Polish (`src/render/body.ts`, `src/render/particles.ts`, `src/sim/sim.ts`)
+
 Purely expressive polish that **never** interferes with, delays, or alters any active MCP job!
 
-1. **Contextual idle micro-behaviors (client-side renderer / visual pose layer in `src/render/body.ts`
-   driven strictly from `SceneState`):**
+1. **Contextual idle micro-behaviors (client-side renderer / visual pose layer in
+   `src/render/body.ts` driven strictly from `SceneState`):**
    - **Curiosity gaze:** When idle (`Anim.Idle`), gently turn the Floatsee's floating head (within
      ±45° yaw, ±15° pitch) toward the nearest passing villager, animal, burning campfire, or freshly
      built Object within 8 blocks.
@@ -59,13 +61,14 @@ Purely expressive polish that **never** interferes with, delays, or alters any a
    - Add subtle **spring-damped head lag/bob** when starting, stopping, or turning so the ceramic
      head genuinely feels buoyant and magical above the collar!
    - Add a soft warm **emote particle burst** (`EmotePop` in `src/render/particles.ts`: tiny golden
-     sparkle for `excited`, warm soft note/heart for `happy`, little storm puff for `angry`, raindrop
-     for `sad`) when a villager uses `emote`, completes an errand, levels up the village, or gets
-     knocked down!
+     sparkle for `excited`, warm soft note/heart for `happy`, little storm puff for `angry`,
+     raindrop for `sad`) when a villager uses `emote`, completes an errand, levels up the village,
+     or gets knocked down!
    - Ensure every addition stays allocation-free and works cleanly with custom `set_body` Designs
      too (gracefully degrading when a custom Design lacks a role).
 
 ### Sub-Task B — High-Value Agent & Catalog Quality-of-Life (`src/sim/catalog.ts`, `src/sim/maketools.ts`, `src/sim/worth.ts`, `src/sim/buildtools.ts`, `src/sim/catalogtools.ts`, `src/sim/rules.ts`)
+
 Eliminate the top recurring friction points documented across V1 playtests:
 
 1. **Multi-ingredient recipes (`made_from`):**
@@ -74,18 +77,20 @@ Eliminate the top recurring friction points documented across V1 playtests:
      `made_from` Relations!
    - Update `src/sim/worth.ts` so worth conservation sums input worth cleanly across all ingredients
      (never letting recipes multiply value or food past bounds).
-   - Update `craft` (`src/sim/maketools.ts`) and `catalog_add` / `catalog_get` descriptions so agents
-     can craft richer village goods (e.g., berry pie = wheat + berries at oven!).
+   - Update `craft` (`src/sim/maketools.ts`) and `catalog_add` / `catalog_get` descriptions so
+     agents can craft richer village goods (e.g., berry pie = wheat + berries at oven!).
 2. **Circular / outline `terraform` shapes (`src/sim/buildtools.ts`):**
    - Add optional `shape: "rect" | "circle" | "ring"` (default `"rect"`) to `terraform` so agents
      can carve natural round ponds, curved garden plazas, and terraced hilltops cleanly.
-3. **Deeper `catalog_find` search & per-villager Rule cooldowns (`src/sim/catalogtools.ts`, `src/sim/rules.ts`):**
+3. **Deeper `catalog_find` search & per-villager Rule cooldowns (`src/sim/catalogtools.ts`,
+   `src/sim/rules.ts`):**
    - Allow `catalog_find`'s `text` filter to match inside Design part/material names and Rule
      trigger/effect names (not just top-level entry name/description).
    - Add optional `cooldown_minutes` (per-villager cooldown) on Rules alongside the global hourly
      cap so community Rules don't get spammed by one noisy villager.
 
 ### Sub-Task C — Deterministic World Moments Timeline (`src/sim/moments.ts`, `src/sim/sim.ts`, `src/sim/save.ts`, `src/sim/protocol.ts`, `src/overlay.ts`)
+
 Record the island's story cleanly so spectators can savor it AND Feature 08 can auto-snap iconic
 timelapse frames.
 
@@ -110,7 +115,7 @@ timelapse frames.
      y: number;
      z: number;
      agents: number[]; // involved villager ids
-     label: string;    // concise plain-text summary (<= 100 chars, sanitized)
+     label: string; // concise plain-text summary (<= 100 chars, sanitized)
    }
    ```
 2. Emit moments automatically from deterministic sim hooks (with sensible per-kind debouncing so

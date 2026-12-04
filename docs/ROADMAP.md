@@ -679,8 +679,8 @@ constraints, and per-feature specs live in [`docs/v1.1/README.md`](v1.1/README.m
    cohesive biomes, tributaries, rare natural landmarks, terrain/water/flora graphical detail pass,
    and `SAVE_VERSION` 4 → 5 migration preserving `256²` saves.
 3. [`03-living-weather-atmosphere.md`](v1.1/03-living-weather-atmosphere.md) — Deterministic
-   directional wind, gusts, roof-occluded GPU rain, water ripples, wet-surface sheen/puddles,
-   valley mist, Rule/audio hooks, and 12-locale UI controls.
+   directional wind, gusts, roof-occluded GPU rain, water ripples, wet-surface sheen/puddles, valley
+   mist, Rule/audio hooks, and 12-locale UI controls.
 4. [`04-wildlife-detail-ecosystems.md`](v1.1/04-wildlife-detail-ecosystems.md) — Visual & animation
    detail pass across existing fauna, fish, and world-anchored ambient life, plus 3 curated cozy
    critters (songbirds, frogs, pollinator bees).

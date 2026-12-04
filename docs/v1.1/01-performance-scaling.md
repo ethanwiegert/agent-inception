@@ -3,7 +3,8 @@
 - **Estimated Effort:** ~14 hours
 - **Depends On:** None (must land **first** before Feature 02 expands the world 4×)
 - **Save Version Impact:** None
-- **Target Scope:** `src/render/`, `src/sim/physics.ts`, `src/main.ts`, `tools/bench.ts`, `tools/shotset.ts`, `deno.json`
+- **Target Scope:** `src/render/`, `src/sim/physics.ts`, `src/main.ts`, `tools/bench.ts`,
+  `tools/shotset.ts`, `deno.json`
 
 ## Goal & Design Intent
 
@@ -20,16 +21,17 @@ numbers — never guess.
 
 Inspect these files before editing:
 
-- [`src/render/fieldmap.ts`](../../src/render/fieldmap.ts): `FieldMap.build()` recomputes the
-  entire `sizeX × sizeZ` sky-occlusion and shore-distance grid on the CPU and uploads the full
-  texture up to 4×/second (`REBUILD_TICKS = 5`) whenever surface/props change or *any* prop is
-  growing. At `512×512` that becomes 262,144 columns per rebuild on the main thread.
+- [`src/render/fieldmap.ts`](../../src/render/fieldmap.ts): `FieldMap.build()` recomputes the entire
+  `sizeX × sizeZ` sky-occlusion and shore-distance grid on the CPU and uploads the full texture up
+  to 4×/second (`REBUILD_TICKS = 5`) whenever surface/props change or _any_ prop is growing. At
+  `512×512` that becomes 262,144 columns per rebuild on the main thread.
 - [`src/render/lighttex.ts`](../../src/render/lighttex.ts): allocates a full-world 3D `rgba8unorm`
-  texture `[world.sizeX, world.sizeY, world.sizeZ]`. At `256×64×256` that is 16 MB; at
-  `512×64×512` it jumps to **64 MB of 3D VRAM**, risking mobile OOM and bandwidth stalls.
-- [`src/render/mesher.ts`](../../src/render/mesher.ts) & [`src/render/terrain.ts`](../../src/render/terrain.ts):
-  `meshChunk()` emits one quad per visible block face with no coplanar merging, and
-  `TerrainRenderer.update()` rebuilds every dirty chunk synchronously in a single frame.
+  texture `[world.sizeX, world.sizeY, world.sizeZ]`. At `256×64×256` that is 16 MB; at `512×64×512`
+  it jumps to **64 MB of 3D VRAM**, risking mobile OOM and bandwidth stalls.
+- [`src/render/mesher.ts`](../../src/render/mesher.ts) &
+  [`src/render/terrain.ts`](../../src/render/terrain.ts): `meshChunk()` emits one quad per visible
+  block face with no coplanar merging, and `TerrainRenderer.update()` rebuilds every dirty chunk
+  synchronously in a single frame.
 - [`src/render/renderer.ts`](../../src/render/renderer.ts):
   - Line ~513: Cascade 1 (`shadowFarView`) draws `this.flora` **unculled** (`view 2` does not exist
     in `ModelBatch`), meaning every tree/bush in the world is rasterized into the far shadow pass.
@@ -46,6 +48,7 @@ Inspect these files before editing:
 ## Detailed Deliverables
 
 ### Sub-Task A — Deterministic Perf & Telemetry Harness (`tools/bench.ts`, `tools/shotset.ts`, `deno.json`)
+
 Build the measurement yardstick first so every later optimization is provably real.
 
 1. Add `tools/bench.ts` and `"bench": "deno run -A tools/bench.ts"` in `deno.json`. It must run
@@ -64,6 +67,7 @@ Build the measurement yardstick first so every later optimization is provably re
 3. Record baseline numbers in a short comment block or initial report before starting Sub-Task B.
 
 ### Sub-Task B — Incremental Dirty-Region `FieldMap` (`src/render/fieldmap.ts`, `src/render/surface.ts`)
+
 Eliminate full-world main-thread CPU rebuilds.
 
 1. Track dirty column bounds (or dirty `CHUNK` tiles) from `SurfaceTexture` edits and `Props`
@@ -73,17 +77,20 @@ Eliminate full-world main-thread CPU rebuilds.
    occlusion and signed shore distance **only** inside that padded region, and upload only the dirty
    sub-rectangle via `device.queue.writeTexture` (respecting WebGPU `bytesPerRow` alignment — pad
    rows cleanly or copy into a reusable row-aligned scratch buffer).
-3. On initial world load, compute once across the world (fast single pass), then strictly incremental
-   thereafter.
+3. On initial world load, compute once across the world (fast single pass), then strictly
+   incremental thereafter.
 4. Add unit/verification test checking that an incremental rebuild after editing blocks or planting
    a sapling produces texel-identical output to a full rebuild!
 
 ### Sub-Task C — Camera-Windowed 3D `LightTexture` (`src/render/lighttex.ts`, `src/render/frame.ts`, `src/render/renderer.ts`)
+
 Cap 3D light texture VRAM regardless of world size.
 
-1. Allocate `LightTexture` at fixed window dimensions `[min(world.sizeX, 256), world.sizeY,
-   min(world.sizeZ, 256)]` (or `[192, world.sizeY, 192]` when `lightweight: true` on mobile —
-   cutting mobile 3D light VRAM from 16 MB → 9 MB and 512² desktop VRAM from 64 MB → 16 MB).
+1. Allocate `LightTexture` at fixed window dimensions
+   `[min(world.sizeX, 256), world.sizeY,
+   min(world.sizeZ, 256)]` (or `[192, world.sizeY, 192]`
+   when `lightweight: true` on mobile — cutting mobile 3D light VRAM from 16 MB → 9 MB and 512²
+   desktop VRAM from 64 MB → 16 MB).
 2. Snap the window origin `(originX, originZ)` to multiples of `LIGHT_CHUNK` (`16`) centered on
    `camera.target` (with hysteresis of 1 chunk so small camera jitters never thrash uploads).
 3. When the origin shifts, re-upload only the newly exposed border chunks (or toroidal wrap/clear
@@ -91,10 +98,11 @@ Cap 3D light texture VRAM regardless of world size.
 4. Add `lightOrigin: vec4f` (origin x, origin z, 1/width, 1/depth) to `F` and `Frame` in
    `src/render/frame.ts` (keep offsets & WGSL in lockstep!), and update `lampLight()` in
    `lightingWgsl` so sampling returns `vec4f(0.0)` cleanly outside the window with zero seams.
-5. Verify night-lamps shots on both 256² and simulated 512² coordinates match baseline pixel-for-pixel
-   inside the window.
+5. Verify night-lamps shots on both 256² and simulated 512² coordinates match baseline
+   pixel-for-pixel inside the window.
 
 ### Sub-Task D — Greedy Coplanar Terrain Meshing & Budgeted Chunk Rebuilds (`src/render/mesher.ts`, `src/render/terrain.ts`)
+
 Cut terrain triangle count by 40–65% with zero visual regression.
 
 1. In `src/render/mesher.ts`, greedy-merge adjacent coplanar faces within each `32×32` chunk slice
@@ -118,10 +126,12 @@ Cut terrain triangle count by 40–65% with zero visual regression.
    - Sloped columns and vertex AO boundaries remain exact (no cracks, no flipped winding).
 
 ### Sub-Task E — Far Shadow Culling, Prop LODs & Lightweight GPU Buffers (`src/render/renderer.ts`, `src/render/models.ts`, `src/render/grass.ts`)
+
 Eliminate redundant GPU vertex & shadow work.
 
-1. **Cull cascade 1 flora shadows:** Give `this.flora` a 3rd cull view (`views = 3` in `ModelBatch`),
-   run `this.models.cull(cull, this.flora, 2, this.farLightPlanes, camera.eye, farLodDist)` only on
+1. **Cull cascade 1 flora shadows:** Give `this.flora` a 3rd cull view (`views = 3` in
+   `ModelBatch`), run
+   `this.models.cull(cull, this.flora, 2, this.farLightPlanes, camera.eye, farLodDist)` only on
    frames when cascade 1 actually redraws, and draw `this.models.drawShadow(farPass, this.flora, 2)`
    instead of unculled draws!
 2. **Quality-scaled grass storage buffers:** Size `GrassRenderer`'s `blades` storage buffer from
@@ -132,6 +142,7 @@ Eliminate redundant GPU vertex & shadow work.
    `world.sizeY = 64` so sky-high empty air above flat beaches doesn't pass frustum tests!).
 
 ### Sub-Task F — Physics Spatial Hash Broadphase & Sleeping Islands (`src/sim/physics.ts`)
+
 Hit the standing `< 4 ms` 500-piled-bodies budget deterministically in pure TypeScript.
 
 1. Replace the global O(n²) pair scan & O(movers × all) `wakeByMovers` scan with a deterministic

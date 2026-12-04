@@ -2,8 +2,8 @@
 
 - **Estimated Effort:** ~12 hours
 - **Depends On:** Feature 05 (Swimming, Currents, Wind & `sail` / `spring` / `tether`)
-- **Save Version Impact:** Compatible (optional `riding?: number` on saved `Agent`, defaulted cleanly;
-  new nature Catalog entries added on load for older saves)
+- **Save Version Impact:** Compatible (optional `riding?: number` on saved `Agent`, defaulted
+  cleanly; new nature Catalog entries added on load for older saves)
 - **Target Scope:** `src/sim/catalog.ts`, `src/sim/nature.ts`, `src/sim/sim.ts`,
   `src/sim/physics.ts`, `src/sim/objects.ts`, `src/sim/vehicletools.ts` (new), `src/sim/tools.ts`,
   `src/sim/rules.ts`, `src/sim/protocol.ts`, `src/render/body.ts`, `src/render/particles.ts`,
@@ -15,9 +15,9 @@ A 4× larger `512×512×64` island with winding rivers, turquoise coves, wind, a
 for joyful ways to get around! Riding was explicitly deferred in `docs/ROADMAP.md` (M10 Known Gaps).
 
 Feature 06 lets villagers **board, steer, sail, row, and drive** any Catalog Design that includes a
-`seat` Part — whether it's a built-in wooden `rowboat`, a wind-driven `sailboat`, a `hand wagon`,
-or a wild motor-powered raft invented by an agent. Riding solves long-distance island traversal,
-makes loaded cargo transport reliable, and creates unforgettable spectator scenes for postcards and
+`seat` Part — whether it's a built-in wooden `rowboat`, a wind-driven `sailboat`, a `hand wagon`, or
+a wild motor-powered raft invented by an agent. Riding solves long-distance island traversal, makes
+loaded cargo transport reliable, and creates unforgettable spectator scenes for postcards and
 timelapses.
 
 ## Current Baseline in Repo
@@ -28,9 +28,10 @@ Inspect these files before editing:
   `"seat"` alongside `"mattress"` fits the exact existing engine-Part pattern (ADR 0002)!
 - [`src/sim/nature.ts`](../../src/sim/nature.ts): already includes `hand cart` (axles + wheels) and
   `raft` / `windmill` as worked examples.
-- [`src/sim/sim.ts`](../../src/sim/sim.ts): `Agent` tracks `sleeping?: number` and `carrying?:
-  number`; adding `riding?: number` (Object id) + `seatPart?: number` follows the same clean
-  lifecycle.
+- [`src/sim/sim.ts`](../../src/sim/sim.ts): `Agent` tracks `sleeping?: number` and
+  `carrying?:
+  number`; adding `riding?: number` (Object id) + `seatPart?: number` follows the same
+  clean lifecycle.
 - [`src/sim/bodytools.ts`](../../src/sim/bodytools.ts): `push`, `carry`, `put_down` (noting ROADMAP
   Known Gap: pushing a loaded cart previously pushed the top cargo item instead of the cart!).
 - [`src/render/body.ts`](../../src/render/body.ts): poses Floatsee & custom-Design villager rigs
@@ -39,6 +40,7 @@ Inspect these files before editing:
 ## Detailed Deliverables
 
 ### Sub-Task A — `seat` Catalog Part & Worked-Example Vehicles (`src/sim/catalog.ts`, `src/sim/nature.ts`, `src/sim/physics.ts`)
+
 Keep vehicles 100% Catalog-driven (no hardcoded vehicle classes!).
 
 1. Add `"seat"` to `FURNITURE` in `src/sim/catalog.ts` (`shape: "box"`, unlocked at `camp` or
@@ -61,6 +63,7 @@ Keep vehicles 100% Catalog-driven (no hardcoded vehicle classes!).
      smoothly, so crates/lanterns/barrels actually ride along without immediately sliding off!
 
 ### Sub-Task B — MCP Transit Tools: `ride`, `steer`, `dismount` (`src/sim/vehicletools.ts`, `src/sim/tools.ts`, `src/sim/sim.ts`)
+
 Give AI agents intuitive, timeout-safe MCP tools for traveling by vehicle.
 
 1. **`ride { x, z }`** (generator job):
@@ -85,18 +88,21 @@ Give AI agents intuitive, timeout-safe MCP tools for traveling by vehicle.
    - Steps off onto the nearest safe adjacent dry block or shallow wadable tile within 3 tiles (so
      villagers stepping out of a boat near a bank or pier land neatly ashore, never trapped inside a
      wall or drowned).
-   - Also automatically dismounts safely if a vehicle catches fire, flips past 75°, or is dismantled.
-4. Update `look` & `join` status lines to note when a villager is riding (e.g., `"Riding: sailboat
+   - Also automatically dismounts safely if a vehicle catches fire, flips past 75°, or is
+     dismantled.
+4. Update `look` & `join` status lines to note when a villager is riding (e.g.,
+   `"Riding: sailboat
    (#14)"`) and show nearby rideable vehicles in `look`.
 
 ### Sub-Task C — Seated Visuals, Rowing/Sailing Motion, Wakes & Rules (`src/render/body.ts`, `src/render/particles.ts`, `src/sim/rules.ts`, `src/audio.ts`)
+
 Make watching a Floatsee sail down a river or drive a wagon look extraordinary.
 
 1. **Seated Floatsee animation (`src/sim/sim.ts`, `src/render/body.ts`):**
    - Add `Anim.Ride: 12` (and `Anim.Row: 13` while propelling a boat!).
-   - Pose the Floatsee snugly on the seat, leaning slightly into turns, with rhythmic paddling/rowing
-     arm motion (plus a rendered wooden oar when rowing!), and floating head bobbing smoothly with
-     the hull.
+   - Pose the Floatsee snugly on the seat, leaning slightly into turns, with rhythmic
+     paddling/rowing arm motion (plus a rendered wooden oar when rowing!), and floating head bobbing
+     smoothly with the hull.
 2. **Trail effects & audio (`src/render/particles.ts`, `src/audio.ts`):**
    - Moving boats leave a lush V-shaped foam wake + gentle oar splashes (`src/render/particles.ts`
      from Feature 05) and soft lapping-hull audio.
@@ -117,7 +123,8 @@ Make watching a Floatsee sail down a river or drive a wagon look extraordinary.
 
 ## Verification & Acceptance Gate
 
-- [ ] `deno task check` and `deno task test` pass, including a new `src/sim/vehicle_test.ts` testing:
+- [ ] `deno task check` and `deno task test` pass, including a new `src/sim/vehicle_test.ts`
+      testing:
   - Building & riding a `rowboat`, `sailboat`, and `wagon`,
   - Steering down a river and across land slopes,
   - Wind boost on `sailboat` vs `rowboat`,

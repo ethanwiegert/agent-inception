@@ -24,13 +24,15 @@ structures.
 
 Inspect these files before editing:
 
-- [`src/sim/worldgen.ts`](../../src/sim/worldgen.ts): defaults to `sizeX = 256, sizeZ = 256, sizeY =
-  64`, `SEA_LEVEL = 18`. Single monolithic rolling-hill + terrace + warped-river formula with one
-  grass/sand/clay/gravel surface palette.
+- [`src/sim/worldgen.ts`](../../src/sim/worldgen.ts): defaults to
+  `sizeX = 256, sizeZ = 256, sizeY =
+  64`, `SEA_LEVEL = 18`. Single monolithic rolling-hill +
+  terrace + warped-river formula with one grass/sand/clay/gravel surface palette.
 - [`src/sim/sim.ts`](../../src/sim/sim.ts) & [`src/sim/save.ts`](../../src/sim/save.ts):
   `SAVE_VERSION = 4`. `SaveData` currently does **not** record `sizeX`, `sizeY`, `sizeZ`, or
-  `genVersion`, and `edits` / `crops` / `props` encode flat indices dependent on `sizeX` and `sizeZ`.
-  Changing default dimensions without storing them in `SaveData` would break every existing save!
+  `genVersion`, and `edits` / `crops` / `props` encode flat indices dependent on `sizeX` and
+  `sizeZ`. Changing default dimensions without storing them in `SaveData` would break every existing
+  save!
 - [`src/sim/props.ts`](../../src/sim/props.ts): `generateProps` runs on a 3×3 jittered grid with
   zones `forest`, `highland`, `meadow`, `shore`, `shallows` read from `nature.ts` Designs.
 - [`src/sim/animals.ts`](../../src/sim/animals.ts) & [`src/sim/fish.ts`](../../src/sim/fish.ts):
@@ -45,6 +47,7 @@ Inspect these files before editing:
 ## Detailed Deliverables
 
 ### Sub-Task A — Explicit World Dimensions & `SAVE_VERSION` 4 → 5 Migration (`src/sim/save.ts`, `src/sim/sim.ts`, `src/sim/worldgen.ts`)
+
 Make world size and generator version first-class saved properties.
 
 1. Bump `SAVE_VERSION` from `4` to `5` in `src/sim/save.ts`.
@@ -53,17 +56,20 @@ Make world size and generator version first-class saved properties.
    - `sizeY: number` (default `64`)
    - `sizeZ: number` (default `512`)
    - `genVersion: number` (`1` = original v1 `256²` generator; `2` = v1.1 biome generator)
-3. Add `MIGRATIONS[4]` in `src/sim/save.ts` that stamps `version: 5, sizeX: 256, sizeY: 64, sizeZ:
-   256, genVersion: 1` onto any v4 save! Keep `generateWorldV1` intact so migrated v4 saves
-   regenerate their exact original terrain, rivers, and props before replaying `edits`.
+3. Add `MIGRATIONS[4]` in `src/sim/save.ts` that stamps
+   `version: 5, sizeX: 256, sizeY: 64, sizeZ:
+   256, genVersion: 1` onto any v4 save! Keep
+   `generateWorldV1` intact so migrated v4 saves regenerate their exact original terrain, rivers,
+   and props before replaying `edits`.
 4. Support an optional `?size=256` URL param (for dev/perf comparisons) while defaulting all new
    worlds to `512×512×64` (`genVersion: 2`).
-5. Update `Sim.spawn()` (`r < 64` → proportional radius up to `128`), `findPath` (`maxNodes`
-   default scaled from `8000` → `16000` for longer walks across 512²), and `save_test.ts` with a
-   regression test loading a realistic v4 `256²` save fixture with block edits, crops, and agents
-   and verifying every coordinate and block matches 100%.
+5. Update `Sim.spawn()` (`r < 64` → proportional radius up to `128`), `findPath` (`maxNodes` default
+   scaled from `8000` → `16000` for longer walks across 512²), and `save_test.ts` with a regression
+   test loading a realistic v4 `256²` save fixture with block edits, crops, and agents and verifying
+   every coordinate and block matches 100%.
 
 ### Sub-Task B — Coherent 512×512×64 Geography & Painterly Biomes (`src/sim/worldgen.ts`, `src/sim/props.ts`, `src/sim/nature.ts`)
+
 Give the larger island distinct, discoverable character while keeping the center welcoming.
 
 1. Keep the **central sanctuary clearing** around `(sizeX/2, sizeZ/2)` as gentle sunlit meadow near
@@ -83,8 +89,8 @@ Give the larger island distinct, discoverable character while keeping the center
    - **Willow River Delta & Marsh** (low-lying river mouths: clay banks, lush reeds, dense lily-pad
      ponds, weeping/broad canopy trees)
 3. Upgrade river carving for 512²:
-   - Carve a primary winding river plus 1–2 gentle tributaries meeting it, widening gracefully into a
-     shallow delta/cove where it meets the sea, with occasional calm inland ponds.
+   - Carve a primary winding river plus 1–2 gentle tributaries meeting it, widening gracefully into
+     a shallow delta/cove where it meets the sea, with occasional calm inland ponds.
    - Ensure `generateWorld` + `generateProps` completes in **< 120 ms** for `512×512×64` (keep using
      memoized noise gradients, zero per-column allocations).
 4. Add 1–2 tasteful Catalog flora Designs in `src/sim/nature.ts` (still pure Catalog data per ADR
@@ -92,6 +98,7 @@ Give the larger island distinct, discoverable character while keeping the center
    `driftwood` (for highlands & coves) — keeping total Catalog entries lean and purposeful.
 
 ### Sub-Task C — Rare, Tasteful Natural Landmarks (`src/sim/worldgen.ts`, `src/sim/props.ts`)
+
 Make exploring the 512² world rewarding without cluttering agent build space.
 
 1. Place **3–5 deterministic micro-landmarks** per 512² island (well outside the central 40-block
@@ -106,6 +113,7 @@ Make exploring the 512² world rewarding without cluttering agent build space.
    are exploring and can journal or build to fit the landscape.
 
 ### Sub-Task D — Terrain, Shoreline, Water & Flora Graphical Detail Pass (`src/render/terrain.ts`, `src/render/water.ts`, `src/render/grass.ts`, `src/render/designs.ts`, `src/render/look.ts`)
+
 Directly answer Ethan's goal of **increasing graphical detail and polish across existing assets**:
 
 1. **Terrain & cliff micro-detail (`src/render/terrain.ts`):**
@@ -118,8 +126,8 @@ Directly answer Ethan's goal of **increasing graphical detail and polish across 
      truth!).
 2. **Shoreline & shallow-water craft (`src/render/water.ts`, `src/render/terrain.ts`):**
    - Add crisp animated underwater **sunlight caustics** dancing across shallow sandy riverbeds and
-     lagoons (fading smoothly with depth and cloud cover, zero extra passes — computed in
-     `water.ts` / `terrain.ts`!).
+     lagoons (fading smoothly with depth and cloud cover, zero extra passes — computed in `water.ts`
+     / `terrain.ts`!).
    - Refine shoreline wet-sand gradient and lapping foam breakup so beaches and coves feel crisp and
      tactile at both close and wide camera angles.
 3. **Tree & flora silhouette craft (`src/render/designs.ts`, `src/sim/nature.ts`):**
@@ -131,6 +139,7 @@ Directly answer Ethan's goal of **increasing graphical detail and polish across 
      every preset looks publication-ready for postcards in Feature 08.
 
 ### Sub-Task E — Scaling Camera, Shadows, Animals, Fish & Ambient Life to 512² (`src/camera.ts`, `src/render/renderer.ts`, `src/sim/animals.ts`, `src/sim/fish.ts`)
+
 Make every world-bound system feel natural at 512×512.
 
 1. **Camera (`src/camera.ts`):** Scale `MAX_DIST` dynamically with world size (`160` on 256², `240`
@@ -165,4 +174,5 @@ Make every world-bound system feel natural at 512×512.
       look presets (`natural`, `crisp`, `lush`, `storybook`).
 - [ ] Visual inspection confirms smooth sloped faces (no dark facet stripes), crisp shallow-water
       caustics, natural biome transitions, and clean landmarks.
-- [ ] Write report in `docs/playtests/0015-v1.1-02-world-biomes.md` and update `docs/v1.1/README.md`.
+- [ ] Write report in `docs/playtests/0015-v1.1-02-world-biomes.md` and update
+      `docs/v1.1/README.md`.

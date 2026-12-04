@@ -1,8 +1,8 @@
 # agent-inception v1.1 — Master Execution Playbook
 
-This directory defines the **v1.1 release roadmap** (~100 hours of autonomous development across
-8 dependency-ordered features) on the `v1.1` branch. Every spec is written so a cloud coding agent
-can execute complete, test-verified, visually checked development cycles without guesswork.
+This directory defines the **v1.1 release roadmap** (~100 hours of autonomous development across 8
+dependency-ordered features) on the `v1.1` branch. Every spec is written so a cloud coding agent can
+execute complete, test-verified, visually checked development cycles without guesswork.
 
 > [!IMPORTANT]
 > **Read before writing any code:** [`CLAUDE.md`](../../CLAUDE.md),
@@ -22,8 +22,8 @@ share**:
    rain-darkened surfaces, bending grass under rolling objects, boats drifting along rivers, and
    expressive idle Floatsees turn the island from a static diorama into a living place.
 3. **Effortless social sharing.** Spectators should be able to turn any island into a gorgeous
-   framed vintage postcard or a 16:9 / 1:1 / 9:16 timelapse clip in one or two clicks — right in
-   the browser, zero external tools, and **never** leaking secret MCP links.
+   framed vintage postcard or a 16:9 / 1:1 / 9:16 timelapse clip in one or two clicks — right in the
+   browser, zero external tools, and **never** leaking secret MCP links.
 4. **Hard technical invariants stay sacred:**
    - **Zero runtime dependencies.** Pure TypeScript + WebGPU only. No npm/jsr runtime packages, no
      WebGL fallback, no WASM kernels in v1.1.
@@ -57,34 +57,37 @@ flowchart LR
   F7 --> F8["08 Chronicle, Postcards & Timelapse (~14h)"]
 ```
 
-| #  | Feature | Spec | Est. Effort | Depends On | Save Bump | Status |
-| -- | ------- | ---- | ----------- | ---------- | --------- | ------ |
-| 01 | Performance & Scaling Foundation (GPU + Sim) | [`01-performance-scaling.md`](01-performance-scaling.md) | ~14 h | — | None | `[ ]` Todo |
-| 02 | Expanded 512×512×64 World, Biomes & Visual Detail | [`02-world-expansion-biomes.md`](02-world-expansion-biomes.md) | ~14 h | 01 | v4 → v5 | `[ ]` Todo |
-| 03 | Living Weather, Directional Wind & Atmosphere | [`03-living-weather-atmosphere.md`](03-living-weather-atmosphere.md) | ~12 h | 01, 02 | v5 → v6 (optional fields) | `[ ]` Todo |
-| 04 | Living Ecosystems — Fauna Detail & Curated Critters | [`04-wildlife-detail-ecosystems.md`](04-wildlife-detail-ecosystems.md) | ~14 h | 02, 03 | Compatible (defaulted) | `[ ]` Todo |
-| 05 | Tactile World Physics — Swimming, Currents & Wind | [`05-alive-physics-swimming.md`](05-alive-physics-swimming.md) | ~14 h | 01, 03, 04 | v6 → v7 (if Part/state added) | `[ ]` Todo |
-| 06 | Boats, Carts & Riding Across the Island | [`06-boats-carts-riding.md`](06-boats-carts-riding.md) | ~12 h | 05 | Compatible (defaulted) | `[ ]` Todo |
-| 07 | Living Villagers, Expressive Habits & World Moments | [`07-living-villagers-moments.md`](07-living-villagers-moments.md) | ~10 h | 04, 06 | v7 → v8 (moments log) | `[ ]` Todo |
-| 08 | Background World Chronicle & Social Share Studio | [`08-chronicle-postcard-studio.md`](08-chronicle-postcard-studio.md) | ~14 h | 02, 07 | Separate IDB store | `[ ]` Todo |
+| #  | Feature                                             | Spec                                                                   | Est. Effort | Depends On | Save Bump                     | Status     |
+| -- | --------------------------------------------------- | ---------------------------------------------------------------------- | ----------- | ---------- | ----------------------------- | ---------- |
+| 01 | Performance & Scaling Foundation (GPU + Sim)        | [`01-performance-scaling.md`](01-performance-scaling.md)               | ~14 h       | —          | None                          | `[ ]` Todo |
+| 02 | Expanded 512×512×64 World, Biomes & Visual Detail   | [`02-world-expansion-biomes.md`](02-world-expansion-biomes.md)         | ~14 h       | 01         | v4 → v5                       | `[ ]` Todo |
+| 03 | Living Weather, Directional Wind & Atmosphere       | [`03-living-weather-atmosphere.md`](03-living-weather-atmosphere.md)   | ~12 h       | 01, 02     | v5 → v6 (optional fields)     | `[ ]` Todo |
+| 04 | Living Ecosystems — Fauna Detail & Curated Critters | [`04-wildlife-detail-ecosystems.md`](04-wildlife-detail-ecosystems.md) | ~14 h       | 02, 03     | Compatible (defaulted)        | `[ ]` Todo |
+| 05 | Tactile World Physics — Swimming, Currents & Wind   | [`05-alive-physics-swimming.md`](05-alive-physics-swimming.md)         | ~14 h       | 01, 03, 04 | v6 → v7 (if Part/state added) | `[ ]` Todo |
+| 06 | Boats, Carts & Riding Across the Island             | [`06-boats-carts-riding.md`](06-boats-carts-riding.md)                 | ~12 h       | 05         | Compatible (defaulted)        | `[ ]` Todo |
+| 07 | Living Villagers, Expressive Habits & World Moments | [`07-living-villagers-moments.md`](07-living-villagers-moments.md)     | ~10 h       | 04, 06     | v7 → v8 (moments log)         | `[ ]` Todo |
+| 08 | Background World Chronicle & Social Share Studio    | [`08-chronicle-postcard-studio.md`](08-chronicle-postcard-studio.md)   | ~14 h       | 02, 07     | Separate IDB store            | `[ ]` Todo |
 
-**Total target budget:** ~104 hours (including tests, benchmarks, visual checks, and playtest gates).
+**Total target budget:** ~104 hours (including tests, benchmarks, visual checks, and playtest
+gates).
 
 ## Standard Operating Procedure (Cloud Agent Loop)
 
 Follow this cycle for every feature (`01` through `08`):
 
 ### 1. Pre-Flight
+
 - Read the feature spec in full, plus every file listed in its **Current Baseline in Repo** section.
-- Check `git status` and ensure you are branching off or committing cleanly onto `v1.1` (recommended:
-  short-lived feature branches like `v1.1/01-perf-scaling` merged back to `v1.1` via clean commits
-  or PRs, never directly into `main`).
+- Check `git status` and ensure you are branching off or committing cleanly onto `v1.1`
+  (recommended: short-lived feature branches like `v1.1/01-perf-scaling` merged back to `v1.1` via
+  clean commits or PRs, never directly into `main`).
 - Record baseline numbers before editing:
   - Run `deno task check` and `deno task test`.
   - Run `deno task bench` (once added in Feature 01) and `deno task shotset /tmp/before-NN` so you
     have objective before/after proof.
 
 ### 2. Phased Implementation (Sub-Task by Sub-Task)
+
 - Implement each feature's sub-tasks (`A`, `B`, `C`…) in order, making a clean commit after each
   green sub-task so work is recoverable and reviewable.
 - Write sim unit tests **before or alongside** implementation (`src/sim/*_test.ts`).
@@ -96,11 +99,13 @@ Follow this cycle for every feature (`01` through `08`):
   `CLAUDE.md`.
 
 ### 3. Mandatory Verification Gate (Per Feature)
+
 Do **not** mark a feature `[x] Done` until **all** of the following pass:
 
 1. **Static & unit checks:**
    - `deno fmt` followed by `deno task check` (zero type, lint, or fmt issues).
-   - `deno task test` (all existing + newly added unit, determinism, migration, and i18n tests pass).
+   - `deno task test` (all existing + newly added unit, determinism, migration, and i18n tests
+     pass).
 2. **Performance & memory check:**
    - `deno task bench` meets or improves every budget specified in Feature 01 (and never regresses
      500-body physics or 512² worldgen/meshing budgets).

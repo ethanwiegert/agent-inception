@@ -11,13 +11,13 @@
 ## Goal & Design Intent
 
 Make the island feel genuinely **populated, expressive, and handcrafted** — with the primary
-emphasis on **upgrading the visual detail, charm, and lifelike behavior of every species and
-ambient creature that already exists**, followed by a small, curated set of cozy biome critters
-that fill genuine ecological niches.
+emphasis on **upgrading the visual detail, charm, and lifelike behavior of every species and ambient
+creature that already exists**, followed by a small, curated set of cozy biome critters that fill
+genuine ecological niches.
 
 > [!IMPORTANT]
-> **Guiding principle from Ethan:** Do **not** bloat the world by adding 10+ generic animals.
-> Spend ~70% of this milestone polishing the existing 5 animal species, 5 fish species, and 6
+> **Guiding principle from Ethan:** Do **not** bloat the world by adding 10+ generic animals. Spend
+> ~70% of this milestone polishing the existing 5 animal species, 5 fish species, and 6
 > shader-driven ambient life forms to miniature-diorama quality, and ~30% adding 3 thoughtfully
 > chosen cozy critters with clear ecological value.
 
@@ -41,6 +41,7 @@ Inspect these files before editing:
 ## Detailed Deliverables
 
 ### Sub-Task A — Priority 1: Visual & Animation Upgrade of Existing Fauna (`src/sim/nature.ts`, `src/render/fauna.ts`, `src/sim/animals.ts`, `src/sim/protocol.ts`)
+
 Make every existing animal look richer and move with charm up close (especially in `morning-close`
 and postcard shots!).
 
@@ -61,8 +62,8 @@ and postcard shots!).
      animal), **wing flutters** on chickens/ducks when startled, and **curled sleeping pose** at
      night.
    - Support **baby / young animals** (`scale ~ 0.62`, slightly bouncier gait, sticking near herd
-     center): deterministically spawn 1 youngling in select herds (flag bit in `ANIMAL_STRIDE` flags,
-     no product drop until adult — pure visual warmth!).
+     center): deterministically spawn 1 youngling in select herds (flag bit in `ANIMAL_STRIDE`
+     flags, no product drop until adult — pure visual warmth!).
 3. **Richer lifelike herd behaviors (`src/sim/animals.ts`):**
    - **Drink at water:** thirsty land herds occasionally stroll to a nearby river/pond bank and dip
      their heads to drink.
@@ -72,18 +73,21 @@ and postcard shots!).
      sunlit patches, and rest together at night.
 
 ### Sub-Task B — Priority 1: Fish & Aquatic Life Polish (`src/sim/fish.ts`, `src/render/fauna.ts`, `src/render/water.ts`)
+
 Make rivers, ponds, and turquoise coves genuinely mesmerizing to watch.
 
 1. **Higher-detail fish schooling (`src/render/fauna.ts`):**
    - Smooth curved banking turns (body yaw + slight roll along tangent) instead of rigid straight
      segments, varied depth per fish inside the school, and subtle metallic scale glint in sunlight.
    - Occasional deterministic **surface leaps** (a trout or minnow arcs cleanly out of the water for
-     ~0.4 s every few seconds in sunlit calm water, triggering a visible splash ring on the surface!).
+     ~0.4 s every few seconds in sunlit calm water, triggering a visible splash ring on the
+     surface!).
 2. **Reactivity (`src/sim/fish.ts`):**
-   - Schools gently scatter/dart aside when a swimmer, boat, or dropped rigid body splashes within
-     4 tiles, then regroup smoothly.
+   - Schools gently scatter/dart aside when a swimmer, boat, or dropped rigid body splashes within 4
+     tiles, then regroup smoothly.
 
 ### Sub-Task C — Priority 1: World-Anchored Ambient Life Scaled for 512² (`src/render/life.ts`)
+
 Preserve the "discover ambient life by moving through the world" invariant (never carry insects
 along with the camera!) while fixing sparsity on 512×512 worlds and raising graphical detail.
 
@@ -99,17 +103,20 @@ along with the camera!) while fixing sparsity on 512×512 worlds and raising gra
      inland forests.
    - Fireflies: warm golden-amber lantern pulse clustered near willow riverbanks and ponds at dusk
      and night.
-   - Drifting petals & leaves: synced directly to Feature 03's real wind vector (`frame.wind.xy *
-     frame.wind.z`), spawning softly near birch/forest crowns and tapering off cleanly during rain.
+   - Drifting petals & leaves: synced directly to Feature 03's real wind vector
+     (`frame.wind.xy *
+     frame.wind.z`), spawning softly near birch/forest crowns and tapering
+     off cleanly during rain.
 
 ### Sub-Task D — Priority 2: Curated Cozy Critters & Gentle Ecology (`src/sim/animals.ts`, `src/sim/nature.ts`, `src/render/fauna.ts`, `src/sim/sim.ts`, `src/audio.ts`)
+
 Add **exactly 3** high-charm, non-violent biome critters (all pure Catalog Designs + simple
 deterministic sim loops):
 
 1. **Songbirds (`songbird`):**
-   - Small colorful woodland/meadow birds (robin/bluebird/finch tints from `id`) that hop on
-     meadow grass, peck seeds, and take short **arcing flights** to perch on tree crowns, fence
-     posts, or villager rooftops! Gently take flight when a villager walks right up to them.
+   - Small colorful woodland/meadow birds (robin/bluebird/finch tints from `id`) that hop on meadow
+     grass, peck seeds, and take short **arcing flights** to perch on tree crowns, fence posts, or
+     villager rooftops! Gently take flight when a villager walks right up to them.
    - Soft dawn/morning chirp hooks in `src/audio.ts`.
 2. **Frogs (`frog`):**
    - Found on willow riverbanks, marsh edges, and lily pads (`habitat: "shore"`). Sit quietly with
@@ -123,7 +130,9 @@ deterministic sim loops):
      plant wildflowers beside their farms!
 
 ### Guidance for Future Curated Additions (Rubric for the Cloud Agent)
-Before adding *any* extra ambient detail beyond the 3 critters above, verify it passes all 4 checks:
+
+Before adding _any_ extra ambient detail beyond the 3 critters above, verify it passes all 4 checks:
+
 1. **Strictly cozy & peaceful:** No predators, no animal combat, no death/starvation.
 2. **Distinct silhouette & biome role:** Noticeably different motion and habitat from existing
    species (e.g., tiny shore crabs scuttling on sandy beaches is good; a 4th nearly identical
@@ -146,8 +155,8 @@ Before adding *any* extra ambient detail beyond the 3 critters above, verify it 
 - [ ] `deno task check` and `deno task test` pass (including new tests for bee pollination boost,
       rain-sheltering behavior, frog/songbird habitat spawning on 512², and determinism across 300
       ticks).
-- [ ] `deno task bench` confirms populated `512×512` sim tick with all upgraded wildlife stays
-      **< 2.0 ms/tick**.
+- [ ] `deno task bench` confirms populated `512×512` sim tick with all upgraded wildlife stays **<
+      2.0 ms/tick**.
 - [ ] `deno task shotset /tmp/after-04` passes with `gpuErrors: []`, including close-up fauna
       verification shots (`fauna-meadow`, `fauna-shore-frogs`, `fauna-river-fish`, `dusk-fireflies`)
       checked for silhouette clarity, charm, and zero floating/clipping parts.
