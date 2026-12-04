@@ -5,6 +5,7 @@
   },
   "tasks": {
     "dev": "deno run -A tools/dev.ts",
+    "bench": "deno run -A tools/bench.ts",
     "build": "deno run -A tools/build.ts",
     "bridge": "deno run -A tools/bridge.ts",
     "host": "deno run -A tools/host.ts",

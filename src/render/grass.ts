@@ -3,7 +3,7 @@ import { grassWeightWgsl, slopeDropWgsl, type SurfaceTexture } from "./surface.t
 import type { Layouts } from "./renderer.ts";
 
 /** Blades the compact buffer can hold (32 bytes each). */
-const MAX_BLADES = 900_000;
+export const MAX_BLADES = 900_000;
 /** Wildflower blades held in a separate small buffer so opaque grass keeps hardware Early-Z. */
 const MAX_FLOWERS = 32_768;
 const WORKGROUP = 64;

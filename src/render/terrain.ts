@@ -362,6 +362,8 @@ const srgbToLinear = (c: number) => Math.pow(c / 255, 2.2);
 
 /** Owns chunk meshes and draws them; remeshes chunks whose world version changed. */
 export class TerrainRenderer {
+  /** Sum of quads over all chunk meshes; kept in step by update(). */
+  totalQuads = 0;
   private chunks: ChunkMesh[];
   private indexBuffer: GPUBuffer | null = null;
   private originBuffer: GPUBuffer;
@@ -493,6 +495,7 @@ export class TerrainRenderer {
       );
       chunk.buffer?.destroy();
       chunk.buffer = null;
+      this.totalQuads += verts.length / 8 - chunk.quads;
       chunk.quads = verts.length / 8;
       chunk.version = version;
       if (chunk.quads > 0) {

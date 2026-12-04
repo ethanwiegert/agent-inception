@@ -18,7 +18,7 @@ import { FieldMap } from "./fieldmap.ts";
 import { buildAnimals, buildFish, defineFishModels, FaunaModels, type FishModel } from "./fauna.ts";
 import { anyGrowing, buildObjects, buildProps, CropLooks, FloraModels } from "./flora.ts";
 import { F } from "./frame.ts";
-import { GrassRenderer } from "./grass.ts";
+import { GrassRenderer, MAX_BLADES } from "./grass.ts";
 import { applyLook, type Look, type Weather } from "./look.ts";
 import { LightTexture } from "./lighttex.ts";
 import { InstanceBatch, MeshLibrary } from "./meshes.ts";
@@ -103,6 +103,16 @@ export interface RenderStats {
   gpuMs: number;
   grassBlades: number;
   chunksRebuilt: number;
+  /** Total terrain quads currently meshed. */
+  terrainQuads: number;
+  /** Instanced flora (props and ground cover) in the last upload. */
+  floraInstances: number;
+  /** Instanced bodies (agents, animals, objects) in the last upload. */
+  bodyInstances: number;
+  /** Last FieldMap CPU rebuild, in milliseconds. */
+  fieldMapMs: number;
+  /** Rough VRAM footprint of world textures, terrain, grass and shadow maps, in MB. */
+  estVramMB: number;
 }
 
 /** Feature tier: `low` (software adapters) keeps the single forward pass; `medium` adds scene
@@ -111,7 +121,16 @@ export interface RenderStats {
 export type Quality = "low" | "medium" | "high";
 
 export class Renderer {
-  readonly stats: RenderStats = { gpuMs: 0, grassBlades: 0, chunksRebuilt: 0 };
+  readonly stats: RenderStats = {
+    gpuMs: 0,
+    grassBlades: 0,
+    chunksRebuilt: 0,
+    terrainQuads: 0,
+    floraInstances: 0,
+    bodyInstances: 0,
+    fieldMapMs: 0,
+    estVramMB: 0,
+  };
   /** Passes to skip, for profiling: "shadow", "terrain", "grass", "water", "sky", "bodies",
    * "props", "fire", "bloom", "depthdown", "ao", "shafts", "life". */
   debug = new Set<string>();
@@ -367,8 +386,11 @@ export class Renderer {
 
     this.terrain.setBlocks(scene.blocks);
     this.stats.chunksRebuilt = this.terrain.update();
+    this.stats.terrainQuads = this.terrain.totalQuads;
     this.surface.update();
+    const fieldT = performance.now();
     this.fieldmap.update(this.surface, scene.props, scene.tick);
+    this.stats.fieldMapMs = performance.now() - fieldT;
     this.cropLooks.update(scene.crops, scene.cropsVersion, scene.catalog);
     this.crops.update(this.cropLooks.blades, this.cropLooks.version);
     this.bodies.instances.clear();
@@ -389,6 +411,9 @@ export class Renderer {
     this.models.upload(this.bodies);
     this.decals.upload();
     this.updateFlora(scene, time);
+    this.stats.bodyInstances = this.bodies.instances.count;
+    this.stats.floraInstances = this.flora.instances.count + this.groundCover.instances.count;
+    this.stats.estVramMB = this.estimateVramMB();
     this.particles.update(
       scene.objects,
       scene.bodies,
@@ -707,6 +732,18 @@ export class Renderer {
     );
     this.models.upload(flora);
     this.models.upload(groundCover);
+  }
+
+  /** Rough VRAM footprint of the big GPU allocations (world textures, terrain, grass, shadows). */
+  private estimateVramMB(): number {
+    const w = this.world.sizeX, h = this.world.sizeY, d = this.world.sizeZ;
+    const light = Math.min(w, 256) * h * Math.min(d, 256) * 4;
+    const shadow = this.shadowSize * this.shadowSize * 2 * 4;
+    const fieldmap = w * d * 2;
+    const surface = w * d * 8;
+    const terrain = this.terrain.totalQuads * 56;
+    const grass = (MAX_BLADES + 32768) * 32;
+    return (light + shadow + fieldmap + surface + terrain + grass) / (1024 * 1024);
   }
 
   /** Scratch distances for the pusher selection (squared, sorted ascending). */
