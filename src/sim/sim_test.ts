@@ -44,7 +44,12 @@ Deno.test("an agent can till, plant and harvest a plot", () => {
   assert(tilled >= 4, till.text);
   assert(harvest.text.startsWith(`Harvested ${tilled} `), harvest.text);
   assertEquals(fern.inventory.wheat, tilled);
-  assertEquals(fern.inventory["wheat seeds"], 16 + tilled);
+  // The built-in lucky-harvest Rule may add one seed per harvested plant.
+  assert(
+    fern.inventory["wheat seeds"] >= 16 + tilled &&
+      fern.inventory["wheat seeds"] <= 16 + tilled * 2,
+    `wheat seeds: ${fern.inventory["wheat seeds"]}`,
+  );
   assertEquals(sim.world.get(x, sim.world.heightAt(x, z), z), Block.Farmland);
 });
 
