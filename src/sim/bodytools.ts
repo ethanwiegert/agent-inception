@@ -298,6 +298,7 @@ export const BODY_HANDLERS: Record<string, Handler> = {
       // Whatever rested on it is left in the air: it falls.
       sim.physics.wakeNear(sim.objects.list, c[0], c[1], c[2], 1);
       o.held = agent.id;
+      delete o.anchor; // lifting a mooring buoy casts off its old tether
       o.heldTurn = quatMul(quatConj(yawQuat(agent.yaw)), o.rot);
       o.mover = agent.name;
       o.asleep = false;

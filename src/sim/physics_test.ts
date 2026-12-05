@@ -604,6 +604,21 @@ Deno.test("toss throws a light carried object in a bounded arc", () => {
   err(run(sim, "a", "toss", { x: tx, z: tz }), "aren't carrying");
 });
 
+Deno.test("carrying a tethered object casts off its old mooring", () => {
+  const { sim, x, z, g } = site();
+  const buoy = design(sim, "test carried tethered buoy", [
+    box("cork", [0.5, 0.3, 0.5]),
+    { part: "tether", material: "rope", at: [0.25, 0.45, 0.25], size: [0.05, 0.5, 0.05] },
+  ]);
+  const o = spawn(sim, buoy, [x + 2, g + 0.05, z + 2]);
+  o.anchor = sim.physics.center(o);
+  ok(run(sim, "a", "carry", { x: x + 2, z: z + 2 }));
+  assert(!o.anchor, "carry cast off the mooring");
+  const fern = sim.agents[0];
+  ok(run(sim, "a", "toss", { x: Math.floor(fern.x) + 3, z: Math.floor(fern.z) + 2 }));
+  assert(!o.anchor, "the tossed buoy is not pulled back to the old mooring");
+});
+
 Deno.test("wind vane piece shapes keep their sail markers", () => {
   const sim = new Sim(7);
   const entry = sim.catalog.byName("wind vane");
