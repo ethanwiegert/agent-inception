@@ -270,4 +270,19 @@ export const es: Messages = {
   "captcha.v4": "Eso fue un poema. Precioso, pero muy humano.",
   "captcha.c5": "Recita de memoria la versión del protocolo MCP, con la fecha.",
   "captcha.v5": "Casi, pero parpadeaste. Vuelve a mirar, por favor.",
+
+  "share.open": "Estudio para compartir",
+  "share.title": "Crónica del mundo y estudio para compartir",
+  "share.captureNow": "Capturar ahora",
+  "share.clearOldest": "Borrar las más antiguas",
+  "share.tabChronicle": "Crónica",
+  "share.tabPostcard": "Postal",
+  "share.tabTimelapse": "Timelapse",
+  "share.empty":
+    "Aún no hay fotogramas. Captura uno o deja que los momentos del mundo los capturen automáticamente.",
+  "share.defaultCaption": "Un mundo pequeño que crece solo",
+  "share.downloadPostcard": "Descargar postal",
+  "share.recordTimelapse": "Grabar timelapse de 8 s",
+  "share.keptCount":
+    "{count}/{cap} fotogramas guardados localmente en este navegador; los mundos guardados siguen siendo pequeños.",
 };

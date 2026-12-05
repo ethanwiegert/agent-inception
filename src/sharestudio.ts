@@ -1,5 +1,7 @@
 /** World Chronicle and Share Studio: local IndexedDB snapshots plus postcard/timelapse export. */
 
+import { t } from "./i18n.ts";
+
 interface Frame {
   id?: number;
   at: number;
@@ -57,7 +59,7 @@ export function createShareStudio(
   document.head.append(style);
   const open = document.createElement("button");
   open.className = "ai-share-open";
-  open.textContent = "Share studio";
+  open.textContent = t("share.open");
   const panel = document.createElement("section");
   panel.className = "ai-studio";
   panel.hidden = true;
@@ -75,9 +77,9 @@ export function createShareStudio(
     selected ??= frames[frames.length - 1] ?? null;
     panel.textContent = "";
     const h = document.createElement("h3");
-    h.textContent = "World Chronicle & Share Studio";
+    h.textContent = t("share.title");
     const snap = document.createElement("button");
-    snap.textContent = "Capture now";
+    snap.textContent = t("share.captureNow");
     snap.onclick = async () => {
       snap.disabled = true;
       const jpeg = await capture();
@@ -100,9 +102,12 @@ export function createShareStudio(
     const tabs = document.createElement("div");
     tabs.className = "ai-tabs";
     for (
-      const [id, label] of [["chronicle", "Chronicle"], ["postcard", "Postcard"], [
+      const [id, label] of [["chronicle", t("share.tabChronicle")], [
+        "postcard",
+        t("share.tabPostcard"),
+      ], [
         "timelapse",
-        "Timelapse",
+        t("share.tabTimelapse"),
       ]] as const
     ) {
       const b = document.createElement("button");
@@ -115,7 +120,7 @@ export function createShareStudio(
       tabs.append(b);
     }
     const clear = document.createElement("button");
-    clear.textContent = "Clear oldest";
+    clear.textContent = t("share.clearOldest");
     clear.onclick = async () => {
       for (const old of frames.slice(0, 12)) await store("readwrite", (s) => s.delete(old.id!));
       if (selected && !frames.slice(12).includes(selected)) selected = null;
@@ -126,15 +131,14 @@ export function createShareStudio(
     if (!selected) {
       const p = document.createElement("p");
       p.className = "ai-note";
-      p.textContent =
-        "No frames yet. Capture one, or let world moments capture them automatically.";
+      p.textContent = t("share.empty");
       panel.append(p);
     } else {
       const img = document.createElement("img");
       img.className = "ai-preview ai-crop";
       img.src = `data:image/jpeg;base64,${selected.jpeg}`;
       const caption = document.createElement("input");
-      caption.value = "A little world, growing by itself";
+      caption.value = t("share.defaultCaption");
       caption.maxLength = 80;
       const crop = document.createElement("select");
       for (const a of ["3:2", "16:9", "1:1"] as const) {
@@ -145,7 +149,7 @@ export function createShareStudio(
       crop.value = aspect;
       crop.onchange = () => (aspect = crop.value as typeof aspect);
       const post = document.createElement("button");
-      post.textContent = "Download postcard";
+      post.textContent = t("share.downloadPostcard");
       post.onclick = async () => {
         const image = new Image();
         image.src = img.src;
@@ -179,7 +183,7 @@ export function createShareStudio(
         a.click();
       };
       const clip = document.createElement("button");
-      clip.textContent = "Record 8 s timelapse";
+      clip.textContent = t("share.recordTimelapse");
       clip.onclick = () => {
         const stream = canvas.captureStream(20);
         const rec = new MediaRecorder(stream, { mimeType: "video/webm" });
@@ -201,8 +205,7 @@ export function createShareStudio(
     }
     const n = document.createElement("p");
     n.className = "ai-note";
-    n.textContent =
-      `${frames.length}/${CAP} frames kept locally in this browser; world saves stay small.`;
+    n.textContent = t("share.keptCount", { count: frames.length, cap: CAP });
     panel.append(n);
   }
   return {

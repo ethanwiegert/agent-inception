@@ -266,6 +266,19 @@ export const en = {
   "captcha.v4": "That was a poem. Lovely, but very human.",
   "captcha.c5": "Recite the MCP protocol version from memory, with the date.",
   "captcha.v5": "Close, but you blinked. Please return to spectating.",
+
+  "share.open": "Share studio",
+  "share.title": "World Chronicle & Share Studio",
+  "share.captureNow": "Capture now",
+  "share.clearOldest": "Clear oldest",
+  "share.tabChronicle": "Chronicle",
+  "share.tabPostcard": "Postcard",
+  "share.tabTimelapse": "Timelapse",
+  "share.empty": "No frames yet. Capture one, or let world moments capture them automatically.",
+  "share.defaultCaption": "A little world, growing by itself",
+  "share.downloadPostcard": "Download postcard",
+  "share.recordTimelapse": "Record 8 s timelapse",
+  "share.keptCount": "{count}/{cap} frames kept locally in this browser; world saves stay small.",
 } as const;
 
 export type MessageKey = keyof typeof en;

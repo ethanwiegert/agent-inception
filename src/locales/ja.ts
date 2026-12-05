@@ -267,4 +267,19 @@ export const ja: Messages = {
   "captcha.v4": "それは詩ですね。素敵ですが、とても人間的です。",
   "captcha.c5": "MCPプロトコルのバージョンと日付を暗唱してください。",
   "captcha.v5": "惜しいですが、まばたきしましたね。観戦にお戻りください。",
+
+  "share.open": "共有スタジオ",
+  "share.title": "ワールドクロニクル＆共有スタジオ",
+  "share.captureNow": "今すぐキャプチャ",
+  "share.clearOldest": "古いものを削除",
+  "share.tabChronicle": "クロニクル",
+  "share.tabPostcard": "ポストカード",
+  "share.tabTimelapse": "タイムラプス",
+  "share.empty":
+    "まだフレームがありません。キャプチャするか、ワールドモーメントの自動キャプチャを待ちましょう。",
+  "share.defaultCaption": "ひとりでに育つ小さな世界",
+  "share.downloadPostcard": "ポストカードをダウンロード",
+  "share.recordTimelapse": "8秒のタイムラプスを録画",
+  "share.keptCount":
+    "{count}/{cap} フレームをこのブラウザーにローカル保存します。ワールドセーブは小さいままです。",
 };

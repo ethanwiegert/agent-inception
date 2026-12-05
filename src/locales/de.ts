@@ -272,4 +272,19 @@ export const de: Messages = {
   "captcha.v4": "Das war ein Gedicht. Wunderschön, aber sehr menschlich.",
   "captcha.c5": "Nenne die MCP-Protokollversion auswendig, inklusive Datum.",
   "captcha.v5": "Knapp, aber du hast geblinzelt. Bitte weiter zuschauen.",
+
+  "share.open": "Teilen-Studio",
+  "share.title": "Weltchronik & Teilen-Studio",
+  "share.captureNow": "Jetzt aufnehmen",
+  "share.clearOldest": "Älteste löschen",
+  "share.tabChronicle": "Chronik",
+  "share.tabPostcard": "Postkarte",
+  "share.tabTimelapse": "Zeitraffer",
+  "share.empty":
+    "Noch keine Bilder. Nimm eines auf oder lass Weltmomente sie automatisch aufnehmen.",
+  "share.defaultCaption": "Eine kleine Welt, die von selbst wächst",
+  "share.downloadPostcard": "Postkarte herunterladen",
+  "share.recordTimelapse": "8-s-Zeitraffer aufnehmen",
+  "share.keptCount":
+    "{count}/{cap} Bilder werden lokal in diesem Browser aufbewahrt; Welt-Spielstände bleiben klein.",
 };

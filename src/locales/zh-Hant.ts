@@ -258,4 +258,17 @@ export const zhHant: Messages = {
   "captcha.v4": "那是一首詩。很美，但太像人類了。",
   "captcha.c5": "請憑記憶背出 MCP 協定版本號與日期。",
   "captcha.v5": "很接近了，但你眨眼了。請回到旁觀席。",
+
+  "share.open": "分享工作室",
+  "share.title": "世界紀事與分享工作室",
+  "share.captureNow": "立即擷取",
+  "share.clearOldest": "清除最舊的",
+  "share.tabChronicle": "紀事",
+  "share.tabPostcard": "明信片",
+  "share.tabTimelapse": "縮時攝影",
+  "share.empty": "還沒有畫面。立即擷取一張，或讓世界時刻自動擷取。",
+  "share.defaultCaption": "一個自行成長的小世界",
+  "share.downloadPostcard": "下載明信片",
+  "share.recordTimelapse": "錄製 8 秒縮時攝影",
+  "share.keptCount": "此瀏覽器本機保留 {count}/{cap} 幀；世界存檔保持小巧。",
 };

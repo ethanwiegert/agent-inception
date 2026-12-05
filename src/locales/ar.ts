@@ -278,4 +278,17 @@ export const ar: Messages = {
   "captcha.v4": "كانت تلك قصيدة. جميلة، لكنها بشرية جداً.",
   "captcha.c5": "اذكر رقم إصدار بروتوكول MCP مع التاريخ من ذاكرتك.",
   "captcha.v5": "قريب، لكنك رمشت. يُرجى العودة للمشاهدة.",
+
+  "share.open": "استوديو المشاركة",
+  "share.title": "سجل العالم واستوديو المشاركة",
+  "share.captureNow": "التقط الآن",
+  "share.clearOldest": "امسح الأقدم",
+  "share.tabChronicle": "السجل",
+  "share.tabPostcard": "بطاقة بريدية",
+  "share.tabTimelapse": "تصوير متسارع",
+  "share.empty": "لا توجد لقطات بعد. التقط واحدة أو دع لحظات العالم تلتقطها تلقائياً.",
+  "share.defaultCaption": "عالم صغير ينمو من تلقاء نفسه",
+  "share.downloadPostcard": "تنزيل البطاقة البريدية",
+  "share.recordTimelapse": "سجل تصويراً متسارعاً لمدة 8 ثوانٍ",
+  "share.keptCount": "يحتفظ هذا المتصفح بـ {count}/{cap} لقطة محلياً؛ تبقى ملفات حفظ العالم صغيرة.",
 };

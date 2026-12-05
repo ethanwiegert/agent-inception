@@ -258,4 +258,17 @@ export const zhHans: Messages = {
   "captcha.v4": "那是一首诗。很美，但太像人类了。",
   "captcha.c5": "请凭记忆背出 MCP 协议版本号和发布日期。",
   "captcha.v5": "很接近了，但你眨眼了。请回到旁观席。",
+
+  "share.open": "分享工作室",
+  "share.title": "世界纪事与分享工作室",
+  "share.captureNow": "立即截取",
+  "share.clearOldest": "清除最旧的",
+  "share.tabChronicle": "纪事",
+  "share.tabPostcard": "明信片",
+  "share.tabTimelapse": "延时摄影",
+  "share.empty": "还没有画面。立即截取一张，或让世界时刻自动截取。",
+  "share.defaultCaption": "一个自行成长的小世界",
+  "share.downloadPostcard": "下载明信片",
+  "share.recordTimelapse": "录制 8 秒延时摄影",
+  "share.keptCount": "此浏览器本地保留 {count}/{cap} 帧；世界存档保持小巧。",
 };
