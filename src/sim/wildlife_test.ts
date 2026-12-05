@@ -1,4 +1,4 @@
-import { ok as assert } from "node:assert/strict";
+import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
 import { SPECIES } from "./animals.ts";
 import { Sim } from "./sim.ts";
 
@@ -75,4 +75,26 @@ Deno.test("wildlife: bees rest in rain and fish scatter from swimmers", async ()
     { x: school.x + 0.4, z: school.z + 0.4, swimming: true },
   ]);
   assert(Math.hypot(school.tx - school.x, school.tz - school.z) > 1, "school darts away");
+});
+
+Deno.test("wildlife: frog, songbird and bee habitats populate 512² deterministically", () => {
+  const a = new Sim(7), b = new Sim(7);
+  for (const name of ["frog", "songbird", "bee"]) {
+    const species = SPECIES.findIndex((s) => s.name === name);
+    assert(a.animals.some((animal) => animal.species === species), `${name} spawned`);
+  }
+  const frogSpecies = SPECIES.findIndex((s) => s.name === "frog");
+  for (const frog of a.animals.filter((animal) => animal.species === frogSpecies)) {
+    let water = false;
+    for (let dz = -3; dz <= 3 && !water; dz++) {
+      for (let dx = -3; dx <= 3 && !water; dx++) {
+        const x = Math.floor(frog.x) + dx, z = Math.floor(frog.z) + dz;
+        const floor = a.world.floorBelow(x, z, a.world.sizeY - 1);
+        water = a.world.waterDepth(x, z, floor) > 0;
+      }
+    }
+    assert(water, `frog at ${frog.x},${frog.z} is near water`);
+  }
+  for (let i = 0; i < 300; i++) a.step(), b.step();
+  assertEquals(a.save(0), b.save(0));
 });

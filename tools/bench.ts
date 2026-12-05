@@ -253,6 +253,13 @@ err("bench: sim_empty_200ticks…");
   results["sim_empty_200ticks"] = stats(tickTimes(sim, 200));
 }
 
+err("bench: wildlife_512_200ticks…");
+{
+  const sim = new Sim(SEED);
+  for (let i = 0; i < 20; i++) sim.step();
+  results["wildlife_512_200ticks"] = stats(tickTimes(sim, 200));
+}
+
 err("bench: physics_500_spread…");
 warmPhysicsBench();
 results["physics_500_spread"] = physicsBench("spread");
@@ -285,6 +292,11 @@ const budgets: Record<string, { actual: number; limit: number; ok: boolean }> = 
     actual: ms(s("physics_500_piled").mean),
     limit: 4.0,
     ok: s("physics_500_piled").mean < 4.0,
+  },
+  "wildlife_512_200ticks.mean_ms<2.0": {
+    actual: ms(s("wildlife_512_200ticks").mean),
+    limit: 2.0,
+    ok: s("wildlife_512_200ticks").mean < 2.0,
   },
 };
 
