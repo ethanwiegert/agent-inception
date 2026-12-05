@@ -295,3 +295,10 @@ Deno.test("a call that moved the villager says where they are now", () => {
   const walked = run(sim, "a", "walk_to", { x: home[0], z: home[1] });
   assertEquals(walked.text, `You arrive. You're now at x=${home[0]} z=${home[1]}.`);
 });
+
+Deno.test("look names the biome a villager stands in", () => {
+  const sim = new Sim(7);
+  run(sim, "s", "join", { name: "Fern" });
+  const text = run(sim, "s", "look").text;
+  assert(text.includes("Biome: "), text);
+});

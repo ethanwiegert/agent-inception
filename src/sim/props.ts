@@ -11,7 +11,7 @@ import { BUILTIN_BLOCKS } from "./blocks.ts";
 import { fbm2 } from "./noise.ts";
 import { hash2 } from "./rng.ts";
 import { Block, World } from "./world.ts";
-import { SEA_LEVEL } from "./worldgen.ts";
+import { biomeAt, SEA_LEVEL } from "./worldgen.ts";
 
 /**
  * Props are plants and boulders standing on a tile: Objects grown from nature's Designs (trees,
@@ -263,6 +263,9 @@ export function generateProps(world: World, seed: number): Map<number, Prop> {
     const h = world.heightAt(x, z);
     return BUILTIN_BLOCKS[world.get(x, h, z)] ?? "";
   };
+  const groveX = coarseNoise(seed + 830, 0.05, 2, 4, sizeX, sizeZ);
+  const groveZ = coarseNoise(seed + 840, 0.05, 2, 4, sizeX, sizeZ);
+
   /** A Design for this zone that grows on this ground, picked in patches so kinds form groves. */
   const pick = (zone: Zone, x: number, z: number): number => {
     const all = plants.get(zone);
@@ -272,8 +275,10 @@ export function generateProps(world: World, seed: number): Map<number, Prop> {
     if (fit.length <= 1) return fit[0]?.id ?? -1;
     // Trees form groves; small plants form patches.
     const cell = zone === "forest" || zone === "highland" ? 20 : 9;
-    const wx = x + fbm2(x * 0.05, z * 0.05, seed + 830, 2) * cell * 0.7;
-    const wz = z + fbm2(x * 0.05, z * 0.05, seed + 840, 2) * cell * 0.7;
+    const wx = x +
+      (sizeX > 256 ? groveX(x, z) : fbm2(x * 0.05, z * 0.05, seed + 830, 2)) * cell * 0.7;
+    const wz = z +
+      (sizeX > 256 ? groveZ(x, z) : fbm2(x * 0.05, z * 0.05, seed + 840, 2)) * cell * 0.7;
     let u = hash2(Math.floor(wx / cell), Math.floor(wz / cell), seed + 803 + zone.length);
     const total = fit.reduce((s, p) => s + p.share, 0);
     for (const p of fit) {
@@ -298,12 +303,40 @@ export function generateProps(world: World, seed: number): Map<number, Prop> {
     if (z > 0) s = Math.max(s, Math.abs(top[(z - 1) * sizeX + x] - h));
     return s;
   };
+  // Biomes are broad patches; a 16-tile nearest lattice is enough for placement and cheap at 512².
+  const BSTEP = 16;
+  const bnx = Math.ceil(sizeX / BSTEP) + 1;
+  const biomeGrid: string[] = [];
+  for (let bz = 0; bz < Math.ceil(sizeZ / BSTEP) + 1; bz++) {
+    for (let bx = 0; bx < bnx; bx++) {
+      biomeGrid.push(
+        biomeAt(
+          Math.min(sizeX - 1, bx * BSTEP),
+          Math.min(sizeZ - 1, bz * BSTEP),
+          seed,
+          sizeX,
+          sizeZ,
+        ),
+      );
+    }
+  }
+  const biome = (x: number, z: number) =>
+    biomeGrid[
+      Math.min(bnx - 1, Math.round(z / BSTEP)) * bnx + Math.min(bnx - 1, Math.round(x / BSTEP))
+    ];
+
   // Leave a clearing around the spawn point so farmers have room.
   const clearing = (x: number, z: number) =>
     smoothstep(12, 26, Math.sqrt((x - sizeX / 2) ** 2 + (z - sizeZ / 2) ** 2));
-  const forest = coarseNoise(seed + 600, 0.018, 3, 4, sizeX, sizeZ);
-  const flowersNoise = coarseNoise(seed + 800, 0.07, 2, 3, sizeX, sizeZ);
-  const calmNoise = coarseNoise(seed + 820, 0.06, 2, 3, sizeX, sizeZ);
+  const forest = sizeX > 256
+    ? coarseNoise(seed + 600, 0.018, 3, 4, sizeX, sizeZ)
+    : (x: number, z: number) => fbm2(x * 0.018, z * 0.018, seed + 600, 3);
+  const flowersNoise = sizeX > 256
+    ? coarseNoise(seed + 800, 0.07, 2, 3, sizeX, sizeZ)
+    : (x: number, z: number) => fbm2(x * 0.07, z * 0.07, seed + 800, 2);
+  const calmNoise = sizeX > 256
+    ? coarseNoise(seed + 820, 0.06, 2, 3, sizeX, sizeZ)
+    : (x: number, z: number) => fbm2(x * 0.06, z * 0.06, seed + 820, 2);
   const put = (x: number, z: number, design: number) => {
     if (design >= 0) props.set(z * sizeX + x, { design, planted: GROWN, grow: 0 });
   };
@@ -317,17 +350,38 @@ export function generateProps(world: World, seed: number): Map<number, Prop> {
       const h = world.heightAt(x, z);
       if (world.get(x, h, z) !== Block.Grass || water(x, z) || nearWater(x, z)) continue;
       if (slope(x, z) > 1) continue;
-      const density = (smoothstep(0.0, 0.4, forest(x, z)) * 0.85 + 0.035) * clearing(x, z);
+      const b = biome(x, z);
+      const biomeTrees = sizeX <= 256
+        ? 1
+        : b === "birch"
+        ? 1.25
+        : b === "highland"
+        ? 1
+        : b === "meadow"
+        ? 0.55
+        : b === "marsh"
+        ? 0.35
+        : 0.18;
+      const density = (smoothstep(0.0, 0.4, forest(x, z)) * 0.85 + 0.035) * clearing(x, z) *
+        biomeTrees;
       if (hash2(x, z, seed + 103) >= density) continue;
       const altitude = h - SEA_LEVEL + fbm2(x * 0.05, z * 0.05, seed + 650, 2) * 3;
-      put(x, z, pick(altitude > 7 ? "highland" : "forest", x, z));
+      put(
+        x,
+        z,
+        pick(
+          altitude > 7 || b === "highland" ? "highland" : b === "birch" ? "birch glade" : "forest",
+          x,
+          z,
+        ),
+      );
     }
   }
 
   // v2 worlds sample small-cover candidates on a jittered 2×2 grid and compensate the odds.
   // At 256² STEP is 1, reproducing v1's exact per-tile generated set for migrated saves.
-  const STEP = sizeX > 256 ? 2 : 1;
-  const chance = (p: number) => 1 - Math.pow(1 - p, STEP * STEP);
+  const STEP = sizeX > 256 ? 3 : 1;
+  const chance = (p: number) => STEP === 1 ? p : 1 - Math.pow(1 - p, STEP * STEP);
   for (let z0 = 0; z0 < sizeZ; z0 += STEP) {
     for (let x0 = 0; x0 < sizeX; x0 += STEP) {
       const x = x0 + Math.floor(hash2(x0, z0, seed + 199) * STEP);
@@ -350,8 +404,22 @@ export function generateProps(world: World, seed: number): Map<number, Prop> {
         const sand = block === Block.Sand;
         const f = forest(x, z);
         const flowers = flowersNoise(x, z);
-        if (nearWater(x, z) && roll < chance(sand ? 0.18 : 0.3)) design = pick("shore", x, z);
-        else if (roll < chance(0.08 * clearing(x, z)) && slope(x, z) >= 2) {
+        let marshBank = false;
+        if (sizeX > 256 && biome(x, z) === "marsh") {
+          for (let dz = -4; dz <= 4 && !marshBank; dz++) {
+            for (let dx = -4; dx <= 4; dx++) {
+              if (water(x + dx, z + dz)) {
+                marshBank = true;
+                break;
+              }
+            }
+          }
+        }
+        if (marshBank && roll < chance(0.16)) {
+          design = pick("marsh", x, z);
+        } else if (nearWater(x, z) && roll < chance(sand ? 0.18 : 0.3)) {
+          design = pick("shore", x, z);
+        } else if (roll < chance(0.08 * clearing(x, z)) && slope(x, z) >= 2) {
           design = pick("slope", x, z);
         } else if (roll < chance(0.006 * clearing(x, z))) design = pick("scattered", x, z);
         else if (

@@ -29,7 +29,7 @@ export const F = {
   lightViewProj1: 180,
   /** Per-look post options: split-tone strength (0 keeps colors true). */
   lookParams: 196,
-  /** x quality tier (0 low, 1 medium, 2 high), y wide shadow on, z/w unused. */
+  /** x quality tier (0 low, 1 medium, 2 high), y wide shadow on, z world seed, w unused. */
   qualityParams: 200,
   /** Light-field window: origin x, origin z, 1/width, 1/depth. */
   lightOrigin: 204,
@@ -112,7 +112,14 @@ fn meadowColor(base: vec3f, xz: vec2f) -> vec3f {
   let t = valueNoise(xz * 0.045) * 0.7 + valueNoise(xz * 0.17) * 0.3;
   let dry = base * vec3f(1.3, 1.12, 0.6);
   let lush = base * vec3f(0.82, 1.04, 0.9);
-  return mix(lush, dry, smoothstep(0.35, 0.85, t));
+  var color = mix(lush, dry, smoothstep(0.35, 0.85, t));
+  // Broad seeded biome tones: glades lean warm and rosy, highlands cool and deep, wetlands teal.
+  // The scale is much lower than meadow patch noise so whole regions read differently.
+  let region = valueNoise(xz * 0.006 + vec2f(frame.qualityParams.z * 0.173, frame.qualityParams.z * 0.311));
+  let cool = base * vec3f(0.72, 0.95, 1.02);
+  let warm = base * vec3f(1.18, 1.08, 0.72);
+  color = mix(color, mix(cool, warm, smoothstep(0.62, 0.9, region)), 0.22);
+  return color;
 }
 
 /** Cloud density (0-1) of the cloud layer at a horizontal position. */

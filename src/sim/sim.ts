@@ -277,8 +277,7 @@ export class Sim {
     this.sizeX = options.sizeX ?? 512;
     this.sizeY = options.sizeY ?? 64;
     this.sizeZ = options.sizeZ ?? 512;
-    this.genVersion = options.genVersion ??
-      (this.sizeX === 256 && this.sizeZ === 256 ? 1 : 2);
+    this.genVersion = options.genVersion ?? 2;
     this.world = generateWorld({
       seed,
       sizeX: this.sizeX,

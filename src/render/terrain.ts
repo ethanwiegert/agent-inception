@@ -296,7 +296,11 @@ fn wetnessFrom(world: vec3f, shore: f32) -> f32 {
   let needLight = frame.sunDir.w > 0.001 && (dot(n2, frame.sunDir.xyz) > 0.0 || underWater || (in.face != 2u && natural(block)));
   var light = 0.0;
   if (needLight) { light = keyLight(in.world, n2); }
-  var color = shadeWith(albedo, n2, light, ao, 0.0) +
+  // Sloped top triangles otherwise alternate hard geometric facets in shade. Bias their lighting
+  // normal upward and wrap the sun slightly; the shape still comes from the mesh and shadows.
+  let lightingN = select(n2, normalize(mix(n2, vec3f(0.0, 1.0, 0.0), 0.38)), in.face == 2u && natural(block));
+  let wrap = select(0.0, 0.22, in.face == 2u && natural(block));
+  var color = shadeWith(albedo, lightingN, light, ao, wrap) +
     albedo * (lampLight(in.world, n2) + groundBounce(n2)) * ao +
     selfLit(albedo * fract(info.w) * EMISSIVE * mix(1.0, 1.8, frame.extra.x));
 

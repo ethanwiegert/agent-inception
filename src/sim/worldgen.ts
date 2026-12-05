@@ -151,9 +151,13 @@ export function biomeAt(x: number, z: number, seed: number, sizeX: number, sizeZ
   const elevation = fbm2(x * 0.004, z * 0.004, seed + 1200, 2);
   const moisture = fbm2(x * 0.0035, z * 0.0035, seed + 1300, 2);
   const rugged = fbm2(x * 0.005, z * 0.005, seed + 1400, 2);
+  const river = Math.min(
+    Math.abs(fbm2(x * 0.0055, z * 0.0055, seed + 500, 2)),
+    Math.abs(fbm2(x * 0.0065, z * 0.0065, seed + 620, 2) + 0.08) * 1.35,
+  );
   if (coast > 0.82 && moisture > -0.25) return "cove";
   if (elevation + rugged * 0.55 > 0.34) return "highland";
-  if (moisture > 0.24 && elevation < 0.12) return "marsh";
+  if (moisture > 0.12 && elevation < 0.16 && river < 0.15) return "marsh";
   if (moisture > -0.02 && rugged < 0.18) return "birch";
   return "meadow";
 }
@@ -272,7 +276,7 @@ function placeLandmarks(world: World, heights: Int16Array, seed: number) {
  */
 export function generateWorldV2({ seed, sizeX = 512, sizeZ = 512, sizeY = 64 }: WorldGenOptions) {
   const world = new World(sizeX, sizeY, sizeZ);
-  const HSTEP = 4;
+  const HSTEP = 8;
   const gnx = Math.ceil((sizeX - 1) / HSTEP) + 1;
   const gnz = Math.ceil((sizeZ - 1) / HSTEP) + 1;
   const rawG = new Float32Array(gnx * gnz);
@@ -306,20 +310,24 @@ export function generateWorldV2({ seed, sizeX = 512, sizeZ = 512, sizeY = 64 }: 
       marshesG[key] = m > 0.24 ? 1 : 0;
       const rolling = e * 6.5 + swell(x, z) * 4.5 + d * 0.8;
       const base = 22 + rolling;
+      const ridge = smoothstep(0.34, 0.62, e + ru * 0.55);
       const high = smoothstep(0.08, 0.42, e + ru * 0.55);
-      let h = lerp(base, terrace(base * 1.28, 4), high * smoothstep(-0.05, 0.3, ru));
+      let h = lerp(base, terrace(base * 1.24 + ridge * 10, 4), high * smoothstep(-0.05, 0.3, ru));
 
       // A broad primary river plus a quieter tributary. Their noise valleys join naturally.
       const ra = Math.abs(riverA(x, z));
       const rb = Math.abs(riverB(x, z) + 0.08);
       const r = Math.min(ra, rb * 1.35);
       riverG[key] = r;
-      h = lerp(SEA_LEVEL - 2.4, h, smoothstep(0.012, 0.095, r));
+      // Rivers broaden into marshy deltas in humid low ground before narrowing upstream.
+      const marshClimate = smoothstep(0.12, 0.42, m) *
+        (1 - smoothstep(SEA_LEVEL + 5, SEA_LEVEL + 12, h));
+      h = lerp(SEA_LEVEL - 2.4, h, smoothstep(0.012, 0.095 + marshClimate * 0.075, r));
 
       // Wet lowlands around river mouths and humid low ground: marsh, clay banks and lily ponds.
       const nx = (x / (sizeX - 1)) * 2 - 1, nz = (z / (sizeZ - 1)) * 2 - 1;
       const edge0 = Math.pow(nx ** 4 + nz ** 4, 0.25) + d * 0.06;
-      const marsh = smoothstep(0.12, 0.42, m) * (1 - smoothstep(SEA_LEVEL + 5, SEA_LEVEL + 12, h));
+      const marsh = marshClimate;
       h = lerp(h, SEA_LEVEL + 0.7 + d * 0.4, marsh * 0.35);
 
       for (let pi = 0; pi < ponds.length; pi++) {
@@ -346,6 +354,15 @@ export function generateWorldV2({ seed, sizeX = 512, sizeZ = 512, sizeY = 64 }: 
   const river = new Float32Array(sizeX * sizeZ);
   const beds = new Float32Array(sizeX * sizeZ);
   const marshes = new Uint8Array(sizeX * sizeZ);
+  // A calm central brook bends past the sanctuary and reaches both coasts. It is carved after
+  // lattice expansion so even a 3-5 block channel stays continuous at HSTEP 8.
+  const brookZ = new Float32Array(sizeX);
+  const brookPhase = hash2(9, seed, 97) * Math.PI * 2;
+  for (let x = 0; x < sizeX; x++) {
+    brookZ[x] = cz - 6 + Math.sin((x - cx) * 0.027 + brookPhase) * 13 +
+      Math.sin((x - cx) * 0.009 + brookPhase * 0.7) * 7;
+  }
+
   const gridX = new Int32Array(sizeX);
   const fracX = new Float32Array(sizeX);
   for (let x = 0; x < sizeX; x++) {
@@ -365,6 +382,8 @@ export function generateWorldV2({ seed, sizeX = 512, sizeZ = 512, sizeY = 64 }: 
       let a = rawG[o] + (rawG[o + 1] - rawG[o]) * fx;
       let b = rawG[o + gnx] + (rawG[o + gnx + 1] - rawG[o + gnx]) * fx;
       raw[key] = a + (b - a) * fz;
+      const brook = Math.abs(z - brookZ[x]);
+      if (brook < 6) raw[key] = lerp(raw[key], SEA_LEVEL - 1.7, 1 - smoothstep(1.8, 5.6, brook));
       a = riverG[o] + (riverG[o + 1] - riverG[o]) * fx;
       b = riverG[o + gnx] + (riverG[o + gnx + 1] - riverG[o + gnx]) * fx;
       river[key] = a + (b - a) * fz;

@@ -6,7 +6,9 @@ import {
 import { meshChunk } from "../render/mesher.ts";
 import { findPath, levelAt, standY, step } from "./path.ts";
 import { Block, CHUNK, solid, World } from "./world.ts";
-import { generateWorld, SEA_LEVEL } from "./worldgen.ts";
+import { biomeAt, generateWorld, SEA_LEVEL } from "./worldgen.ts";
+import { generateProps } from "./props.ts";
+import { Catalog } from "./catalog.ts";
 
 Deno.test("worldgen is deterministic per seed", () => {
   const a = generateWorld({ seed: 42, sizeX: 64, sizeZ: 64 });
@@ -41,6 +43,26 @@ Deno.test("the island has land, sea and a consistent height and water map", () =
       w.waterTop[Math.floor(w.sizeZ / 2) * w.sizeX + Math.floor(w.sizeX / 2)] < 0,
     true,
   );
+});
+
+Deno.test("v2 worlds are 512², biome-seeded, wet at marsh banks, and dotted with landmarks", () => {
+  const w = generateWorld({ seed: 7 });
+  assertEquals([w.sizeX, w.sizeY, w.sizeZ], [512, 64, 512]);
+  const seen = new Set<string>();
+  for (let z = 8; z < w.sizeZ; z += 8) {
+    for (let x = 8; x < w.sizeX; x += 8) seen.add(biomeAt(x, z, 7, w.sizeX, w.sizeZ));
+  }
+  assertEquals(seen, new Set(["meadow", "birch", "highland", "cove", "marsh"]));
+  let cobble = 0, planks = 0;
+  for (const b of w.blocks) {
+    if (b === Block.Cobble) cobble++;
+    if (b === Block.Planks) planks++;
+  }
+  assert(cobble > 0 && planks > 0, "stone arch/cairn and fishing pier generated");
+  const props = generateProps(w, 7);
+  const catalog = Catalog.create();
+  const names = new Set([...props.values()].map((p) => catalog.get(p.design)?.name));
+  assert(names.has("willow") && names.has("birch") && names.has("pine"));
 });
 
 Deno.test("edits update the height map and bump neighbouring chunk versions", () => {

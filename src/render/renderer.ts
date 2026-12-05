@@ -61,6 +61,8 @@ interface DepthEffects {
 
 /** What's in the world this frame besides terrain. */
 export interface SceneState {
+  /** World seed: deterministic broad biome tinting in the terrain shaders. */
+  seed: number;
   agents: AgentView[];
   animals: AnimalView[];
   schools: Float32Array;
@@ -450,6 +452,7 @@ export class Renderer {
     if (skipBloom) fd[F.weather + 3] = 0;
     fd[F.qualityParams] = low ? 0 : this.quality === "medium" ? 1 : 2;
     fd[F.qualityParams + 1] = !low && !this.debug.has("shadow") ? 1 : 0;
+    fd[F.qualityParams + 2] = scene.seed % 1024;
     frustumPlanes(this.planes, camera.viewProj);
     this.updateLight(camera.target, camera.distance);
     frustumPlanes(this.lightPlanes, fd.subarray(F.lightViewProj, F.lightViewProj + 16));

@@ -327,7 +327,7 @@ add("design", "oak", "A broad painterly miniature oak with clustered foliage and
 
 add("design", "birch", "A storybook cream-bark birch crowned with soft rose blossoms.", {
   mark: "T",
-  habitat: { on: TREE_GROUND, zones: ["forest"], share: 0.35 },
+  habitat: { on: TREE_GROUND, zones: ["forest", "birch glade"], share: 0.35 },
   parts: [
     part("cone", "birch bark", [0.5, 0.11, 0.5], [0.46, 0.3, 0.46]),
     part("cylinder", "birch bark", [0.5, 1.65, 0.5], [0.26, 3.25, 0.26]),
@@ -362,6 +362,21 @@ add("design", "birch", "A storybook cream-bark birch crowned with soft rose blos
     // Sunlit pale-pink petal highlights crowning the top.
     part("sphere", "pink petals", [0.78, 3.92, 0.82], [0.78, 0.68, 0.78]),
     part("sphere", "pink petals", [0.22, 3.98, 0.35], [0.74, 0.64, 0.74]),
+  ],
+});
+
+add("design", "willow", "A leaning river willow with cascading pale-green curtains.", {
+  mark: "W",
+  habitat: { on: TREE_GROUND, zones: ["marsh"], share: 1 },
+  parts: [
+    part("cone", "bark", [0.5, 0.12, 0.5], [0.58, 0.3, 0.58]),
+    part("cylinder", "bark", lean([0.5, 1.25, 0.5], 0.6, 24, 18), [0.32, 2.45, 0.32], 24, 18),
+    part("sphere", "leaves", [0.45, 2.9, 0.5], [1.25, 0.8, 1.2]),
+    part("box", "leaves", [0.1, 2.15, 0.5], [0.42, 1.55, 0.5], 8),
+    part("box", "leaves", [0.9, 2.1, 0.48], [0.42, 1.65, 0.5], -8),
+    part("box", "leaves", [0.5, 2.12, 0.08], [0.5, 1.5, 0.42], 16),
+    part("box", "leaves", [0.52, 2.05, 0.92], [0.5, 1.6, 0.42], -16),
+    part("sphere", "pine needles", [0.5, 3.3, 0.5], [0.95, 0.62, 0.95]),
   ],
 });
 

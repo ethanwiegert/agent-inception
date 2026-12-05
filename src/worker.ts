@@ -331,11 +331,11 @@ async function open(want: number, seed?: number, size?: number): Promise<{ notic
       };
     }
     slot = free;
-    sim = new Sim(seed, size === 256 ? { sizeX: 256, sizeZ: 256, genVersion: 1 } : {});
+    sim = new Sim(seed, size === 256 ? { sizeX: 256, sizeZ: 256 } : {});
     return {};
   }
   if (!raw) {
-    sim = new Sim(seed ?? SEED, size === 256 ? { sizeX: 256, sizeZ: 256, genVersion: 1 } : {});
+    sim = new Sim(seed ?? SEED, size === 256 ? { sizeX: 256, sizeZ: 256 } : {});
     return {};
   }
   return load(raw);

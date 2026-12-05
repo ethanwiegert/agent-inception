@@ -2,6 +2,8 @@ import { deepStrictEqual as assertEquals, ok as assert, throws } from "node:asse
 import { migrateSave, SAVE_VERSION, SaveError, worldName } from "./save.ts";
 import { Sim, TICKS_PER_DAY } from "./sim.ts";
 import { callTool, HOLD_TICKS } from "./tools.ts";
+import { Objects } from "./objects.ts";
+import type { DesignContent } from "./catalog.ts";
 
 /** A save as version 2 wrote it: no name. */
 function v2(sim: Sim) {
@@ -28,6 +30,23 @@ Deno.test("saves: a v4 256² world migrates to v5 with its exact terrain and sta
   callTool(sim, "s1", "join", { name: "Fern" }, 1);
   sim.setBlock(128, sim.world.heightAt(128, 128) + 1, 128, 4);
   sim.crops.set(128 * sim.world.sizeX + 128, { design: 1, planted: 3, grow: 40 });
+  const bench = sim.catalog.byName("stone bench")!;
+  const bx = 130, bz = 128, by = sim.world.heightAt(bx, bz) + 1;
+  const pose = Objects.buildPose(bench.content as DesignContent, bx, by, bz, 0);
+  sim.objects.add({
+    id: 1,
+    design: bench.id,
+    x: bx,
+    y: by,
+    z: bz,
+    turn: 0,
+    by: "Fern",
+    pos: pose.pos,
+    rot: pose.rot,
+    vel: [0, 0, 0],
+    spin: [0, 0, 0],
+    asleep: true,
+  });
   const old = { ...sim.save(0), version: 4 } as Record<string, unknown>;
   delete old.sizeX, delete old.sizeY, delete old.sizeZ, delete old.genVersion;
   const migrated = migrateSave(structuredClone(old));

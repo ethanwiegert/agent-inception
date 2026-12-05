@@ -842,6 +842,7 @@ function draw(now: number, out: RenderTarget, capture = false) {
     client.timeOfDay,
     now / 1000,
     {
+      seed: client.seed,
       agents,
       animals: client.animals(now),
       schools: client.schools,

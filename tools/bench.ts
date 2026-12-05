@@ -10,6 +10,7 @@
 import { meshChunk } from "../src/render/mesher.ts";
 import { CHUNK, World } from "../src/sim/world.ts";
 import { generateWorld } from "../src/sim/worldgen.ts";
+import { generateProps } from "../src/sim/props.ts";
 import { LightField, type LightSource } from "../src/sim/light.ts";
 import { Sim } from "../src/sim/sim.ts";
 import type { Vec3 } from "../src/sim/catalog.ts";
@@ -44,6 +45,21 @@ function meshAll(world: World): { ms: number; quads: number; chunks: number } {
     }
   }
   return { ms: performance.now() - t0, quads, chunks: cx * cz };
+}
+
+/** Median 512² world generation plus wild-prop placement, after one exact-size JIT warm-up. */
+function worldgenProps512() {
+  const warm = generateWorld({ seed: SEED + 1 });
+  generateProps(warm, SEED + 1);
+  const samples: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    const t0 = performance.now();
+    const world = generateWorld({ seed: SEED });
+    generateProps(world, SEED);
+    samples.push(performance.now() - t0);
+  }
+  samples.sort((a, b) => a - b);
+  return ms(samples[1]);
 }
 
 function worldgen(size: number) {
@@ -156,13 +172,15 @@ function spawnCratesPiled(sim: Sim, n: number) {
 
 function warmPhysicsBench() {
   // Let the JIT see the collision and solver paths once; compilation is not per-tick physics cost.
-  const sim = new Sim(SEED + 1);
+  const sim = new Sim(SEED + 1, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   spawnCratesSpread(sim, 40);
   for (let i = 0; i < 30; i++) sim.step();
 }
 
 function physicsBench(kind: "spread" | "piled" | "carts"): Stats {
-  const sim = new Sim(SEED);
+  // Physics budgets are comparable with Feature 01: use the same 256² v1 world, independent of
+  // the expanded-world population scaling measured separately by sim_empty.
+  const sim = new Sim(SEED, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   if (kind === "carts") {
     const cart = sim.catalog.byName("hand cart");
     if (!cart) throw new Error("hand cart missing from the Catalog");
@@ -224,6 +242,10 @@ err("bench: worldgen + mesh 512…");
 const w512 = worldgen(512);
 err(`  512^2: gen ${w512.worldgenMs} ms, mesh ${w512.meshMs} ms (${w512.terrainQuads} quads)`);
 
+err("bench: worldgen_props_512…");
+const worldgenProps512Ms = worldgenProps512();
+err(`  512^2 worldgen+props: ${worldgenProps512Ms} ms`);
+
 err("bench: sim_empty_200ticks…");
 {
   const sim = new Sim(SEED);
@@ -254,6 +276,11 @@ const budgets: Record<string, { actual: number; limit: number; ok: boolean }> = 
     limit: 2.5,
     ok: s("physics_500_spread").mean < 2.5,
   },
+  "worldgen_props_512.median_ms<120": {
+    actual: worldgenProps512Ms,
+    limit: 120,
+    ok: worldgenProps512Ms < 120,
+  },
   "physics_500_piled.mean_ms<4.0": {
     actual: ms(s("physics_500_piled").mean),
     limit: 4.0,
@@ -275,6 +302,7 @@ const report = {
     meshMsPerChunk: w512.meshMsPerChunk,
     terrainQuads: w512.terrainQuads,
   },
+  worldgen_props_512: { medianMs: worldgenProps512Ms },
   mesh_256_all: { ms: w256.meshMs, meshMsPerChunk: w256.meshMsPerChunk, quads: w256.terrainQuads },
   mesh_512_all: { ms: w512.meshMs, meshMsPerChunk: w512.meshMsPerChunk, quads: w512.terrainQuads },
   ...results,
