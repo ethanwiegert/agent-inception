@@ -71,8 +71,9 @@ export function spawnSchools(world: World, seed: number): School[] {
   const schools: School[] = [];
   const cx = world.sizeX / 2, cz = world.sizeZ / 2;
   let n = 0;
+  const areaScale = Math.max(1, Math.round((world.sizeX * world.sizeZ) / (256 * 256)));
   FISH.forEach((def, species) => {
-    for (let s = 0; s < def.schools; s++, n++) {
+    for (let s = 0; s < def.schools * areaScale; s++, n++) {
       const nearby = def.habitat === "river" && s === 0;
       for (let tries = 0; tries < 2000; tries++) {
         const x = Math.floor(hash2(n, tries, seed + 1501) * world.sizeX);

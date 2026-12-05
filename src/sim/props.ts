@@ -229,6 +229,32 @@ function wildPlants(): Map<Zone, { id: number; on: Set<string>; share: number }[
  * habitat. The world generator reads the terrain (forest noise, altitude, slopes, water) to find
  * each tile's zone; which Designs grow in a zone, on what ground and how often, is Catalog data.
  */
+/** Coarse bilinear noise for placement fields: planting detail is patch-scale, not per-voxel. */
+function coarseNoise(
+  seed: number,
+  freq: number,
+  octaves: number,
+  step: number,
+  sizeX: number,
+  sizeZ: number,
+) {
+  const nx = Math.ceil(sizeX / step) + 1, nz = Math.ceil(sizeZ / step) + 1;
+  const v = new Float32Array(nx * nz);
+  for (let z = 0; z < nz; z++) {
+    for (let x = 0; x < nx; x++) {
+      v[z * nx + x] = fbm2(x * step * freq, z * step * freq, seed, octaves);
+    }
+  }
+  return (x: number, z: number) => {
+    const gx = x / step, gz = z / step;
+    const ix = Math.min(nx - 2, Math.floor(gx)), iz = Math.min(nz - 2, Math.floor(gz));
+    const fx = gx - ix, fz = gz - iz, o = iz * nx + ix;
+    const a = v[o] + (v[o + 1] - v[o]) * fx;
+    const b = v[o + nx] + (v[o + nx + 1] - v[o + nx]) * fx;
+    return a + (b - a) * fz;
+  };
+}
+
 export function generateProps(world: World, seed: number): Map<number, Prop> {
   const { sizeX, sizeZ } = world;
   const props = new Map<number, Prop>();
@@ -262,19 +288,22 @@ export function generateProps(world: World, seed: number): Map<number, Prop> {
     water(x + 1, z) || water(x - 1, z) || water(x, z + 1) || water(x, z - 1);
   const nearLand = (x: number, z: number) =>
     !water(x + 1, z) || !water(x - 1, z) || !water(x, z + 1) || !water(x, z - 1);
+  const top = world.top;
   const slope = (x: number, z: number) => {
-    const h = world.heightAt(x, z);
+    const h = top[z * sizeX + x];
     let s = 0;
-    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const n = world.heightAt(x + dx, z + dz);
-      if (n >= 0) s = Math.max(s, Math.abs(n - h));
-    }
+    if (x + 1 < sizeX) s = Math.max(s, Math.abs(top[z * sizeX + x + 1] - h));
+    if (x > 0) s = Math.max(s, Math.abs(top[z * sizeX + x - 1] - h));
+    if (z + 1 < sizeZ) s = Math.max(s, Math.abs(top[(z + 1) * sizeX + x] - h));
+    if (z > 0) s = Math.max(s, Math.abs(top[(z - 1) * sizeX + x] - h));
     return s;
   };
   // Leave a clearing around the spawn point so farmers have room.
   const clearing = (x: number, z: number) =>
-    smoothstep(12, 26, Math.hypot(x - sizeX / 2, z - sizeZ / 2));
-  const forest = (x: number, z: number) => fbm2(x * 0.018, z * 0.018, seed + 600, 3);
+    smoothstep(12, 26, Math.sqrt((x - sizeX / 2) ** 2 + (z - sizeZ / 2) ** 2));
+  const forest = coarseNoise(seed + 600, 0.018, 3, 4, sizeX, sizeZ);
+  const flowersNoise = coarseNoise(seed + 800, 0.07, 2, 3, sizeX, sizeZ);
+  const calmNoise = coarseNoise(seed + 820, 0.06, 2, 3, sizeX, sizeZ);
   const put = (x: number, z: number, design: number) => {
     if (design >= 0) props.set(z * sizeX + x, { design, planted: GROWN, grow: 0 });
   };
@@ -295,35 +324,44 @@ export function generateProps(world: World, seed: number): Map<number, Prop> {
     }
   }
 
-  for (let z = 0; z < sizeZ; z++) {
-    for (let x = 0; x < sizeX; x++) {
+  // v2 worlds sample small-cover candidates on a jittered 2×2 grid and compensate the odds.
+  // At 256² STEP is 1, reproducing v1's exact per-tile generated set for migrated saves.
+  const STEP = sizeX > 256 ? 2 : 1;
+  const chance = (p: number) => 1 - Math.pow(1 - p, STEP * STEP);
+  for (let z0 = 0; z0 < sizeZ; z0 += STEP) {
+    for (let x0 = 0; x0 < sizeX; x0 += STEP) {
+      const x = x0 + Math.floor(hash2(x0, z0, seed + 199) * STEP);
+      const z = z0 + Math.floor(hash2(x0, z0, seed + 200) * STEP);
+      if (x >= sizeX || z >= sizeZ) continue;
       const key = z * sizeX + x;
       if (props.has(key)) continue;
-      const h = world.heightAt(x, z);
-      if (h < 0) continue;
-      const block = world.get(x, h, z);
       const roll = hash2(x, z, seed + 201);
+      if (roll >= 0.9) continue;
+      const h = top[key];
+      if (h < 0) continue;
+      const block = world.blocks[(h * sizeZ + z) * sizeX + x];
       let design = -1;
       if (water(x, z)) {
         const depth = world.waterTop[key] - h;
-        const calm = fbm2(x * 0.06, z * 0.06, seed + 820, 2);
-        if (depth === 1 && nearLand(x, z) && roll < 0.3) design = pick("shore", x, z);
-        else if (depth <= 2 && calm > 0.15 && roll < 0.3) design = pick("shallows", x, z);
+        const calm = calmNoise(x, z);
+        if (depth === 1 && nearLand(x, z) && roll < chance(0.3)) design = pick("shore", x, z);
+        else if (depth <= 2 && calm > 0.15 && roll < chance(0.3)) design = pick("shallows", x, z);
       } else if (block === Block.Grass || block === Block.Sand) {
         const sand = block === Block.Sand;
         const f = forest(x, z);
-        const flowers = fbm2(x * 0.07, z * 0.07, seed + 800, 2);
-        if (nearWater(x, z) && roll < (sand ? 0.18 : 0.3)) design = pick("shore", x, z);
-        else if (slope(x, z) >= 2 && roll < 0.08 * clearing(x, z)) design = pick("slope", x, z);
-        else if (roll < 0.006 * clearing(x, z)) design = pick("scattered", x, z);
+        const flowers = flowersNoise(x, z);
+        if (nearWater(x, z) && roll < chance(sand ? 0.18 : 0.3)) design = pick("shore", x, z);
+        else if (roll < chance(0.08 * clearing(x, z)) && slope(x, z) >= 2) {
+          design = pick("slope", x, z);
+        } else if (roll < chance(0.006 * clearing(x, z))) design = pick("scattered", x, z);
         else if (
-          !sand && roll < 0.006 + 0.05 * smoothstep(-0.2, 0.2, f) * smoothstep(0.5, 0.2, f)
+          !sand && roll < chance(0.006 + 0.05 * smoothstep(-0.2, 0.2, f) * smoothstep(0.5, 0.2, f))
         ) {
           design = pick("forest edge", x, z);
-        } else if (!sand && flowers > 0.3 && roll < 0.3 * clearing(x, z) + 0.05) {
+        } else if (!sand && flowers > 0.3 && roll < chance(0.3 * clearing(x, z) + 0.05)) {
           design = pick("meadow", x, z);
         }
-      } else if (block === Block.Gravel && roll < 0.05) {
+      } else if (block === Block.Gravel && roll < chance(0.05)) {
         design = pick("riverbed", x, z);
       }
       put(x, z, design);

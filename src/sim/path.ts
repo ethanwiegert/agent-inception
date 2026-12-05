@@ -79,6 +79,7 @@ export function findPath(
   maxDrop = MAX_STEP_DOWN,
 ): number[] | null {
   const w = world.sizeX, n = world.sizeX * world.sizeZ;
+  if (maxNodes === 8000) maxNodes *= Math.max(1, Math.round(n / (256 * 256)));
   if (stamp.length !== n) {
     stamp = new Uint32Array(n);
     gScore = new Float32Array(n);

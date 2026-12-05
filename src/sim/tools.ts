@@ -43,6 +43,7 @@ import {
 } from "./floatsee.ts";
 import { type Agent, Anim, type Job, type Sim, TICK_HZ, TICKS_PER_DAY } from "./sim.ts";
 import { Block } from "./world.ts";
+import { biomeAt } from "./worldgen.ts";
 import { daylight } from "./light.ts";
 
 /**
@@ -1028,6 +1029,14 @@ function heightMark(dh: number): string {
   return dh > 0 ? String(n) : String.fromCharCode(96 + n);
 }
 
+const BIOME_NAMES = {
+  meadow: "Sunlit Meadow",
+  birch: "Birch Glade",
+  highland: "Pine Highlands",
+  cove: "Sandy Coves",
+  marsh: "Willow River Delta",
+} as const;
+
 function describe(sim: Sim, agent: Agent, r: number): string {
   const w = sim.world;
   const ax = Math.floor(agent.x), az = Math.floor(agent.z);
@@ -1177,7 +1186,9 @@ function describe(sim: Sim, agent: Agent, r: number): string {
     `${agent.name} — Day ${sim.day()}, ${clock(t)} (${partOfDay(t)}). Light here: ${
       light.toFixed(2)
     } (${how}).`,
-    `You stand at x=${ax} z=${az}, ground level ${ah}. ${inventoryText(agent)}`,
+    `You stand at x=${ax} z=${az}, ground level ${ah}. Biome: ${
+      BIOME_NAMES[biomeAt(ax, az, sim.seed, w.sizeX, w.sizeZ)]
+    }. ${inventoryText(agent)}`,
     villageText(sim, agent),
     ...[sim.board.lookText(agent)].filter(Boolean),
     "",

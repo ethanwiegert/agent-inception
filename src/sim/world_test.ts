@@ -25,7 +25,7 @@ Deno.test("the island has land, sea and a consistent height and water map", () =
       assertEquals(solid(w.get(x, h, z)), true);
       if (w.waterTop[i] >= 0) {
         sea++;
-        assertEquals(w.get(x, h + 1, z), Block.Water);
+        assertEquals(w.get(x, h < SEA_LEVEL ? h + 1 : SEA_LEVEL, z), Block.Water);
         assertEquals(w.waterTop[i], SEA_LEVEL);
         assertEquals(w.get(x, h, z) === Block.Grass, false);
       } else {
@@ -36,7 +36,11 @@ Deno.test("the island has land, sea and a consistent height and water map", () =
   }
   // Mostly land in the middle, sea around it.
   assertEquals(land > w.sizeX * w.sizeZ * 0.4 && sea > w.sizeX * w.sizeZ * 0.2, true);
-  assertEquals(w.waterTop[0] >= 0 && w.waterTop[128 * w.sizeX + 128] < 0, true);
+  assertEquals(
+    w.waterTop[0] >= 0 &&
+      w.waterTop[Math.floor(w.sizeZ / 2) * w.sizeX + Math.floor(w.sizeX / 2)] < 0,
+    true,
+  );
 });
 
 Deno.test("edits update the height map and bump neighbouring chunk versions", () => {

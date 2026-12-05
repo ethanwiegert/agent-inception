@@ -2,7 +2,7 @@ import { onLocaleChange, t } from "./i18n.ts";
 import { invert, lookAt, mat4, multiply, perspective, type Vec3 } from "./math.ts";
 
 const MIN_PITCH = 0.12, MAX_PITCH = 1.45;
-const MIN_DIST = 6, MAX_DIST = 160;
+const MIN_DIST = 6;
 /** Higher is snappier; the camera closes 1 - e^-k of the gap to its goal each second-ish. */
 const DAMP = 10;
 
@@ -63,9 +63,13 @@ export class Camera {
     this.goalTarget = [...this.target];
   }
 
+  private get maxDist() {
+    return this.worldSize[0] > 256 ? 240 : 160;
+  }
+
   /** Distance to glide to (e.g. when focusing on an agent). */
   set zoomTo(d: number | null) {
-    if (d !== null) this.goalDistance = clamp(d, MIN_DIST, MAX_DIST);
+    if (d !== null) this.goalDistance = clamp(d, MIN_DIST, this.maxDist);
   }
 
   /** Jump straight to the given pose (screenshots, tests), skipping the easing. */
@@ -180,7 +184,7 @@ export class Camera {
     if (!this.ground(el, cx, cy, this.hit)) return;
     this.follow = null;
     this.moveGoal(this.hit[0], this.hit[2]);
-    this.goalDistance = clamp(Math.min(this.goalDistance, 30), MIN_DIST, MAX_DIST);
+    this.goalDistance = clamp(Math.min(this.goalDistance, 30), MIN_DIST, this.maxDist);
   }
 
   private attachHud() {
@@ -228,7 +232,7 @@ export class Camera {
   overview() {
     this.follow = null;
     this.moveGoal(this.worldSize[0] / 2, this.worldSize[1] / 2);
-    this.goalDistance = MAX_DIST * 0.8;
+    this.goalDistance = this.maxDist * 0.8;
     this.goalPitch = 0.9;
   }
 
@@ -254,7 +258,7 @@ export class Camera {
 
   /** Zoom by `factor` (>1 out) keeping the ground point under the cursor fixed. */
   private zoomAt(el: HTMLElement, cx: number, cy: number, factor: number) {
-    const next = clamp(this.goalDistance * factor, MIN_DIST, MAX_DIST);
+    const next = clamp(this.goalDistance * factor, MIN_DIST, this.maxDist);
     if (next === this.goalDistance) return;
     if (this.follow === null && this.ground(el, cx, cy, this.hit)) {
       // Slide the target toward the cursor point in proportion to how much we zoom.

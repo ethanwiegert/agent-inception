@@ -146,13 +146,14 @@ export function spawnAnimals(world: World, seed: number): Animal[] {
   const { sizeX, sizeZ } = world;
   const cx = sizeX / 2, cz = sizeZ / 2;
   let herd = 0;
+  const areaScale = Math.max(1, Math.round((sizeX * sizeZ) / (256 * 256)));
   SPECIES.forEach((def, species) => {
-    for (let h = 0; h < def.herds; h++, herd++) {
+    for (let h = 0; h < def.herds * areaScale; h++, herd++) {
       for (let tries = 0; tries < 400; tries++) {
         const x = Math.floor(hash2(herd, tries, seed + 1201) * sizeX);
         const z = Math.floor(hash2(herd, tries, seed + 1202) * sizeZ);
         const d = Math.hypot(x - cx, z - cz);
-        if (d < 18 || d > 95 || !suits(world, def, x, z)) continue;
+        if (d < 18 || d > sizeX * 0.375 || !suits(world, def, x, z)) continue;
         for (let i = 0; i < def.herdSize; i++) {
           // Members stand on suitable tiles around the herd's spot.
           for (let k = 0; k < 12; k++) {
