@@ -272,6 +272,7 @@ export class Sim {
   cropsVersion = 0;
   /** Last tick's vehicle origin for soft cargo coupling (runtime-only, not save state). */
   private readonly cargoPose = new WeakMap<WorldObject, [number, number, number]>();
+  private readonly cargoLinks = new WeakMap<WorldObject, Set<WorldObject>>();
   private seatCacheVersion = -1;
   private readonly seatCache = new Map<number, boolean>();
   /** An agent-set cloud cover that holds until `until` (a tick), then the weather drifts again. */
@@ -893,17 +894,29 @@ export class Sim {
         const lz = R[2] * rx + R[5] * ry + R[8] * rz;
         const insetX = hull.box[0] + Math.min(0.35, load.box[0] * 0.4);
         const insetZ = hull.box[2] + Math.min(0.35, load.box[2] * 0.4);
-        if (Math.abs(lx) > insetX || Math.abs(lz) > insetZ) continue;
-        // Deck contact, not the whole rigging volume: masts and sails otherwise catch
-        // objects merely thrown overhead.
-        if (ly < 0.05 || ly > Math.min(hull.box[1] + load.box[1] + 0.7, 1.45)) continue;
+        let links = this.cargoLinks.get(vehicle);
+        const linked = links?.has(cargo) ?? false;
+        const deckY = ly >= 0.05 && ly <= Math.min(hull.box[1] + load.box[1] + 0.7, 1.45);
+        const inBed = Math.abs(lx) <= insetX && Math.abs(lz) <= insetZ;
+        if (!linked && (!inBed || !deckY)) continue;
+        // Once a load is aboard, keep hold of it through the edge of the bed long enough for
+        // the recentering below to act; it is released only when it genuinely leaves the deck.
+        if (!linked) {
+          if (!links) this.cargoLinks.set(vehicle, links = new Set());
+          links.add(cargo);
+        } else if (
+          !deckY || Math.abs(lx) > insetX + 0.75 || Math.abs(lz) > insetZ + 0.75
+        ) {
+          links!.delete(cargo);
+          continue;
+        }
         // Contacts still resolve collision and friction; this only removes the unrealistic
         // relative sliding a flat deck would otherwise allow during gentle vehicle motion.
         const grip = 0.72;
         if (Math.abs(moveX) + Math.abs(moveY) + Math.abs(moveZ) < 1) {
-          cargo.pos[0] += moveX * 0.82;
-          cargo.pos[1] += moveY * 0.82;
-          cargo.pos[2] += moveZ * 0.82;
+          cargo.pos[0] += moveX;
+          cargo.pos[1] += moveY;
+          cargo.pos[2] += moveZ;
         }
         cargo.vel[0] += (vehicle.vel[0] - cargo.vel[0]) * grip;
         cargo.vel[2] += (vehicle.vel[2] - cargo.vel[2]) * grip;

@@ -137,7 +137,7 @@ Deno.test("vehicles: light cargo stays with a wagon bed while steering", () => {
   for (let i = 0; i < 50; i++) sim.step();
   ok(run(sim, "a", "ride", { x: site.x + 2, z: site.z + 2 }));
   const beforeV = sim.physics.center(vehicle), beforeC = sim.physics.center(cargo);
-  ok(run(sim, "a", "steer", { x: site.x + 7, z: site.z + 3 }));
+  ok(run(sim, "a", "steer", { x: site.x + 18, z: site.z + 3 }));
   const afterV = sim.physics.center(vehicle), afterC = sim.physics.center(cargo);
   const vehicleMove = Math.hypot(afterV[0] - beforeV[0], afterV[2] - beforeV[2]);
   const cargoMove = Math.hypot(afterC[0] - beforeC[0], afterC[2] - beforeC[2]);
