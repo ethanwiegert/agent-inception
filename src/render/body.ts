@@ -1,6 +1,7 @@
 import { identity, mat4, rotateX, rotateY, rotateZ, scale, translate } from "../math.ts";
 import type { Catalog, DesignContent, DesignPart, Role, Vec3 } from "../sim/catalog.ts";
 import type { FloatseeAppearance, HeadShape } from "../sim/floatsee.ts";
+import { FIRE_STRIDE } from "../sim/protocol.ts";
 import { Anim, DOWN_TICKS } from "../sim/sim.ts";
 import type { AgentView, AnimalView } from "../simclient.ts";
 import { DECAL_CYL, DECAL_FLAT, DECAL_SPHERE, type FloatseeDecals } from "./decals.ts";
@@ -43,6 +44,8 @@ const FACE_PLACEMENT: Record<HeadShape, FacePlacement> = {
 };
 
 const POSED: Role[] = ["left leg", "right leg", "body", "left arm", "right arm", "head", "eyes"];
+/** Visual-only floating-head spring state: yaw, yaw velocity, pitch, last timestamp per id slot. */
+const HEAD_SPRING = new Float32Array(128 * 4);
 
 const mixRgb = (a: Rgb, b: Rgb, t: number): Rgb => [
   a[0] + (b[0] - a[0]) * t,
@@ -488,6 +491,8 @@ export function buildBodies(
   decals?: FloatseeDecals,
   animals: readonly AnimalView[] = [],
   rain = 0,
+  fires: Float32Array = new Float32Array(0),
+  timeOfDay = 0.5,
 ) {
   const add = (id: number, m: Float32Array, c: Rgb = WHITE) => out.add(id, m, c[0], c[1], c[2]);
 
@@ -639,6 +644,19 @@ export function buildBodies(
             headYaw = Math.sin(time * 18) * 0.16;
           }
         }
+        if (timeOfDay < 0.24 || timeOfDay > 0.78) {
+          // Cold hands drift toward a nearby flame at night. This affects only the pose matrices.
+          for (let i = 0; i < fires.length; i += FIRE_STRIDE) {
+            const fx = (fires[i] + fires[i + 1]) / 2 - a.x;
+            const fz = (fires[i + 4] + fires[i + 5]) / 2 - a.z;
+            if (fx * fx + fz * fz < 3.5 * 3.5) {
+              armL = Math.min(armL, -0.82 + Math.sin(t * 1.6) * 0.05);
+              armR = Math.min(armR, -0.86 + Math.cos(t * 1.4) * 0.05);
+              headPitch = Math.max(headPitch, 0.03);
+              break;
+            }
+          }
+        }
       }
     }
 
@@ -726,8 +744,20 @@ export function buildBodies(
       translate(head, 0, hover, 0);
       rotateZ(head, swayZ);
     }
-    rotateY(head, headYaw - torsoTwist * 0.65);
-    rotateX(head, headPitch - (walking ? lean * 0.5 : 0));
+    const targetYaw = headYaw - torsoTwist * 0.65;
+    const targetPitch = headPitch - (walking ? lean * 0.5 : 0);
+    const hs = (a.id % 128) * 4;
+    const last = HEAD_SPRING[hs + 3];
+    const dt = last ? Math.max(0, Math.min(0.06, time - last)) : 0;
+    if (!last) HEAD_SPRING[hs] = targetYaw, HEAD_SPRING[hs + 2] = targetPitch;
+    HEAD_SPRING[hs + 1] += (targetYaw - HEAD_SPRING[hs]) * 34 * dt;
+    HEAD_SPRING[hs + 1] *= Math.max(0, 1 - 10 * dt);
+    HEAD_SPRING[hs] += HEAD_SPRING[hs + 1] * dt;
+    // Pitch shares the yaw velocity's spring scale in a cheaper critically damped chase.
+    HEAD_SPRING[hs + 2] += (targetPitch - HEAD_SPRING[hs + 2]) * Math.min(1, 13 * dt);
+    HEAD_SPRING[hs + 3] = time;
+    rotateY(head, HEAD_SPRING[hs]);
+    rotateX(head, HEAD_SPRING[hs + 2]);
     add(pieces.head.id, head);
 
     if (rig.floatsee && decals) {

@@ -729,6 +729,7 @@ function* raise(
   };
   const asm = sim.physics.assembly(design);
   if (asm) ensurePieces(o, asm);
+  if (content.parts.some((p) => p.part === "tether")) o.anchor = sim.physics.center(o);
   sim.objects.add(o);
   sim.fire("built", agent, x, y, z, name);
   return o;

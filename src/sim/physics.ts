@@ -164,6 +164,8 @@ export interface BodyState {
   /** Ticks it has been still (it sleeps at SLEEP_TICKS), and ticks since it touched anything. */
   still?: number;
   air?: number;
+  /** A deployed tether's anchor, as a center-of-mass world point; it holds at most 8 blocks. */
+  anchor?: Vec3;
   /** A jointed Object's other pieces (its root piece is the body itself), in its Design's order. */
   pieces?: PieceState[];
   /** Its joints' state, in its Design's order. */
@@ -1445,6 +1447,20 @@ export class Physics {
         w[0] += I[0] * tx + I[1] * ty + I[2] * tz;
         w[1] += I[3] * tx + I[4] * ty + I[5] * tz;
         w[2] += I[6] * tx + I[7] * ty + I[8] * tz;
+      }
+    }
+    // A deployed tether is slack inside its 8-block reach, then pulls smoothly taut. This is a
+    // soft deterministic leash rather than a rigid pin, so current and wind can still worry it.
+    const anchor = rt.o.anchor;
+    if (rt.piece === 0 && anchor) {
+      const dx = rt.p[0] - anchor[0], dy = rt.p[1] - anchor[1], dz = rt.p[2] - anchor[2];
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > 8) {
+        const ux = dx / dist, uy = dy / dist, uz = dz / dist;
+        const stretch = dist - 8;
+        const radial = v[0] * ux + v[1] * uy + v[2] * uz;
+        const pull = (stretch * 7 + Math.max(0, radial) * 2.5) * h;
+        v[0] -= ux * pull, v[1] -= uy * pull, v[2] -= uz * pull;
       }
     }
     const share = total ? wet / total : 0;

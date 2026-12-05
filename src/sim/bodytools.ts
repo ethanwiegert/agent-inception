@@ -1,3 +1,4 @@
+import type { DesignContent } from "./catalog.ts";
 import { an, type Handler, num, reach, walk, work } from "./jobs.ts";
 import type { WorldObject } from "./objects.ts";
 import { octile } from "./path.ts";
@@ -350,6 +351,10 @@ export const BODY_HANDLERS: Record<string, Handler> = {
       }
       o.rot = rot;
       o.pos = [x + 0.5 - c[0], top + 0.03 - low - c[1], z + 0.5 - c[2]];
+      const entry = sim.catalog.get(o.design);
+      if ((entry?.content as DesignContent | undefined)?.parts?.some((p) => p.part === "tether")) {
+        o.anchor = sim.physics.center(o);
+      }
       foldPieces(o);
       sim.release(agent, o);
       sim.posesVersion++;

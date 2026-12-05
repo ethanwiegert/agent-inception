@@ -614,3 +614,22 @@ Deno.test("wind vane piece shapes keep their sail markers", () => {
     "jointed vane piece exposes its sail to wind torque",
   );
 });
+
+Deno.test("a deployed tether keeps a floating object within its reach", () => {
+  const { sim, x, z, g } = site();
+  const buoy = design(sim, "test tethered buoy", [
+    box("cork", [0.8, 0.4, 0.8]),
+    { part: "tether", material: "rope", at: [0.4, 0.7, 0.4], size: [0.05, 0.7, 0.05] },
+  ]);
+  const o = spawn(sim, buoy, [x + 2, g + 2, z + 2]);
+  o.anchor = sim.physics.center(o);
+  o.vel = [2.5, 0, 0];
+  steps(sim, 300);
+  const center = sim.physics.center(o);
+  const dist = Math.hypot(
+    center[0] - o.anchor[0],
+    center[1] - o.anchor[1],
+    center[2] - o.anchor[2],
+  );
+  assert(dist < 8.8, `tether held it at ${dist}`);
+});
