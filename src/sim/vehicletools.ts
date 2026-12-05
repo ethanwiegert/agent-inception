@@ -1,5 +1,6 @@
 import { type Handler, num, reach, work } from "./jobs.ts";
 import { findPath, octile } from "./path.ts";
+import { solid } from "./world.ts";
 import type { WorldObject } from "./objects.ts";
 import { lean, quatMul, yawQuat } from "./physics.ts";
 import { type Agent, Anim, type Sim, TICK_HZ } from "./sim.ts";
@@ -64,6 +65,22 @@ function waterAt(sim: Sim, x: number, z: number): number {
   return sim.world.waterDepth(ix, iz, floor);
 }
 
+/** The passable surface in a column closest to the traveller's current level. */
+function passageFloorNear(sim: Sim, x: number, z: number, from: number, maxY: number): number {
+  const world = sim.world;
+  let best = -1, bestDist = Infinity;
+  for (let y = 0; y <= maxY; y++) {
+    if (
+      solid(world.get(x, y, z)) && !solid(world.get(x, y + 1, z)) &&
+      !solid(world.get(x, y + 2, z))
+    ) {
+      const d = Math.abs(y - from);
+      if (d < bestDist) best = y, bestDist = d;
+    }
+  }
+  return best;
+}
+
 /** Vehicle pathing steps. Wagons keep to dry gentle ground; boats keep to connected water. */
 function landStep(
   sim: Sim,
@@ -74,7 +91,7 @@ function landStep(
   maxDrop: number,
 ): number {
   const world = sim.world;
-  const to = world.floorBelow(x, z, from + 1);
+  const to = passageFloorNear(sim, x, z, from, from + 1);
   // Unlike a stepping villager, a wagon cannot enter the bottom block of a taller wall.
   const key = z * world.sizeX + x;
   const blocked = world.propSolid[key] || world.fire[key] ||
@@ -84,7 +101,7 @@ function landStep(
   // Read the lowest passable surface rather than the column top, so a high roof is not a wall.
   for (let dz = -1; dz <= 1; dz++) {
     for (let dx = -1; dx <= 1; dx++) {
-      const near = world.floorBelow(x + dx, z + dz, to + 2);
+      const near = passageFloorNear(sim, x + dx, z + dz, to, to + 2);
       if (near < 0 || near > to + 1) return -1;
     }
   }
@@ -109,9 +126,11 @@ function boatStep(sim: Sim, self: number, _from: number, x: number, z: number): 
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
         const nf = world.floorBelow(x + dx, z + dz, world.sizeY - 1);
-        // A beach shelf one gentle step from the water is a launch; a high bank is not.
+        // A beach shelf within one step of the water surface is a launch, however deep
+        // the water below it; a higher bank is not.
+        const surface = world.waterTop[(z + dz) * world.sizeX + x + dx];
         if (
-          nf >= 0 && world.waterDepth(x + dx, z + dz, nf) >= 0.35 && Math.abs(floor - nf) <= 1
+          nf >= 0 && world.waterDepth(x + dx, z + dz, nf) >= 0.35 && Math.abs(floor - surface) <= 1
         ) return floor;
       }
     }
@@ -128,7 +147,7 @@ export function vehiclePath(
 ): number[] | null {
   const c = sim.physics.center(o);
   const sx = Math.floor(c[0]), sz = Math.floor(c[2]);
-  const floor = sim.world.floorBelow(sx, sz, Math.floor(c[1] + 1));
+  const floor = passageFloorNear(sim, sx, sz, Math.floor(c[1]), Math.floor(c[1] + 1));
   return findPath(
     sim.world,
     sx,

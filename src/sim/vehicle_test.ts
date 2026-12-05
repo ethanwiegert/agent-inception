@@ -194,9 +194,11 @@ Deno.test("vehicles: a shore-built rowboat can launch into connected water", () 
   const sim = new Sim(1337, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   ok(run(sim, "a", "join", { name: "Fern" }));
   const site = flatSite(sim);
-  // Replace a strip of shore ground with water deep enough to float the hull.
+  // Replace a strip of shore ground with water several blocks deep.
   for (let x = site.x + 6; x <= site.x + 10; x++) {
-    for (let z = site.z + 1; z <= site.z + 4; z++) sim.setBlock(x, site.h, z, Block.Water);
+    for (let z = site.z + 1; z <= site.z + 4; z++) {
+      for (let y = site.h - 2; y <= site.h; y++) sim.setBlock(x, y, z, Block.Water);
+    }
   }
   const boatDesign = sim.catalog.byName("rowboat")!;
   const boat = spawn(sim, boatDesign.id, [site.x + 5, site.g + 0.05, site.z + 2]);
