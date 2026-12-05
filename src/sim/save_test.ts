@@ -80,6 +80,12 @@ Deno.test("saves: the current version passes through untouched, and names surviv
   assertEquals(Sim.load(migrateSave(save)).name, "Ethan's Isle");
 });
 
+Deno.test("saves: imported worlds with unbounded dimensions are refused", () => {
+  const save = new Sim(1, { sizeX: 256, sizeZ: 256, genVersion: 1 }).save(0);
+  save.sizeX = 100000;
+  throws(() => migrateSave(save), SaveError);
+});
+
 Deno.test("saves: a newer save is refused, never guessed at", () => {
   const save = {
     ...new Sim(1, { sizeX: 256, sizeZ: 256, genVersion: 1 }).save(0),

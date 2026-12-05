@@ -83,6 +83,13 @@ function check(s: Raw) {
   const int = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v);
   if (!int(s.seed)) fail("seed");
   if (!int(s.sizeX) || !int(s.sizeY) || !int(s.sizeZ)) fail("world size");
+  if (
+    (s.sizeX as number) < 32 || (s.sizeX as number) > 1024 ||
+    (s.sizeZ as number) < 32 || (s.sizeZ as number) > 1024 ||
+    (s.sizeY as number) < 16 || (s.sizeY as number) > 128
+  ) {
+    fail("world size outside 32-1024 × 16-128");
+  }
   if (!int(s.genVersion)) fail("generator version");
   if (!int(s.tick) || (s.tick as number) < 0) fail("tick");
   if (!int(s.dayOffset)) fail("clock");
