@@ -1,7 +1,7 @@
 import { ok as assert } from "node:assert/strict";
 import type { Vec3 } from "./catalog.ts";
 import type { WorldObject } from "./objects.ts";
-import { lean, type Quat, yawQuat } from "./physics.ts";
+import { compileAssembly, lean, type Quat, yawQuat } from "./physics.ts";
 import { type CallResult, Sim } from "./sim.ts";
 import { callTool } from "./tools.ts";
 import { Block } from "./world.ts";
@@ -602,4 +602,15 @@ Deno.test("toss throws a light carried object in a bounded arc", () => {
   steps(sim, 160);
   assert(o.pos.every(Number.isFinite), "landed finite");
   err(run(sim, "a", "toss", { x: tx, z: tz }), "aren't carrying");
+});
+
+Deno.test("wind vane piece shapes keep their sail markers", () => {
+  const sim = new Sim(7);
+  const entry = sim.catalog.byName("wind vane");
+  assert(entry, "wind vane catalog entry");
+  const asm = compileAssembly(sim.catalog, entry.content as never);
+  assert(
+    asm.shapes.some((shape) => shape.parts.some((part) => part.sail)),
+    "jointed vane piece exposes its sail to wind torque",
+  );
 });

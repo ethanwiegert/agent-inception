@@ -345,7 +345,15 @@ function volume(kind: number, hx: number, hy: number, hz: number): number {
  * Designs with blocks (buildings) and anchored ones are fixed.
  */
 export function compileShape(catalog: Catalog, d: DesignContent, piece = -1): Shape {
-  const parts: { kind: number; at: Vec3; h: Vec3; R: Float64Array; m: number; cm: Vec3 }[] = [];
+  const parts: {
+    kind: number;
+    at: Vec3;
+    h: Vec3;
+    R: Float64Array;
+    m: number;
+    cm: Vec3;
+    index: number;
+  }[] = [];
   let mass = 0;
   const com: Vec3 = [0, 0, 0];
   const pieceOf = rigOf(d).pieceOf;
@@ -360,7 +368,7 @@ export function compileShape(catalog: Catalog, d: DesignContent, piece = -1): Sh
     // A cone's mass sits a quarter of the way up from its base.
     const off = kind === Kind.Cone ? -h[1] / 2 : 0;
     const cm: Vec3 = [p.at[0] + R[1] * off, p.at[1] + R[4] * off, p.at[2] + R[7] * off];
-    parts.push({ kind, at: p.at, h, R, m, cm });
+    parts.push({ kind, at: p.at, h, R, m, cm, index: i });
     mass += m;
     for (let k = 0; k < 3; k++) com[k] += cm[k] * m;
   }
@@ -408,7 +416,7 @@ export function compileShape(catalog: Catalog, d: DesignContent, piece = -1): Sh
       R: p.R,
       h: Float64Array.of(hx, hy, hz),
       r,
-      sail: d.parts[parts.indexOf(p)]?.part === "sail",
+      sail: d.parts[p.index]?.part === "sail",
     });
     if (r) {
       radius = Math.max(radius, Math.hypot(c[0], c[1], c[2]) + r);
@@ -443,7 +451,7 @@ export function compileShape(catalog: Catalog, d: DesignContent, piece = -1): Sh
   let windArea = 0;
   for (let i = 0; i < parts.length; i++) {
     windArea += Math.cbrt(volume(parts[i].kind, parts[i].h[0], parts[i].h[1], parts[i].h[2]) ** 2) *
-      (d.parts[i]?.part === "sail" ? 4.5 : 1);
+      (d.parts[parts[i].index]?.part === "sail" ? 4.5 : 1);
   }
   return {
     mass,
