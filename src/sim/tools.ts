@@ -1186,7 +1186,7 @@ function describe(sim: Sim, agent: Agent, r: number): string {
     `${agent.name} — Day ${sim.day()}, ${clock(t)} (${partOfDay(t)}). Light here: ${
       light.toFixed(2)
     } (${how}).`,
-    `You stand at x=${ax} z=${az}, ground level ${ah}. Biome: ${
+    `Weather: ${sim.weatherText()}. You stand at x=${ax} z=${az}, ground level ${ah}. Biome: ${
       BIOME_NAMES[biomeAt(ax, az, sim.seed, w.sizeX, w.sizeZ)]
     }. ${inventoryText(agent)}`,
     villageText(sim, agent),

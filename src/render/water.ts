@@ -96,11 +96,26 @@ fn waveSlope(xz: vec2f, t: f32, reach: f32, fetch: f32) -> vec2f {
   let freqs = array<f32, 6>(0.9, 1.3, 1.7, 3.1, 5.3, 7.7);
   let amps = array<f32, 6>(
     0.05 * mix(0.3, 1.0, fetch), 0.04 * mix(0.3, 1.0, fetch), 0.03, 0.016, 0.008, 0.005);
+  let windAmp = mix(0.75, 1.7, clamp((frame.weather2.w - 0.35) / 1.4, 0.0, 1.0));
   for (var i = 0; i < 6; i++) {
     let w = 1.0 - smoothstep(0.5, 1.6, freqs[i] * reach);
     if (w <= 0.0) { break; }
     let phase = dot(dirs[i], xz) * freqs[i] + t * (1.2 + f32(i) * 0.4);
-    g += dirs[i] * cos(phase) * amps[i] * freqs[i] * w;
+    g += dirs[i] * cos(phase) * amps[i] * freqs[i] * w * windAmp;
+  }
+  // Raindrop rings: procedural expanding circles on a hashed world-space grid.
+  let rain = frame.weather2.x * (1.0 - smoothstep(0.18, 0.55, reach));
+  if (rain > 0.01) {
+    let gp = xz * 1.35;
+    let cell = floor(gp);
+    let rnd = hash21(cell);
+    let center = cell + vec2f(hash21(cell + 7.1), hash21(cell + 3.7));
+    let radial = gp - center;
+    let dist = length(radial);
+    let age = fract(t * 0.75 + rnd);
+    let ring = sin((dist - age * 1.2) * 18.0) * exp(-dist * 2.3) * (1.0 - age) *
+      smoothstep(0.0, 0.12, age);
+    g += normalize(radial + vec2f(0.001, 0.0)) * ring * rain * 0.08;
   }
   // Fine noise ripples and cat's paws fade out on the far sea; skip their noise when faded.
   let fineW = 1.0 - smoothstep(0.25, 0.8, 2.3 * reach);

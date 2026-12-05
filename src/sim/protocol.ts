@@ -139,6 +139,8 @@ export interface TickMessage {
   timeOfDay: number;
   speed: number;
   clouds: number;
+  /** Deterministic full weather: rain, wetness, wind angle/speed, mist. */
+  weather2?: [number, number, number, number, number];
   /** The cloud cover a spectator holds the sky at, or null when the weather is natural. */
   heldClouds: number | null;
   agents: Float32Array<ArrayBuffer>;

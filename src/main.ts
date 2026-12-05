@@ -156,6 +156,18 @@ const client = new SimClient(
 );
 if (params.has("speed")) client.send({ type: "speed", speed: Number(params.get("speed")) });
 if (params.has("time")) client.send({ type: "setTime", timeOfDay: Number(params.get("time")) });
+if (params.has("weather")) {
+  const presets: Record<string, number | null> = {
+    natural: null,
+    clear: 0.05,
+    breezy: 0.28,
+    cloudy: 0.68,
+    rain: 0.86,
+    storm: 0.97,
+  };
+  const preset = params.get("weather") ?? "natural";
+  if (preset in presets) client.send({ type: "weather", clouds: presets[preset] });
+}
 if (params.has("sandbox")) {
   client.send({ type: "villageLife", on: params.get("sandbox") === "0" });
 }
@@ -830,6 +842,8 @@ function draw(now: number, out: RenderTarget, capture = false) {
       agents,
       client.timeOfDay,
       client.clouds,
+      client.weather2[0],
+      client.weather2[3],
       nearestFire(),
       client.day,
       client.hasClock ? `${client.slot}:${client.seed}` : "",
@@ -856,7 +870,14 @@ function draw(now: number, out: RenderTarget, capture = false) {
       bodies: client.bodies(now),
       tick: client.tick,
       day: client.day,
-      weather: { clouds: client.clouds },
+      weather: {
+        clouds: client.clouds,
+        rain: client.weather2[0],
+        wetness: client.weather2[1],
+        windAngle: client.weather2[2],
+        windSpeed: client.weather2[3],
+        mist: client.weather2[4],
+      },
       light: client.light,
       fires: client.fires,
     },

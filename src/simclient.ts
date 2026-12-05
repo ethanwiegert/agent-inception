@@ -92,6 +92,7 @@ export class SimClient {
   village: VillageStatus | null = null;
   speed = 1;
   clouds = 0.35;
+  weather2: [number, number, number, number, number] = [0, 0, 0, 0.4, 0];
   /** The cloud cover the spectator holds the sky at, or null for natural weather. */
   heldClouds: number | null = null;
   /** The Notice Board as the worker last told it, and a counter that bumps when it changes. */
@@ -333,6 +334,7 @@ export class SimClient {
     this.hasClock = true;
     this.speed = msg.speed;
     this.clouds = msg.clouds;
+    if (msg.weather2) this.weather2 = msg.weather2;
     this.heldClouds = msg.heldClouds;
     if (msg.board) {
       this.board = msg.board;

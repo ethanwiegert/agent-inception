@@ -274,6 +274,16 @@ function send() {
     timeOfDay: s.timeOfDay(),
     speed,
     clouds: s.clouds(),
+    weather2: (() => {
+      const w = s.weather();
+      return [w.rain, w.wetness, w.windAngle, w.windSpeed, w.mist] as [
+        number,
+        number,
+        number,
+        number,
+        number,
+      ];
+    })(),
     heldClouds: s.spectatorClouds,
     board: s.board.version !== sentBoard
       ? (sentBoard = s.board.version, structuredClone(s.board.wishes))

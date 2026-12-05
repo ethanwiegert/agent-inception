@@ -33,7 +33,9 @@ export const F = {
   qualityParams: 200,
   /** Light-field window: origin x, origin z, 1/width, 1/depth. */
   lightOrigin: 204,
-  size: 116 + 16 * 4 + 16 + 12,
+  /** Rain, wetness, mist, wind gust strength. */
+  weather2: 208,
+  size: 116 + 16 * 4 + 16 + 16,
 } as const;
 
 export const frameWgsl = /* wgsl */ `
@@ -63,6 +65,7 @@ struct Frame {
   lookParams: vec4f,
   qualityParams: vec4f,
   lightOrigin: vec4f,
+  weather2: vec4f,
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 `;

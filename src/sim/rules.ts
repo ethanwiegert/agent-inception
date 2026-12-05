@@ -51,6 +51,9 @@ export type Condition =
   | { time: [number, number] }
   | { clouds_above: number }
   | { clouds_below: number }
+  | { rain_above: number }
+  | { rain_below: number }
+  | { wind_above: number }
   | { has: { item: string; count: number } }
   | { block: { at: Vec3; is: string } }
   | { light_above: number }
@@ -138,6 +141,9 @@ const CONDITIONS = [
   "time",
   "clouds_above",
   "clouds_below",
+  "rain_above",
+  "rain_below",
+  "wind_above",
   "has",
   "block",
   "light_above",
@@ -303,6 +309,12 @@ function condition(v: unknown, c: Check, depth: number, where: string): Conditio
       return { clouds_above: num(val, 0, 1, at) };
     case "clouds_below":
       return { clouds_below: num(val, 0, 1, at) };
+    case "rain_above":
+      return { rain_above: num(val, 0, 1, at) };
+    case "rain_below":
+      return { rain_below: num(val, 0, 1, at) };
+    case "wind_above":
+      return { wind_above: num(val, 0, 2.5, at) };
     case "has": {
       needsPlace(c, at);
       const o = fields(val, ["item", "count"], at);
@@ -626,6 +638,9 @@ export class Rules {
     }
     if ("clouds_above" in c) return sim.clouds() > c.clouds_above;
     if ("clouds_below" in c) return sim.clouds() < c.clouds_below;
+    if ("rain_above" in c) return sim.weather().rain > c.rain_above;
+    if ("rain_below" in c) return sim.weather().rain < c.rain_below;
+    if ("wind_above" in c) return sim.weather().windSpeed > c.wind_above;
     if ("has" in c) return (ctx.agent?.inventory[c.has.item] ?? 0) >= c.has.count;
     if ("block" in c) {
       const [dx, dy, dz] = c.block.at;

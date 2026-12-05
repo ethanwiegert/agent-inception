@@ -308,7 +308,9 @@ fn wetnessFrom(world: vec3f, shore: f32) -> f32 {
   // surfaces: stone and tiles get a soft sheen, the wet band goes glossy.
   let view = normalize(frame.cameraPos.xyz - in.world);
   var rough = patternRough(pattern);
-  if (in.face == 2u) { rough = mix(rough, 0.2, wet); }
+  let rainWet = select(0.0, frame.weather2.y, in.face == 2u && natural(block));
+  if (rainWet > 0.0) { color *= 1.0 - rainWet * 0.16; }
+  if (in.face == 2u) { rough = mix(rough, 0.2, max(wet, rainWet * 0.8)); }
   let gloss = 1.0 - rough;
   if (gloss > 0.03) {
     let hdir = normalize(view + frame.sunDir.xyz);

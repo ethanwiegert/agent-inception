@@ -161,6 +161,11 @@ function arc(angle: number): Rgb {
 export interface Weather {
   /** 0 clear to 1 overcast. */
   clouds: number;
+  rain?: number;
+  wetness?: number;
+  windAngle?: number;
+  windSpeed?: number;
+  mist?: number;
 }
 
 /**
@@ -252,15 +257,16 @@ export function applyLook(
   out.set(look.grassBase, F.grassBase);
   // Mist pools over low ground around sunrise and sunset, and a little under heavy cloud.
   out[F.grassBase + 3] = 0.28 * smoothstep(0.25, 0.9, twilight) * (1 - 0.5 * night) +
-    0.1 * overcast * overcast;
+    0.1 * overcast * overcast + (weather.mist ?? 0) * 0.38;
   out.set(look.grassTip, F.grassTip);
   out[F.grassTip + 3] = look.flowerChance;
   out[F.grass] = look.bladeHeight;
   out[F.grass + 1] = look.bladeWidth;
   out[F.grass + 2] = look.bladesPerBlock;
-  out[F.wind] = 0.8;
-  out[F.wind + 1] = 0.6;
-  out[F.wind + 2] = look.wind * mix(1, 1.6, overcast);
+  const wa = weather.windAngle ?? Math.atan2(0.6, 0.8);
+  out[F.wind] = Math.cos(wa);
+  out[F.wind + 1] = Math.sin(wa);
+  out[F.wind + 2] = look.wind * (weather.windSpeed ?? mix(1, 1.6, overcast));
   // In Miniature, preserve richer lantern/jewel chroma at night while still cooling shadow fill.
   out[F.grade] = look.saturation * mix(1, mix(0.45, 0.72, painterly), night);
   out[F.grade + 1] = look.contrast;

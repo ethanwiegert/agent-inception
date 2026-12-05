@@ -453,6 +453,10 @@ export class Renderer {
     fd[F.qualityParams] = low ? 0 : this.quality === "medium" ? 1 : 2;
     fd[F.qualityParams + 1] = !low && !this.debug.has("shadow") ? 1 : 0;
     fd[F.qualityParams + 2] = scene.seed % 1024;
+    fd[F.weather2] = scene.weather.rain ?? 0;
+    fd[F.weather2 + 1] = scene.weather.wetness ?? 0;
+    fd[F.weather2 + 2] = scene.weather.mist ?? 0;
+    fd[F.weather2 + 3] = scene.weather.windSpeed ?? 0.4;
     frustumPlanes(this.planes, camera.viewProj);
     this.updateLight(camera.target, camera.distance);
     frustumPlanes(this.lightPlanes, fd.subarray(F.lightViewProj, F.lightViewProj + 16));

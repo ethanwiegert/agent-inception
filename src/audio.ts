@@ -25,7 +25,7 @@ export type SoundId =
   | "voice"
   | "knock"
   | "click";
-type LoopId = "birds" | "crickets" | "wind" | "crackle";
+type LoopId = "birds" | "crickets" | "wind" | "rain" | "crackle";
 
 /** `web/audio/manifest.json`: files under `web/audio/`. Missing entries keep the synth. */
 export interface SoundManifest {
@@ -147,7 +147,7 @@ export class SoundScape {
     this.ambience = new GainNode(ctx, { gain: 1 });
     this.ambience.connect(this.master);
     for (const [id, make] of Object.entries(SYNTH)) this.buffers.set(id, make(ctx));
-    for (const id of ["birds", "crickets", "wind"] as LoopId[]) this.loop(id, false);
+    for (const id of ["birds", "crickets", "wind", "rain"] as LoopId[]) this.loop(id, false);
     this.loop("crackle", true);
     this.applyMute();
     void this.loadFiles();
@@ -283,6 +283,8 @@ export class SoundScape {
     agents: AgentSound[],
     timeOfDay: number,
     clouds: number,
+    rain: number,
+    windSpeed: number,
     nearestFire: [number, number, number] | null,
     day: number,
     world: string,
@@ -326,7 +328,8 @@ export class SoundScape {
     const height = Math.max(0, Math.min(1, (e[1] - 20) / 80));
     this.fade("birds", daylight * (1 - clouds * 0.6) * (1 - height) * 0.35);
     this.fade("crickets", (1 - daylight) * (1 - height) * 0.22);
-    this.fade("wind", 0.05 + clouds * 0.18 + height * 0.2);
+    this.fade("wind", 0.05 + clouds * 0.18 + height * 0.2 + windSpeed * 0.08);
+    this.fade("rain", rain * (1 - height * 0.35) * 0.42);
     const crackle = this.loops.get("crackle")!;
     if (nearestFire) {
       crackle.panner!.positionX.value = nearestFire[0];
@@ -510,6 +513,14 @@ const SYNTH: Record<SoundId | LoopId, (ctx: BaseAudioContext) => AudioBuffer> = 
   wind: (ctx) => {
     const n = lowNoise(11, 0.02);
     return buffer(ctx, 8, (t) => n() * 3 * (0.6 + 0.4 * Math.sin(t * Math.PI / 4)));
+  },
+  rain: (ctx) => {
+    const hiss = noise(14), patter = lowNoise(15, 0.65);
+    return buffer(
+      ctx,
+      4,
+      (t) => hiss() * 0.16 + patter() * 0.18 * (0.75 + 0.25 * Math.sin(t * 19.0)),
+    );
   },
   crackle: (ctx) => {
     const r = noise(12), hiss = lowNoise(13, 0.3);

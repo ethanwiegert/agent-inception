@@ -190,6 +190,21 @@ fn gradeDisplay(tonemapped: vec3f, peak: f32) -> vec3f {
     t = sharp * sharp;
   }
   var c = gradeDisplay(t, center.a);
+  // Wind-slanted rain streaks, entirely procedural on the GPU. They are strongest near the
+  // viewer and fade with distance fog; because they are added after the scene they read as fine
+  // sheets in the air rather than geometry or a texture overlay.
+  let rain = frame.weather2.x;
+  if (rain > 0.01) {
+    let slant = frame.wind.xy * frame.wind.z * 0.06;
+    let rp = uv01 + vec2f(slant.x * uv01.y, frame.cameraPos.w * (0.42 + rain * 0.35) + slant.y * uv01.y);
+    let layer = fract(rp.x * 46.0 + floor(rp.y * 8.0) * 0.371);
+    let drop = smoothstep(0.985, 1.0, layer) * smoothstep(0.02, 0.15, fract(rp.y * 8.0)) *
+      (1.0 - smoothstep(0.55, 0.95, fract(rp.y * 8.0)));
+    let rp2 = uv01 * 1.7 + vec2f(0.31, frame.cameraPos.w * 0.31);
+    let drop2 = smoothstep(0.992, 1.0, fract(rp2.x * 37.0 + floor(rp2.y * 7.0) * 0.53)) *
+      (1.0 - smoothstep(0.35, 0.9, fract(rp2.y * 7.0)));
+    c += vec3f(0.42, 0.54, 0.68) * (drop * 0.18 + drop2 * 0.11) * rain * frame.skyZenith.w;
+  }
   let uv = uv01 - 0.5;
   c *= 1.0 - frame.grade.w * dot(uv, uv) * 1.6;
 

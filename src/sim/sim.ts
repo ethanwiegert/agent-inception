@@ -22,6 +22,7 @@ import { levelAt, standY, step as stepTo } from "./path.ts";
 import { foldPieces, type Mover, Physics, quatMul, yawQuat as yawQuatOf } from "./physics.ts";
 import { type PropDiff, Props } from "./props.ts";
 import { hash2, Rng } from "./rng.ts";
+import { describeWeather, weatherAt, type WeatherState } from "./weather.ts";
 import { type RuleCtx, type RuleEvent, Rules, type RuleStat } from "./rules.ts";
 import { Signals } from "./signals.ts";
 import { TICK_HZ, TICKS_PER_DAY } from "./time.ts";
@@ -341,6 +342,33 @@ export class Sim {
     return prev + (today - prev) * blend;
   }
 
+  private weatherCache: WeatherState | null = null;
+  private weatherCacheTick = -1;
+
+  /** Full deterministic weather: clouds, rain, wetness, wind and mist. */
+  weather(): WeatherState {
+    if (this.weatherCache && this.weatherCacheTick === this.tick) return this.weatherCache;
+    const cloudAt = (t: number) => {
+      // History before overrides is reconstructed by the same daily bands as clouds(); for short
+      // temporary overrides the held value is close enough and remains deterministic.
+      const saveTick = this.tick;
+      try {
+        this.tick = t;
+        return this.clouds();
+      } finally {
+        this.tick = saveTick;
+      }
+    };
+    this.weatherCache = weatherAt(this.seed, this.tick, this.clouds(), cloudAt);
+    this.weatherCacheTick = this.tick;
+    return this.weatherCache;
+  }
+
+  /** Concise weather words for look. */
+  weatherText(): string {
+    return describeWeather(this.weather());
+  }
+
   /** A spectator holds the sky at `clouds` (0-1), or lets the weather drift again (null). */
   setWeather(clouds: number | null) {
     const held = clouds === null || !Number.isFinite(clouds)
@@ -387,7 +415,8 @@ export class Sim {
   }
 
   cropGrowth(crop: Crop): number {
-    return crop.grow ? Math.min(1, (this.tick - crop.planted) / crop.grow) : 1;
+    const rainBoost = this.weather().rain > 0.2 ? 1.35 : 1;
+    return crop.grow ? Math.min(1, ((this.tick - crop.planted) * rainBoost) / crop.grow) : 1;
   }
 
   addAgent(name: string): Agent {
