@@ -813,7 +813,7 @@ export class Physics {
   }
 
   /** Broadphase cell size in blocks: bodies are binned into every cell their bounds reach. */
-  private static readonly CELL = 1;
+  private static readonly CELL = 4;
   private gridHead = new Int32Array(1 << 15);
   private entBody = new Int32Array(1 << 15);
   private entNext = new Int32Array(1 << 15);
