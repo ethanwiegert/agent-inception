@@ -115,10 +115,22 @@ export function stepSchools(
   rng: Rng,
   tick: number,
   tickHz: number,
+  swimmers: readonly { x: number; z: number; swimming?: boolean }[] = [],
 ) {
   const speed = 0.45 / tickHz;
   for (const s of schools) {
     const def = FISH[s.species];
+    // Swimmers scatter a school away from the splash; its ordinary drift then regroups it.
+    for (const swimmer of swimmers) {
+      if (!swimmer.swimming) continue;
+      const dx = s.x - swimmer.x, dz = s.z - swimmer.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 0.01 && d < 4) {
+        const push = 4.5 / d;
+        s.tx = s.x + dx * push;
+        s.tz = s.z + dz * push;
+      }
+    }
     if (s.count < def.size && tick >= s.regrowAt) {
       s.count++;
       s.regrowAt = tick + FISH_REGROW;

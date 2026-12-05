@@ -25,7 +25,7 @@ export type SoundId =
   | "voice"
   | "knock"
   | "click";
-type LoopId = "birds" | "crickets" | "wind" | "rain" | "crackle";
+type LoopId = "birds" | "crickets" | "wind" | "rain" | "frogs" | "thunder" | "crackle";
 
 /** `web/audio/manifest.json`: files under `web/audio/`. Missing entries keep the synth. */
 export interface SoundManifest {
@@ -147,7 +147,9 @@ export class SoundScape {
     this.ambience = new GainNode(ctx, { gain: 1 });
     this.ambience.connect(this.master);
     for (const [id, make] of Object.entries(SYNTH)) this.buffers.set(id, make(ctx));
-    for (const id of ["birds", "crickets", "wind", "rain"] as LoopId[]) this.loop(id, false);
+    for (const id of ["birds", "crickets", "wind", "rain", "frogs", "thunder"] as LoopId[]) {
+      this.loop(id, false);
+    }
     this.loop("crackle", true);
     this.applyMute();
     void this.loadFiles();
@@ -334,6 +336,11 @@ export class SoundScape {
     this.fade("crickets", (1 - daylight) * (1 - height) * 0.22);
     this.fade("wind", 0.05 + clouds * 0.18 + height * 0.2 + windSpeed * 0.08);
     this.fade("rain", rain * (1 - height * 0.35) * 0.42);
+    // Frogs chorus around dusk and into the evening, happiest after rain.
+    const evening = Math.max(0, Math.min(1, (timeOfDay - 0.68) * 5)) *
+      Math.max(0, Math.min(1, (0.98 - timeOfDay) * 5));
+    this.fade("frogs", evening * (0.45 + rain * 0.55) * (1 - height) * 0.2);
+    this.fade("thunder", Math.max(0, rain - 0.72) * 2.2 * (1 - height * 0.25) * 0.55);
     const crackle = this.loops.get("crackle")!;
     if (nearestFire) {
       crackle.panner!.positionX.value = nearestFire[0];
@@ -525,6 +532,35 @@ const SYNTH: Record<SoundId | LoopId, (ctx: BaseAudioContext) => AudioBuffer> = 
       4,
       (t) => hiss() * 0.16 + patter() * 0.18 * (0.75 + 0.25 * Math.sin(t * 19.0)),
     );
+  },
+  frogs: (ctx) => {
+    const r = noise(16);
+    const croaks = Array.from({ length: 9 }, () => ({
+      at: (r() + 1) * 2.8,
+      f: 150 + r() * 90,
+      len: 0.12 + r() * 0.1,
+    }));
+    return buffer(ctx, 6, (t) => {
+      let s = 0;
+      for (const c of croaks) {
+        const u = t - c.at;
+        if (u > 0 && u < c.len) {
+          const wobble = 1 + Math.sin(u * 95) * 0.08;
+          s += tone(u, c.f * wobble) * Math.sin(u / c.len * Math.PI) * 0.55;
+        }
+      }
+      return s;
+    });
+  },
+  thunder: (ctx) => {
+    const roll = lowNoise(17, 0.06);
+    return buffer(ctx, 12, (t) => {
+      // Two distant rolls per loop: a slow noise bloom, never a destructive crack.
+      const one = Math.max(0, 1 - Math.abs(t - 2.2) / 1.7);
+      const two = Math.max(0, 1 - Math.abs(t - 8.4) / 2.1);
+      const envelope = one * one + two * two * 0.75;
+      return roll() * envelope * 4.5 + tone(t, 42) * envelope * 0.35;
+    });
   },
   crackle: (ctx) => {
     const r = noise(12), hiss = lowNoise(13, 0.3);

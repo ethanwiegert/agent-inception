@@ -292,6 +292,12 @@ export const MAKE_HANDLERS: Record<string, Handler> = {
           skipped.push(`the ${def.name} gives nothing now (no drops Relation)`);
           continue;
         }
+        if (a.young) {
+          skipped.push(
+            `the young ${def.name} at (${Math.floor(a.x)},${Math.floor(a.z)}) gives nothing yet`,
+          );
+          continue;
+        }
         if (sim.tick < a.readyAt) {
           const mins = Math.ceil(((a.readyAt - sim.tick) / sim.ticksPerDay) * 24 * 60);
           skipped.push(

@@ -139,6 +139,8 @@ export interface Animal {
   tz: number;
   /** Tick its product (wool, milk, egg) is ready to collect. */
   readyAt: number;
+  /** A young animal: smaller, bouncier, and no product until grown. */
+  young?: boolean;
 }
 
 /**
@@ -150,6 +152,8 @@ export interface Farmer {
   z: number;
   moving: boolean;
   food: number;
+  /** Wading or swimming, so nearby fish dart aside. */
+  swimming?: boolean;
 }
 
 /** Water surfaces sit a little below the top of their block. */
@@ -160,7 +164,10 @@ export function animalY(world: World, a: Animal): number {
   if (SPECIES[a.species].habitat === "water" && world.waterTop[key] >= 0) {
     return world.waterTop[key] + 1 - SURFACE_DROP;
   }
-  return world.surfaceY(a.x, a.z, a.y);
+  const ground = world.surfaceY(a.x, a.z, a.y);
+  // Bees hover over flowers and crops instead of walking on the soil.
+  if (SPECIES[a.species].name === "bee") return ground + 0.55;
+  return ground;
 }
 
 /** Can this animal step from where it is into tile (tx, tz)? */
@@ -209,6 +216,9 @@ export function spawnAnimals(world: World, seed: number): Animal[] {
               tz: az + 0.5,
               readyAt: 0,
             };
+            a.young = def.productEvery > 0 && i === def.herdSize - 1 &&
+              hash2(herd, species, seed + 1207) < 0.55;
+            if (a.young) a.readyAt = DAY * 365 * 20;
             a.y = animalY(world, a);
             animals.push(a);
             break;
@@ -241,6 +251,42 @@ function suits(world: World, def: SpeciesDef, x: number, z: number): boolean {
 
 const angleDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 
+/** Whether a tile has a roof or a close trunk/canopy proxy overhead, for rain sheltering. */
+function sheltered(world: World, x: number, z: number, floor: number): boolean {
+  for (let y = floor + 2; y <= floor + 6 && y < world.sizeY; y++) {
+    if (world.get(x, y, z) !== Block.Air) return true;
+  }
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, nz = z + dz;
+      if (
+        nx >= 0 && nz >= 0 && nx < world.sizeX && nz < world.sizeZ &&
+        world.propSolid[nz * world.sizeX + nx]
+      ) return true;
+    }
+  }
+  return false;
+}
+
+/** A dry bank tile near water within `r`, or null. Tiny deterministic scan, used only on wanders. */
+function drinkSpot(world: World, a: Animal, r: number): [number, number] | null {
+  const cx = Math.floor(a.x), cz = Math.floor(a.z);
+  for (let dz = -r; dz <= r; dz++) {
+    for (let dx = -r; dx <= r; dx++) {
+      const x = cx + dx, z = cz + dz;
+      if (x < 1 || z < 1 || x >= world.sizeX - 1 || z >= world.sizeZ - 1) continue;
+      if (world.waterTop[z * world.sizeX + x] < 0) continue;
+      for (const [ox, oz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const bx = x + ox, bz = z + oz;
+        if (world.waterTop[bz * world.sizeX + bx] < 0 && canEnter(world, a, bx, bz)) {
+          return [bx + 0.5, bz + 0.5];
+        }
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * One tick of animal life: wander near the herd, graze, sleep at night, shy away from farmers
  * walking close, and trail anyone carrying their food.
@@ -253,6 +299,7 @@ export function stepAnimals(
   night: boolean,
   tickHz: number,
   extraRng?: Rng,
+  rain = 0,
 ) {
   // Herd centers, so members drift back together.
   const sums = new Map<number, [number, number, number]>();
@@ -283,10 +330,14 @@ export function stepAnimals(
       if (a.mode === Mode.Idle) a.timer = Math.max(a.timer, 10);
     }
 
+    if (def.name === "bee" && (night || rain > 0.25) && a.mode !== Mode.Sleep) {
+      a.mode = Mode.Sleep;
+    }
+
     switch (a.mode) {
       case Mode.Sleep:
         a.anim = AnimalAnim.Sleep;
-        if (!night) a.mode = Mode.Idle, a.timer = 20;
+        if (!night && !(def.name === "bee" && rain > 0.25)) a.mode = Mode.Idle, a.timer = 20;
         break;
       case Mode.Idle:
       case Mode.Graze:
@@ -308,13 +359,49 @@ export function stepAnimals(
           const r = def.roam * 0.6;
           a.tx = ox + (arng.next() * 2 - 1) * r;
           a.tz = oz + (arng.next() * 2 - 1) * r;
+          // Land herds sometimes wander to a bank for a drink; ducks already live on the water.
+          if (def.habitat === "land" && def.name !== "bee" && arng.next() < 0.14) {
+            const spot = drinkSpot(world, a, 9);
+            if (spot) a.tx = spot[0], a.tz = spot[1];
+          }
+          // In rain most land animals favor cover: a roof overhead or the canopy near a trunk.
+          if (rain > 0.3 && def.habitat === "land" && def.name !== "bee") {
+            for (let attempt = 0; attempt < 8; attempt++) {
+              const x = Math.floor(ox + (arng.next() * 2 - 1) * r);
+              const z = Math.floor(oz + (arng.next() * 2 - 1) * r);
+              if (x < 1 || z < 1 || x >= world.sizeX - 1 || z >= world.sizeZ - 1) continue;
+              const floor = world.floorBelow(x, z, Math.floor(a.y + 2));
+              if (floor >= 0 && sheltered(world, x, z, floor) && canEnter(world, a, x, z)) {
+                a.tx = x + 0.5, a.tz = z + 0.5;
+                break;
+              }
+            }
+          } else if (arng.next() < 0.12) {
+            // Social rhythm: pause near another member of the herd and face it for a while.
+            let count = 0;
+            for (const o of animals) if (o.herd === a.herd && o !== a) count++;
+            if (count) {
+              const pick = Math.floor(arng.next() * count);
+              let at = 0, mate: Animal | null = null;
+              for (const o of animals) {
+                if (o.herd !== a.herd || o === a) continue;
+                if (at++ === pick) mate = o;
+              }
+              if (mate) {
+                a.tx = mate.x + (arng.next() - 0.5) * 1.4;
+                a.tz = mate.z + (arng.next() - 0.5) * 1.4;
+                a.yaw = Math.atan2(mate.x - a.x, mate.z - a.z);
+              }
+            }
+          }
           a.mode = Mode.Walk;
         }
         break;
       default: {
         const dx = a.tx - a.x, dz = a.tz - a.z;
         const d = Math.hypot(dx, dz);
-        const speed = (def.speed / tickHz) * (a.mode === Mode.Flee ? 2 : 1);
+        const speed = (def.speed / tickHz) * (a.mode === Mode.Flee ? 2 : 1) *
+          (rain > 0.3 && def.habitat === "water" ? 1.35 : 1) * (a.young ? 1.15 : 1);
         if (d < 0.15 || (a.mode === Mode.Follow && d < 1.6)) {
           a.mode = Mode.Idle;
           a.timer = 20 + Math.floor(arng.next() * 60);

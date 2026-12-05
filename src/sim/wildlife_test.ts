@@ -36,3 +36,43 @@ Deno.test("wildlife: bees near a crop pollinate it about twenty percent faster",
   const after = sim.cropGrowth(crop, key);
   assert(after > before * 1.15, `${before} -> ${after}`);
 });
+
+Deno.test("wildlife: young animals are present, smaller-flagged, and productless", () => {
+  const sim = new Sim(7);
+  const young = sim.animals.filter((a) => a.young);
+  assert(young.length > 0, "select herds include a youngling");
+  assert(young.every((a) => a.readyAt > sim.tick + 1_000_000), "younglings give no product yet");
+});
+
+Deno.test("wildlife: bees rest in rain and fish scatter from swimmers", async () => {
+  const { Rng } = await import("./rng.ts");
+  const { stepAnimals, AnimalMode } = await import("./animals.ts");
+  const { stepSchools } = await import("./fish.ts");
+  const sim = new Sim(7);
+  const beeSpecies = SPECIES.findIndex((s) => s.name === "bee");
+  const bee = {
+    id: 1000,
+    species: beeSpecies,
+    herd: 1000,
+    x: 30.5,
+    y: 20,
+    z: 30.5,
+    yaw: 0,
+    anim: 0,
+    stride: 0,
+    mode: 0,
+    timer: 10,
+    tx: 30.5,
+    tz: 30.5,
+    readyAt: 0,
+  };
+  stepAnimals([bee], sim.world, new Rng(1), [], false, 20, new Rng(2), 0.5);
+  assert(bee.mode === AnimalMode.Sleep, "rain puts bees to rest");
+
+  const school = sim.schools[0];
+  school.tx = school.x, school.tz = school.z;
+  stepSchools([school], sim.world, new Rng(3), sim.tick, 20, [
+    { x: school.x + 0.4, z: school.z + 0.4, swimming: true },
+  ]);
+  assert(Math.hypot(school.tx - school.x, school.tz - school.z) > 1, "school darts away");
+});

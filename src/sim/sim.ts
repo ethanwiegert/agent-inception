@@ -709,7 +709,6 @@ export class Sim {
     this.tick++;
     this.rules.beginTick();
     this.stepAnimals();
-    stepSchools(this.schools, this.world, this.rng, this.tick, TICK_HZ);
     for (const agent of this.agents) {
       // Bodies follow the ground: slopes while walking, edits while standing still. A sleeper
       // lies where their bed holds them.
@@ -990,6 +989,7 @@ export class Sim {
     this.agents.forEach((a, i) => {
       const o = f[i] ??= { x: 0, z: 0, moving: false, food: 0 };
       o.x = a.x, o.z = a.z, o.moving = a.anim === Anim.Walk && !a.gentle;
+      o.swimming = a.anim === Anim.Wade || a.anim === Anim.Swim;
       o.food = 0;
       SPECIES.forEach((_, s) => {
         if (this.foodFor(s).some((item) => (a.inventory[item] ?? 0) > 0)) o.food |= 1 << s;
@@ -1004,7 +1004,9 @@ export class Sim {
       t < 0.2 || t > 0.86,
       TICK_HZ,
       this.extraAnimalRng,
+      this.weather().rain,
     );
+    stepSchools(this.schools, this.world, this.rng, this.tick, TICK_HZ, f);
   }
 
   /** Spread arrivals around the world center on flat grass. */

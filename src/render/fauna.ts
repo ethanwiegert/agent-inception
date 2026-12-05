@@ -2,7 +2,7 @@ import { identity, mat4, rotateX, rotateY, rotateZ, scale, translate } from "../
 import { AnimalAnim, SPECIES } from "../sim/animals.ts";
 import type { Catalog, DesignContent, Role, Vec3 } from "../sim/catalog.ts";
 import { FISH } from "../sim/fish.ts";
-import { ANIMAL_READY, SCHOOL_STRIDE } from "../sim/protocol.ts";
+import { ANIMAL_READY, ANIMAL_YOUNG, SCHOOL_STRIDE } from "../sim/protocol.ts";
 import { hash2 } from "../sim/rng.ts";
 import type { World } from "../sim/world.ts";
 import type { AnimalView } from "../simclient.ts";
@@ -119,8 +119,11 @@ export function buildAnimals(
         : Math.abs(Math.cos(a.stride * rig.gait)) * 0.03)
       : Math.sin(t * 1.6) * 0.006;
     if (rig.swims) bob = Math.sin(t * 2.1) * 0.015;
+    const young = (a.flags & ANIMAL_YOUNG) !== 0;
+    if (young && walking) bob += Math.abs(Math.sin(a.stride * 5.4)) * 0.05;
     identity(root);
     translate(root, a.x, a.y + bob - (asleep ? rig.sleepDrop : 0), a.z);
+    if (young) scale(root, 0.62, 0.62, 0.62);
     rotateY(root, a.yaw);
     if (rig.hops && walking) rotateX(root, -Math.cos(a.stride * 4.2) * 0.16);
     // Ducks dabble: tip forward with the tail up.

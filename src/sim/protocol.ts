@@ -19,6 +19,8 @@ export const BODY_STRIDE = 8;
 export const ANIMAL_STRIDE = 9;
 /** Animal flag: its product (wool, milk, egg) is ready to collect. */
 export const ANIMAL_READY = 1;
+/** Animal flag: a young animal, rendered smaller and giving no product yet. */
+export const ANIMAL_YOUNG = 2;
 /** Floats per fish school in `TickMessage.schools`: id, species, x, z, count. */
 export const SCHOOL_STRIDE = 5;
 /**

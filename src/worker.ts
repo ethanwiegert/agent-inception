@@ -8,6 +8,7 @@ import {
   type AgentProfile,
   ANIMAL_READY,
   ANIMAL_STRIDE,
+  ANIMAL_YOUNG,
   BODY_STRIDE,
   type CatalogDelta,
   CROP_STRIDE,
@@ -181,7 +182,8 @@ function send() {
 
   const animals = new Float32Array(s.animals.length * ANIMAL_STRIDE);
   s.animals.forEach((a, i) => {
-    const flags = s.tick >= a.readyAt ? ANIMAL_READY : 0;
+    const flags = (s.tick >= a.readyAt && !a.young ? ANIMAL_READY : 0) |
+      (a.young ? ANIMAL_YOUNG : 0);
     animals.set(
       [a.id, a.species, a.x, a.y, a.z, a.yaw, a.anim, a.stride, flags],
       i * ANIMAL_STRIDE,
