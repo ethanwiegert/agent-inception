@@ -761,6 +761,61 @@ rel("water lily", "drops", "lily flower");
 rel("lily flower", "grows_into", "water lily", 1, 12);
 rel("bush", "drops", "berries", 3);
 rel("berries", "grows_into", "bush", 1, 24);
+
+// Small wildlife added for the livelier island: simple Catalog bodies animated by the fauna rig.
+material("frog skin", "item", "#4f9a45", "plain", 0.7, 0.2, true, "Smooth green frog skin.");
+material("bee gold", "item", "#d9a629", "plain", 0.65, 0.2, true, "Warm bee yellow.");
+material("bee stripes", "item", "#29251e", "plain", 0.7, 0.1, true, "Dark bee stripes.");
+material(
+  "songbird feathers",
+  "item",
+  "#4d78a8",
+  "plain",
+  0.75,
+  0.2,
+  true,
+  "Blue songbird feathers.",
+);
+
+add("design", "songbird", "A bright little songbird that flits between meadow perches.", {
+  mark: "b",
+  parts: [
+    part("sphere", "songbird feathers", [0.5, 0.22, 0.5], [0.22, 0.2, 0.3], 0, 0, "body"),
+    part("sphere", "songbird feathers", [0.5, 0.34, 0.72], [0.16, 0.16, 0.16], 0, 0, "head"),
+    part("cone", "beak", [0.5, 0.33, 0.88], [0.08, 0.08, 0.16], 90, 0, "head"),
+    part("box", "songbird feathers", [0.28, 0.22, 0.47], [0.08, 0.08, 0.28], 0, 18, "body"),
+    part("box", "songbird feathers", [0.72, 0.22, 0.47], [0.08, 0.08, 0.28], 0, -18, "body"),
+    part("box", "songbird feathers", [0.5, 0.23, 0.2], [0.12, 0.04, 0.24], -12, 0, "tail"),
+    part("cylinder", "bark", [0.43, 0.07, 0.5], [0.025, 0.14, 0.025], 0, 0, "left leg"),
+    part("cylinder", "bark", [0.57, 0.07, 0.5], [0.025, 0.14, 0.025], 0, 0, "right leg"),
+  ],
+  joints: { head: [0.5, 0.28, 0.62], tail: [0.5, 0.24, 0.34] },
+});
+add("design", "frog", "A glossy green frog crouched at the water's edge.", {
+  mark: "f",
+  parts: [
+    part("sphere", "frog skin", [0.5, 0.13, 0.5], [0.34, 0.2, 0.38], 0, 0, "body"),
+    part("sphere", "frog skin", [0.39, 0.27, 0.68], [0.1, 0.1, 0.1], 0, 0, "eyes"),
+    part("sphere", "frog skin", [0.61, 0.27, 0.68], [0.1, 0.1, 0.1], 0, 0, "eyes"),
+    part("sphere", "amber", [0.39, 0.29, 0.72], [0.045, 0.045, 0.045], 0, 0, "eyes"),
+    part("sphere", "amber", [0.61, 0.29, 0.72], [0.045, 0.045, 0.045], 0, 0, "eyes"),
+    part("box", "frog skin", [0.26, 0.06, 0.36], [0.22, 0.08, 0.14], 0, 20, "left leg"),
+    part("box", "frog skin", [0.74, 0.06, 0.36], [0.22, 0.08, 0.14], 0, -20, "right leg"),
+  ],
+});
+add("design", "bee", "A round pollinating bee humming over flowers and crops.", {
+  mark: "*",
+  parts: [
+    part("sphere", "bee gold", [0.5, 0.32, 0.5], [0.2, 0.18, 0.28], 0, 0, "body"),
+    part("box", "bee stripes", [0.5, 0.32, 0.44], [0.22, 0.19, 0.04], 0, 0, "body"),
+    part("box", "bee stripes", [0.5, 0.32, 0.58], [0.21, 0.18, 0.04], 0, 0, "body"),
+    part("sphere", "bee stripes", [0.5, 0.34, 0.72], [0.13, 0.13, 0.13], 0, 0, "head"),
+    part("box", "duck feathers", [0.31, 0.43, 0.5], [0.2, 0.025, 0.16], 0, 18, "body"),
+    part("box", "duck feathers", [0.69, 0.43, 0.5], [0.2, 0.025, 0.16], 0, -18, "body"),
+  ],
+  joints: { head: [0.5, 0.33, 0.64] },
+});
+
 rel("berries", "is_food_for", "chicken");
 rel("sheep", "drops", "wool");
 rel("cow", "drops", "milk");

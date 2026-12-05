@@ -917,7 +917,9 @@ export class Rules {
     };
     let n = 0;
     for (const [key, crop] of sim.crops) {
-      if (!close(key) || !live(crop.design) || sim.cropGrowth(crop) >= 1 || !bright(key)) continue;
+      if (!close(key) || !live(crop.design) || sim.cropGrowth(crop, key) >= 1 || !bright(key)) {
+        continue;
+      }
       crop.planted -= ticks;
       n++;
     }

@@ -33,6 +33,9 @@ const GAITS: Record<string, Gait> = {
   chicken: { gait: 12, sleepDrop: 0.08, pecks: true },
   duck: { gait: 0, sleepDrop: 0.03, swims: true },
   bunny: { gait: 7.5, sleepDrop: 0.08, hops: true },
+  songbird: { gait: 14, sleepDrop: 0.04, hops: true },
+  frog: { gait: 5, sleepDrop: 0.04, hops: true, swims: true },
+  bee: { gait: 18, sleepDrop: 0, hops: true },
 };
 
 /** Legs that swing forward while their partners swing back. */

@@ -696,7 +696,7 @@ const HANDLERS: Record<string, Handler> = {
       check(x, _y, z) {
         const crop = sim.crops.get(z * sim.world.sizeX + x);
         if (!crop) return "nothing planted";
-        if (sim.cropGrowth(crop) < 1) return "not ripe yet";
+        if (sim.cropGrowth(crop, z * sim.world.sizeX + x) < 1) return "not ripe yet";
       },
       apply(x, y, z) {
         const key = z * sim.world.sizeX + x;
@@ -1150,7 +1150,7 @@ function describe(sim: Sim, agent: Agent, r: number): string {
       if (om && o && spots.get(o.id) === z * w.sizeX + x) c = om;
       const crop = sim.crops.get(z * w.sizeX + x);
       if (crop) {
-        const g = sim.cropGrowth(crop);
+        const g = sim.cropGrowth(crop, z * w.sizeX + x);
         c = g >= 1 ? "W" : g >= 0.4 ? "w" : "s";
         if (g >= 1) ripe++;
         else growing++, soonest = Math.min(soonest, (1 - g) * crop.grow);

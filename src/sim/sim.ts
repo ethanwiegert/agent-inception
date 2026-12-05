@@ -414,9 +414,17 @@ export class Sim {
     this.physics.wakeNear(this.objects.list, x + 0.5, y + 0.5, z + 0.5, 1.5);
   }
 
-  cropGrowth(crop: Crop): number {
-    const rainBoost = this.weather().rain > 0.2 ? 1.35 : 1;
-    return crop.grow ? Math.min(1, ((this.tick - crop.planted) * rainBoost) / crop.grow) : 1;
+  cropGrowth(crop: Crop, key?: number): number {
+    let boost = this.weather().rain > 0.2 ? 1.35 : 1;
+    if (key !== undefined) {
+      const x = key % this.world.sizeX, z = Math.floor(key / this.world.sizeX);
+      if (
+        this.animals.some((a) =>
+          SPECIES[a.species]?.name === "bee" && Math.hypot(a.x - x, a.z - z) <= 6
+        )
+      ) boost *= 1.2;
+    }
+    return crop.grow ? Math.min(1, ((this.tick - crop.planted) * boost) / crop.grow) : 1;
   }
 
   addAgent(name: string): Agent {
