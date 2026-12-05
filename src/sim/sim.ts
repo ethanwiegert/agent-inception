@@ -272,6 +272,8 @@ export class Sim {
   cropsVersion = 0;
   /** Last tick's vehicle origin for soft cargo coupling (runtime-only, not save state). */
   private readonly cargoPose = new WeakMap<WorldObject, [number, number, number]>();
+  private seatCacheVersion = -1;
+  private readonly seatCache = new Map<number, boolean>();
   /** An agent-set cloud cover that holds until `until` (a tick), then the weather drifts again. */
   weatherOverride: { clouds: number; until: number } | null = null;
   agentsVersion = 0;
@@ -859,8 +861,17 @@ export class Sim {
     const R = new Float64Array(9);
     for (const vehicle of this.objects.list) {
       if (vehicle.held) continue;
-      const design = this.catalog.get(vehicle.design)?.content as DesignContent | undefined;
-      if (!design?.parts?.some((p) => p.part === "seat")) continue;
+      if (this.seatCacheVersion !== this.catalog.version) {
+        this.seatCache.clear();
+        this.seatCacheVersion = this.catalog.version;
+      }
+      let seat = this.seatCache.get(vehicle.design);
+      if (seat === undefined) {
+        const design = this.catalog.get(vehicle.design)?.content as DesignContent | undefined;
+        seat = !!design?.parts?.some((p) => p.part === "seat");
+        this.seatCache.set(vehicle.design, seat);
+      }
+      if (!seat) continue;
       const hull = this.physics.shape(vehicle.design);
       if (!hull || hull.fixed) continue;
       const vc = this.physics.center(vehicle);

@@ -114,6 +114,8 @@ export interface PartShape {
   r: number;
   /** A broad sail face: catches much more wind than an ordinary part. */
   sail?: boolean;
+  /** Part volume in cubic blocks, precomputed at compile time. */
+  volume: number;
 }
 
 export interface Shape {
@@ -131,6 +133,9 @@ export interface Shape {
   pointPart: Int16Array;
   /** Horizontal area-ish wind exposure, precomputed from part volumes and sail boost. */
   windArea: number;
+  /** Total part volume, and whether any part is a sail. */
+  volume: number;
+  hasSails: boolean;
   /** Farthest any point or sphere reaches from the center of mass. */
   radius: number;
   /** Half extents of the shape's own bounding box in the body frame. */
@@ -419,6 +424,7 @@ export function compileShape(catalog: Catalog, d: DesignContent, piece = -1): Sh
       h: Float64Array.of(hx, hy, hz),
       r,
       sail: d.parts[p.index]?.part === "sail",
+      volume: volume(p.kind, hx, hy, hz),
     });
     if (r) {
       radius = Math.max(radius, Math.hypot(c[0], c[1], c[2]) + r);
@@ -450,15 +456,20 @@ export function compileShape(catalog: Catalog, d: DesignContent, piece = -1): Sh
       if (v > box[k]) box[k] = v;
     }
   }
-  let windArea = 0;
+  let windArea = 0, shapeVolume = 0, hasSails = false;
   for (let i = 0; i < parts.length; i++) {
-    windArea += Math.cbrt(volume(parts[i].kind, parts[i].h[0], parts[i].h[1], parts[i].h[2]) ** 2) *
-      (d.parts[parts[i].index]?.part === "sail" ? 4.5 : 1);
+    const partVolume = volume(parts[i].kind, parts[i].h[0], parts[i].h[1], parts[i].h[2]);
+    shapeVolume += partVolume;
+    const sail = d.parts[parts[i].index]?.part === "sail";
+    hasSails ||= !!sail;
+    windArea += Math.cbrt(partVolume ** 2) * (sail ? 4.5 : 1);
   }
   return {
     mass,
     invMass: 1 / mass,
     windArea,
+    volume: shapeVolume,
+    hasSails,
     com,
     invI: invert3(I, new Float64Array(9)),
     parts: shapes,
@@ -860,6 +871,9 @@ export class Physics {
   /** Candidate pairs, packed i * 2^24 + j, each emitted once by the canonical-cell rule. */
   private pairs = new Float64Array(1 << 13);
   private pairCount = 0;
+  /** Cell ranges captured by buildGrid: min/max x,y,z per body, and whether they still hold. */
+  private gridCells = new Int32Array(0);
+  private gridValid = false;
 
   /** Movers binned over the horizontal plane, so bodies don't scan every animal every substep. */
   private static readonly MOVER_CELL = 4;
@@ -869,6 +883,7 @@ export class Physics {
   private moverList = new Int32Array(0);
   private moverStamp = 0;
   private moverRadius = 0;
+  private readonly gridScratch = new Int32Array(6);
   /** Union-find scratch for the sleep islands, rebuilt each tick. */
   private islandParent = new Int32Array(0);
   private islandBins = new Map<number, BodyState[]>();
@@ -879,16 +894,25 @@ export class Physics {
   }
 
   /** Bin every body into the grid, then collect the candidate pairs once per cell. */
+  private gridRange(rt: Rt, out: Int32Array, at: number) {
+    const C = Physics.CELL, p = rt.p, e = rt.ext;
+    out[at] = Math.floor((p[0] - e[0]) / C), out[at + 1] = Math.floor((p[0] + e[0]) / C);
+    out[at + 2] = Math.floor((p[1] - e[1]) / C), out[at + 3] = Math.floor((p[1] + e[1]) / C);
+    out[at + 4] = Math.floor((p[2] - e[2]) / C), out[at + 5] = Math.floor((p[2] + e[2]) / C);
+  }
+
   private buildGrid() {
     const all = this.all, C = Physics.CELL;
     const head = this.gridHead;
     head.fill(-1);
     this.entCount = 0;
+    if (this.gridCells.length < all.length * 6) this.gridCells = new Int32Array(all.length * 6);
     for (let i = 0; i < all.length; i++) {
-      const p = all[i].p, e = all[i].ext;
-      const x0 = Math.floor((p[0] - e[0]) / C), x1 = Math.floor((p[0] + e[0]) / C);
-      const y0 = Math.floor((p[1] - e[1]) / C), y1 = Math.floor((p[1] + e[1]) / C);
-      const z0 = Math.floor((p[2] - e[2]) / C), z1 = Math.floor((p[2] + e[2]) / C);
+      this.gridRange(all[i], this.gridCells, i * 6);
+      const cells = this.gridCells, base = i * 6;
+      const x0 = cells[base], x1 = cells[base + 1];
+      const y0 = cells[base + 2], y1 = cells[base + 3];
+      const z0 = cells[base + 4], z1 = cells[base + 5];
       for (let z = z0; z <= z1; z++) {
         for (let y = y0; y <= y1; y++) {
           for (let x = x0; x <= x1; x++) {
@@ -902,6 +926,7 @@ export class Physics {
         }
       }
     }
+    this.gridValid = true;
     this.pairCount = 0;
     for (let i = 0; i < all.length; i++) {
       const p = all[i].p, e = all[i].ext;
@@ -1216,6 +1241,7 @@ export class Physics {
         }
       }
     }
+    this.gridValid = false;
     this.binMovers();
     this.wakeByMovers();
     if (!awake.length) return;
@@ -1365,7 +1391,7 @@ export class Physics {
     // Broadphase: fixed 4-block 3D hash grid. Each pair is emitted once, by body order then
     // cell order, so narrowphase sees the same sequence on every run.
     const all = this.all;
-    this.buildGrid();
+    if (!this.gridValid) this.buildGrid();
     const pairs = this.pairs;
     for (let s = 0; s < this.pairCount; s++) {
       const packed = pairs[s];
@@ -1401,16 +1427,16 @@ export class Physics {
       w[2] += (I[6] * f[3] + I[7] * f[4] + I[8] * f[5]) * h;
     }
     const [windX, windZ, windSpeed] = this.wind;
-    let wet = 0, total = 0;
+    let wet = 0;
+    const total = s.volume;
     for (let j = 0; j < s.parts.length; j++) {
       const part = s.parts[j];
       const cx = rt.partC[j * 3], cy = rt.partC[j * 3 + 1], cz = rt.partC[j * 3 + 2];
       const ix = Math.floor(cx), iz = Math.floor(cz);
       if (ix < 0 || iz < 0 || ix >= world.sizeX || iz >= world.sizeZ) continue;
       const water = world.waterTop[iz * world.sizeX + ix];
-      const vol = volume(part.kind, part.h[0], part.h[1], part.h[2]);
-      total += vol;
       if (water < 0) continue;
+      const vol = part.volume;
       // How deep the part sits in the water, by its vertical extent.
       const M = rt.partR, o = j * 9, hh = part.h;
       const ext = Math.abs(M[o + 3]) * hh[0] + Math.abs(M[o + 4]) * hh[1] +
@@ -1431,12 +1457,12 @@ export class Physics {
     // Sails catch gusts at their own centers, not at the object's center of mass: off-center
     // cloth on a free axle therefore spins a mill or vane instead of only translating it.
     // This is a separate pass so the common no-wind hot loop stays small enough to inline well.
-    if (windSpeed > 1.0) {
+    if (windSpeed > 1.0 && s.hasSails) {
       for (let j = 0; j < s.parts.length; j++) {
         const part = s.parts[j];
         if (!part.sail) continue;
         const cx = rt.partC[j * 3], cy = rt.partC[j * 3 + 1], cz = rt.partC[j * 3 + 2];
-        const vol = volume(part.kind, part.h[0], part.h[1], part.h[2]);
+        const vol = part.volume;
         const force = windSpeed * windSpeed * 0.028 * Math.cbrt(vol * vol) * h;
         const fx = windX * force, fz = windZ * force;
         v[0] += fx * rt.invMass, v[2] += fz * rt.invMass;
@@ -1482,7 +1508,7 @@ export class Physics {
     }
     const grounded = (rt.o.air ?? 0) === 0 ? ROLL_DRAG : 0;
     // Sliding resistance on the ground, but not for a clearly rolling or tumbling body.
-    const sliding = grounded && rt.group.length === 1 && Math.hypot(w[0], w[1], w[2]) < 1
+    const sliding = grounded && rt.group.length === 1 && w[0] * w[0] + w[1] * w[1] + w[2] * w[2] < 1
       ? GROUND_DRAG
       : 0;
     const lin = Math.max(0, 1 - (AIR_DRAG + WATER_DRAG * share + sliding) * h);
@@ -2657,6 +2683,24 @@ export class Physics {
     p[2] = Math.max(0.5, Math.min(W.sizeZ - 0.5, p[2]));
     if (p[1] < 0) p[1] = 0, v[1] = Math.max(0, v[1]);
     this.pose(rt);
+    if (this.gridValid) {
+      const at = rt.allIndex * 6;
+      if (at + 6 <= this.gridCells.length) {
+        const cells = this.gridCells;
+        const x0 = cells[at],
+          x1 = cells[at + 1],
+          y0 = cells[at + 2],
+          y1 = cells[at + 3],
+          z0 = cells[at + 4],
+          z1 = cells[at + 5];
+        this.gridRange(rt, this.gridScratch, 0);
+        if (
+          x0 !== this.gridScratch[0] || x1 !== this.gridScratch[1] ||
+          y0 !== this.gridScratch[2] || y1 !== this.gridScratch[3] ||
+          z0 !== this.gridScratch[4] || z1 !== this.gridScratch[5]
+        ) this.gridValid = false;
+      }
+    }
   }
 
   /** A body's pose back into the state the world saves. */

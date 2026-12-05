@@ -171,10 +171,11 @@ function spawnCratesPiled(sim: Sim, n: number) {
 }
 
 function warmPhysicsBench() {
-  // Let the JIT see the collision and solver paths once; compilation is not per-tick physics cost.
+  // Let the JIT and reusable physics buffers reach the measured scale; compilation and
+  // first-use typed-array growth are not per-tick physics cost.
   const sim = new Sim(SEED + 1, { sizeX: 256, sizeZ: 256, genVersion: 1 });
-  spawnCratesSpread(sim, 40);
-  for (let i = 0; i < 30; i++) sim.step();
+  spawnCratesSpread(sim, 500);
+  for (let i = 0; i < 120; i++) sim.step();
 }
 
 function physicsBench(kind: "spread" | "piled" | "carts"): Stats {
