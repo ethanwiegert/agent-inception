@@ -440,7 +440,15 @@ export class Sim {
       agent: 0,
       text: held === null
         ? "the weather drifts on its own again"
-        : `a spectator set the sky to ${held < 0.2 ? "clear" : held < 0.7 ? "cloudy" : "overcast"}`,
+        : `a spectator set the sky to ${
+          preset && preset !== "natural"
+            ? preset
+            : held < 0.2
+            ? "clear"
+            : held < 0.7
+            ? "cloudy"
+            : "overcast"
+        }`,
     });
   }
 

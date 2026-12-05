@@ -196,14 +196,16 @@ fn gradeDisplay(tonemapped: vec3f, peak: f32) -> vec3f {
   let rain = frame.weather2.x;
   if (rain > 0.01) {
     let slant = frame.wind.xy * frame.wind.z * 0.06;
-    let rp = uv01 + vec2f(slant.x * uv01.y, frame.cameraPos.w * (0.42 + rain * 0.35) + slant.y * uv01.y);
+    let rp = uv01 +
+      vec2f(-slant.x * uv01.y, -frame.cameraPos.w * (0.42 + rain * 0.35) - slant.y * uv01.y);
     let layer = fract(rp.x * 46.0 + floor(rp.y * 8.0) * 0.371);
     let drop = smoothstep(0.985, 1.0, layer) * smoothstep(0.02, 0.15, fract(rp.y * 8.0)) *
       (1.0 - smoothstep(0.55, 0.95, fract(rp.y * 8.0)));
-    let rp2 = uv01 * 1.7 + vec2f(0.31, frame.cameraPos.w * 0.31);
+    let rp2 = uv01 * 1.7 + vec2f(0.31 - slant.x * uv01.y * 0.7, -frame.cameraPos.w * 0.31);
     let drop2 = smoothstep(0.992, 1.0, fract(rp2.x * 37.0 + floor(rp2.y * 7.0) * 0.53)) *
       (1.0 - smoothstep(0.35, 0.9, fract(rp2.y * 7.0)));
-    c += vec3f(0.42, 0.54, 0.68) * (drop * 0.18 + drop2 * 0.11) * rain * frame.skyZenith.w;
+    let rainVis = mix(1.0, min(frame.skyZenith.w, 1.8), 0.45);
+    c += vec3f(0.42, 0.54, 0.68) * (drop * 0.18 + drop2 * 0.11) * rain * rainVis;
   }
   let uv = uv01 - 0.5;
   c *= 1.0 - frame.grade.w * dot(uv, uv) * 1.6;

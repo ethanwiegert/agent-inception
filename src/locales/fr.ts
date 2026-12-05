@@ -274,8 +274,10 @@ export const fr: Messages = {
   "captcha.v5": "Presque, mais vous avez cligné des yeux. Retournez regarder.",
 
   "share.open": "Studio de partage",
+  "share.close": "Fermer le studio",
   "share.title": "Chronique du monde et studio de partage",
   "share.captureNow": "Capturer maintenant",
+  "share.snapFresh": "Capturer la vue actuelle",
   "share.clearOldest": "Effacer les plus anciennes",
   "share.tabChronicle": "Chronique",
   "share.tabPostcard": "Carte postale",
@@ -283,8 +285,28 @@ export const fr: Messages = {
   "share.empty":
     "Pas encore d’images. Capturez-en une ou laissez les moments du monde les capturer automatiquement.",
   "share.defaultCaption": "Un petit monde qui grandit tout seul",
-  "share.downloadPostcard": "Télécharger la carte postale",
-  "share.recordTimelapse": "Enregistrer un timelapse de 8 s",
+  "share.captionPlaceholder": "Écrivez un mot sur la carte postale…",
+  "share.greetings": "Bons baisers de",
+  "share.dayStamp": "Jour {day}",
+  "share.seedStamp": "Graine {seed}",
+  "share.themeBotanical": "Botanique",
+  "share.themeTwilight": "Crépuscule",
+  "share.themeClean": "Épuré",
+  "share.showVillagers": "Villageois",
+  "share.showSeed": "Afficher la graine",
+  "share.downloadPostcard": "Télécharger PNG",
+  "share.copyImage": "Copier l’image",
+  "share.copied": "Copiée !",
+  "share.nativeShare": "Partager…",
+  "share.stitchTimelapse": "Exporter le timelapse de la Chronique",
+  "share.recordTimelapse": "Enregistrer un clip de 8 s",
+  "share.stopRecording": "Arrêter ({sec} s)",
+  "share.rendering": "Rendu en cours…",
+  "share.downloadClip": "Télécharger la vidéo",
+  "share.recorderUnsupported":
+    "L’enregistrement vidéo n’est pas pris en charge par ce navigateur. Téléchargez une carte postale PNG à la place.",
+  "share.needMoreFrames":
+    "Capturez au moins 2 images dans la Chronique pour assembler un timelapse.",
   "share.keptCount":
     "{count}/{cap} images conservées localement dans ce navigateur ; les sauvegardes du monde restent légères.",
 };

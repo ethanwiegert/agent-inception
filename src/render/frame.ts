@@ -235,7 +235,12 @@ fn lampLight(world: vec3f, n: vec3f) -> vec3f {
   let local = (p.xz - frame.lightOrigin.xy) * frame.lightOrigin.zw;
   if (local.x < 0.0 || local.y < 0.0 || local.x >= 1.0 || local.y >= 1.0) { return vec3f(0.0); }
   let size = vec3f(textureDimensions(lightField));
-  let s = textureSampleLevel(lightField, lightSampler, vec3f(local, clamp(p.y / size.y, 0.0, 1.0)), 0.0);
+  let s = textureSampleLevel(
+    lightField,
+    lightSampler,
+    vec3f(local.x, clamp(p.y / size.y, 0.0, 1.0), local.y),
+    0.0,
+  );
   let t = frame.cameraPos.w;
   let flicker = 1.0 + s.a * ((valueNoise(world.xz * 0.9 + vec2f(t * 6.0, t * 2.3)) - 0.5) * 0.7);
   // Eyes open up in the dark, but a lamp's pool of light shouldn't look like noon.
