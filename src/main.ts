@@ -923,10 +923,10 @@ function updatePanel(now: number, agents: { id: number; name: string }[]) {
     lastPanel = now;
     const s = stats.summary();
     const r = renderer.stats;
-    if (client.day > 0 && lastChronicleDay === -1 && client.timeOfDay > 0.3) {
+    if (client.day > 0 && lastChronicleDay === -1) {
       lastChronicleDay = client.day;
       void shareStudio?.moment(`Day ${client.day} on ${client.name}`);
-    } else if (client.day > 0 && lastChronicleDay === -1) lastChronicleDay = client.day;
+    }
     if (client.day !== lastChronicleDay && client.timeOfDay > 0.3) {
       lastChronicleDay = client.day;
       void shareStudio?.moment(`Day ${client.day} on ${client.name}`);
