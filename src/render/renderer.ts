@@ -415,6 +415,8 @@ export class Renderer {
       this.bodyModels,
       scene.catalog,
       this.decals,
+      scene.animals,
+      scene.weather.rain,
     );
     buildAnimals(scene.animals, time, this.bodies.instances, this.faunaModels, scene.catalog);
     buildFish(scene.schools, this.world, time, this.bodies.instances, this.fishModels);

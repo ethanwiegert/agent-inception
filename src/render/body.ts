@@ -2,7 +2,7 @@ import { identity, mat4, rotateX, rotateY, rotateZ, scale, translate } from "../
 import type { Catalog, DesignContent, DesignPart, Role, Vec3 } from "../sim/catalog.ts";
 import type { FloatseeAppearance, HeadShape } from "../sim/floatsee.ts";
 import { Anim, DOWN_TICKS } from "../sim/sim.ts";
-import type { AgentView } from "../simclient.ts";
+import type { AgentView, AnimalView } from "../simclient.ts";
 import { DECAL_CYL, DECAL_FLAT, DECAL_SPHERE, type FloatseeDecals } from "./decals.ts";
 import { ANCHOR, jointOf, materialRgb, meshDesign } from "./designs.ts";
 import type { InstanceBatch, MeshBuilder, MeshLibrary, Rgb } from "./meshes.ts";
@@ -486,6 +486,8 @@ export function buildBodies(
   ids: BodyModels,
   catalog: Catalog,
   decals?: FloatseeDecals,
+  animals: readonly AnimalView[] = [],
+  rain = 0,
 ) {
   const add = (id: number, m: Float32Array, c: Rgb = WHITE) => out.add(id, m, c[0], c[1], c[2]);
 
@@ -600,6 +602,43 @@ export function buildBodies(
         bob = breathe * 0.008;
         headYaw = Math.sin(t * 0.37) * 0.42 * Math.max(0, Math.sin(t * 0.13));
         headPitch = Math.sin(t * 0.23) * 0.07;
+        // Idle curiosity is purely visual: look toward the nearest nearby villager or animal
+        // without touching sim coordinates, jobs, needs, or determinism.
+        let tx = 0, tz = 0, best = 64, nearVillager = false;
+        for (const b of agents) {
+          if (b.id === a.id) continue;
+          const dx = b.x - a.x, dz = b.z - a.z, d = dx * dx + dz * dz;
+          if (d < best) best = d, tx = dx, tz = dz, nearVillager = d < 25;
+        }
+        for (const b of animals) {
+          const dx = b.x - a.x, dz = b.z - a.z, d = dx * dx + dz * dz;
+          if (d < best) best = d, tx = dx, tz = dz;
+        }
+        if (best < 64) {
+          let turn = Math.atan2(tx, tz) - a.yaw;
+          while (turn > Math.PI) turn -= Math.PI * 2;
+          while (turn < -Math.PI) turn += Math.PI * 2;
+          headYaw = Math.max(-0.78, Math.min(0.78, turn));
+          headPitch = Math.max(headPitch, -0.08);
+        }
+        if (nearVillager) {
+          // A warm little wave, phase-offset per villager and naturally throttled to a few
+          // seconds in every fifteen while a friend stays nearby.
+          const cycle = (time / 15 + a.id * 0.173) % 1;
+          if (cycle < 0.16) {
+            armR = -2.15 + Math.sin(time * 8) * 0.35;
+            headYaw *= 0.55;
+          }
+        }
+        if (rain > 0.25) {
+          const cycle = (time / 11 + a.id * 0.311) % 1;
+          if (cycle < 0.2) {
+            headPitch = -0.36;
+            headYaw = Math.sin(time * 7.2) * 0.12;
+          } else if (cycle < 0.27) {
+            headYaw = Math.sin(time * 18) * 0.16;
+          }
+        }
       }
     }
 
