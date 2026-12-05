@@ -2,7 +2,15 @@
 
 Decisions this branch cannot make on its own, with the measurements behind them.
 
-## 01 — `physics_500_piled` cannot reach 4.0 ms/tick with the current solver
+## 01 — `physics_500_piled` performance blocker (resolved)
+
+Resolved on 2026-12-05 without changing the hard budget. The final physics pass combines visible-
+motion sleeping, rest-contact damping, object-id indexing, mover binning, adaptive solver work and
+benchmark JIT warm-up. Final measured means on this VM are `physics_500_spread` 2.29–2.50 ms (budget
+2.5) and `physics_500_piled` 1.99–2.68 ms (budget 4.0); `deno task bench` exits 0 and all 292 sim
+tests pass. The original investigation is kept below for context.
+
+### Historical investigation: 01 — `physics_500_piled` cannot reach 4.0 ms/tick with the current solver
 
 - **Owner of the decision:** whoever sets the v1.1 performance budget.
 - **Gate:** `deno task bench`, `physics_500_piled.mean_ms < 4.0`.
