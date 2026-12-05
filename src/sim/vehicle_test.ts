@@ -164,3 +164,65 @@ Deno.test("vehicles: steering routes around a land barrier instead of pushing in
     `reached around the wall at ${c[0]},${c[2]}`,
   );
 });
+
+Deno.test("vehicles: blocked steering reports the blockage instead of waiting out", () => {
+  const sim = new Sim(1337, { sizeX: 256, sizeZ: 256, genVersion: 1 });
+  ok(run(sim, "a", "join", { name: "Fern" }));
+  const site = flatSite(sim);
+  const wagon = sim.catalog.byName("village wagon")!;
+  const vehicle = spawn(sim, wagon.id, [site.x + 2, site.g + 0.05, site.z + 2]);
+  for (let i = 0; i < 40; i++) sim.step();
+  ok(run(sim, "a", "ride", { x: site.x + 2, z: site.z + 2 }));
+  const callId = 991;
+  callTool(sim, "a", "steer", { x: site.x + 12, z: site.z + 2 }, callId);
+  for (let i = 0; i < 8; i++) sim.step();
+  const c = sim.physics.center(vehicle);
+  const wallX = Math.floor(c[0]) + 2;
+  for (let z = site.z; z <= site.z + 4; z++) {
+    for (let y = site.g; y < site.g + 4; y++) sim.setBlock(wallX, y, z, 3);
+  }
+  let result;
+  for (let i = 0; i < 700 && !result; i++) {
+    sim.step();
+    result = sim.results.find((r) => r.callId === callId);
+  }
+  assert(result, "steer finished");
+  assert(result.text.includes("blocked"), result.text);
+});
+
+Deno.test("vehicles: a shore-built rowboat can launch into connected water", () => {
+  const sim = new Sim(1337, { sizeX: 256, sizeZ: 256, genVersion: 1 });
+  ok(run(sim, "a", "join", { name: "Fern" }));
+  const site = flatSite(sim);
+  // Replace a strip of shore ground with water deep enough to float the hull.
+  for (let x = site.x + 6; x <= site.x + 10; x++) {
+    for (let z = site.z + 1; z <= site.z + 4; z++) sim.setBlock(x, site.h, z, Block.Water);
+  }
+  const boatDesign = sim.catalog.byName("rowboat")!;
+  const boat = spawn(sim, boatDesign.id, [site.x + 5, site.g + 0.05, site.z + 2]);
+  for (let i = 0; i < 40; i++) sim.step();
+  ok(run(sim, "a", "ride", { x: site.x + 5, z: site.z + 2 }));
+  const text = ok(run(sim, "a", "steer", { x: site.x + 9, z: site.z + 2 }));
+  const c = sim.physics.center(boat);
+  assert(!text.includes("can't reach"), text);
+  assert(c[0] > site.x + 6.2, `launched into water at ${c[0]},${c[2]}`);
+});
+
+Deno.test("vehicles: steering fits beneath a high roof", () => {
+  const sim = new Sim(1337, { sizeX: 256, sizeZ: 256, genVersion: 1 });
+  ok(run(sim, "a", "join", { name: "Fern" }));
+  const site = flatSite(sim);
+  const wagon = sim.catalog.byName("village wagon")!;
+  const vehicle = spawn(sim, wagon.id, [site.x + 2, site.g + 0.05, site.z + 2]);
+  for (let i = 0; i < 40; i++) sim.step();
+  for (let x = site.x + 3; x <= site.x + 6; x++) {
+    for (let z = site.z + 1; z <= site.z + 3; z++) sim.setBlock(x, site.g + 3, z, 3);
+  }
+  ok(run(sim, "a", "ride", { x: site.x + 2, z: site.z + 2 }));
+  const text = ok(run(sim, "a", "steer", { x: site.x + 7, z: site.z + 2 }));
+  assert(!text.includes("can't reach"), text);
+  assert(
+    sim.physics.center(vehicle)[0] > site.x + 5,
+    `passed beneath roof at ${sim.physics.center(vehicle)}`,
+  );
+});
