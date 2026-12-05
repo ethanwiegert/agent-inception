@@ -472,7 +472,8 @@ export class Sim {
       const x = key % this.world.sizeX, z = Math.floor(key / this.world.sizeX);
       if (
         this.animals.some((a) =>
-          SPECIES[a.species]?.name === "bee" && Math.hypot(a.x - x, a.z - z) <= 6
+          SPECIES[a.species]?.name === "bee" && a.mode !== AnimalMode.Sleep &&
+          Math.hypot(a.x - x, a.z - z) <= 6
         )
       ) boost *= 1.2;
     }
