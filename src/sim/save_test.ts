@@ -80,6 +80,21 @@ Deno.test("saves: the current version passes through untouched, and names surviv
   assertEquals(Sim.load(migrateSave(save)).name, "Ethan's Isle");
 });
 
+Deno.test("saves: regenerated wild plants follow nature ids remapped in older catalogs", () => {
+  const sim = new Sim(11, { sizeX: 256, sizeZ: 256, genVersion: 1 });
+  const [key, prop] = [...sim.props.map][0];
+  const original = sim.catalog.get(prop.design)!;
+  const data = sim.save(0);
+  // Simulate a Catalog saved before this plant Design existed: the migration appends it after
+  // later villager-authored entries instead of at its pristine nature id.
+  data.catalog!.entries = data.catalog!.entries.filter((e) => e.id !== prop.design);
+  const loaded = Sim.load(data);
+  const x = key % loaded.world.sizeX, z = Math.floor(key / loaded.world.sizeX);
+  const migrated = loaded.props.at(x, z)!;
+  assert(migrated.design !== prop.design, "missing nature is appended at a new id");
+  assertEquals(loaded.catalog.get(migrated.design)?.name, original.name);
+});
+
 Deno.test("saves: imported worlds with unbounded dimensions are refused", () => {
   const save = new Sim(1, { sizeX: 256, sizeZ: 256, genVersion: 1 }).save(0);
   save.sizeX = 100000;

@@ -1045,6 +1045,7 @@ export class Sim {
     if (data.catalog) {
       sim.catalog = Catalog.load(data.catalog);
       sim.catalog.addMissingNature(data.tick);
+      sim.props.retargetCatalog(sim.catalog);
     }
     sim.props.catalog = sim.catalog;
     sim.objects.catalog = sim.catalog;

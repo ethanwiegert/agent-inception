@@ -122,6 +122,38 @@ export class Props {
     for (const [key, p] of this.map) world.propSolid[key] = this.solid(p) ? 1 : 0;
   }
 
+  /**
+   * Re-key the generated baseline into `catalog` after loading an older world's Catalog. Worldgen
+   * uses pristine nature ids; a migrated Catalog appends nature entries missing when the world was
+   * saved, so the same Design can have a different id there. Match by nature entry name, dropping
+   * Designs that no longer exist, and rebuild the live/generated maps and solidity bits together.
+   */
+  retargetCatalog(catalog: Catalog) {
+    if (catalog === this.catalog) return;
+    const pristine = natureCatalog();
+    const remap = new Map<number, number>();
+    for (const p of this.generated.values()) {
+      if (remap.has(p.design)) continue;
+      const source = pristine.get(p.design);
+      const target = source && catalog.byName(source.name);
+      if (target?.kind === "design") remap.set(p.design, target.id);
+    }
+    const converted = new Map<number, Prop>();
+    for (const [key, p] of this.generated) {
+      const design = remap.get(p.design);
+      if (design !== undefined) converted.set(key, { ...p, design });
+    }
+    this.generated = converted;
+    this.catalog = catalog;
+    this.map.clear();
+    this.world.propSolid.fill(0);
+    for (const [key, p] of this.generated) {
+      this.map.set(key, { ...p });
+      if (this.solid(p)) this.world.propSolid[key] = 1;
+    }
+    this.version++;
+  }
+
   info(p: Prop): PlantInfo | null {
     return plantInfo(this.catalog, p.design);
   }
