@@ -602,6 +602,7 @@ export class Renderer {
       if (!skip.has("water")) this.water.draw(main, this.planes, null);
       if (!skip.has("rain") && (scene.weather.rain ?? 0) >= 0.01) {
         this.rain.drawDrops(main, this.plainFrameBindGroup, this.quality);
+        main.setBindGroup(0, this.frameBindGroup);
       }
       if (!skip.has("fire")) this.particles.draw(main);
       if (!skip.has("life")) this.life.draw(main, this.quality);
@@ -702,6 +703,7 @@ export class Renderer {
       }
       if (!skip.has("rain") && (scene.weather.rain ?? 0) >= 0.01) {
         this.rain.drawDrops(trans, this.plainFrameBindGroup, this.quality);
+        trans.setBindGroup(0, this.frameBindGroup);
       }
       if (!skip.has("fire")) this.particles.draw(trans);
       if (!skip.has("life")) this.life.draw(trans, this.quality);
