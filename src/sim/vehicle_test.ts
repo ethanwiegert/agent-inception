@@ -85,6 +85,20 @@ Deno.test("vehicles: board, steer, walk_to delegates, and dismount safely", () =
   assert(!agent.riding, "off");
 });
 
+Deno.test("vehicles: ordinary work automatically steps off instead of deadlocking", () => {
+  const sim = new Sim(1337, { sizeX: 256, sizeZ: 256, genVersion: 1 });
+  ok(run(sim, "a", "join", { name: "Fern" }));
+  const agent = sim.agents[0];
+  const site = flatSite(sim);
+  const wagon = sim.catalog.byName("village wagon")!;
+  spawn(sim, wagon.id, [site.x + 2, site.g + 0.05, site.z + 2]);
+  for (let i = 0; i < 40; i++) sim.step();
+  ok(run(sim, "a", "ride", { x: site.x + 2, z: site.z + 2 }));
+  const text = ok(run(sim, "a", "till", { x: site.x + 6, z: site.z + 2 }));
+  assert(text.includes("farmland") || text.includes("Tilled"), text);
+  assert(!agent.riding, "work stepped off the wagon");
+});
+
 Deno.test("vehicles: adversary occupancy and non-seat rejection", () => {
   const sim = new Sim(1337, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   ok(run(sim, "a", "join", { name: "Fern" }));

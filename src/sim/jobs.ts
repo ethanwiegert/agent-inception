@@ -41,6 +41,32 @@ export function* walk(
   heuristic: (x: number, z: number) => number,
   label: string,
 ): Generator<void, void> {
+  if (agent.riding) {
+    // Ordinary work tools implicitly step off a vehicle. Without this the rider transform snaps
+    // them back to the seat every tick, so the walking loop can never make progress.
+    const vehicle = sim.objects.get(agent.riding);
+    if (vehicle) {
+      const c = sim.physics.center(vehicle);
+      let spot: [number, number, number] | null = null;
+      for (let r = 1; r <= 3 && !spot; r++) {
+        for (let dz = -r; dz <= r && !spot; dz++) {
+          for (let dx = -r; dx <= r && !spot; dx++) {
+            if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+            const x = Math.floor(c[0]) + dx, z = Math.floor(c[2]) + dz;
+            const h = sim.world.heightAt(x, z);
+            if (h < 0 || sim.world.propSolid[z * sim.world.sizeX + x]) continue;
+            if (sim.world.waterDepth(x, z, h) <= 1) spot = [x + 0.5, h + 1, z + 0.5];
+          }
+        }
+      }
+      if (!spot) throw new Error("There's no safe place to step off before walking.");
+      const name = sim.catalog.get(vehicle.design)?.name ?? "vehicle";
+      delete agent.riding;
+      agent.x = spot[0], agent.y = spot[1], agent.z = spot[2];
+      agent.anim = Anim.Idle;
+      sim.fire("dismounted", agent, Math.floor(c[0]), Math.floor(c[1]), Math.floor(c[2]), name);
+    } else delete agent.riding;
+  }
   const path = route(sim, agent, goal, heuristic);
   if (!path) {
     const door = shutDoorNear(sim, agent.x, agent.z);
