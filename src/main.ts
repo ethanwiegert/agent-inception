@@ -914,6 +914,8 @@ function draw(now: number, out: RenderTarget, capture = false) {
   return agents;
 }
 
+let lastChronicleDay = -1;
+
 /** Refresh the spectator panel, a few times a second. */
 function updatePanel(now: number, agents: { id: number; name: string }[]) {
   if (!renderer || !camera) return;
@@ -921,6 +923,11 @@ function updatePanel(now: number, agents: { id: number; name: string }[]) {
     lastPanel = now;
     const s = stats.summary();
     const r = renderer.stats;
+    if (client.day > 0 && lastChronicleDay === -1) lastChronicleDay = client.day;
+    if (client.day !== lastChronicleDay && client.timeOfDay > 0.3) {
+      lastChronicleDay = client.day;
+      void shareStudio?.moment(`Day ${client.day} on ${client.name}`);
+    }
     const qLabel = quality === "low" ? t("panel.qualityLow") : t("panel.qualityMedium");
     panel.update({
       timeOfDay: client.timeOfDay,
