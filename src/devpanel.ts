@@ -45,6 +45,8 @@ export interface DevHandlers {
   /** Hold a named weather mood; natural lets the island weather drift again. */
   weather: (preset: "natural" | "clear" | "breezy" | "cloudy" | "rain" | "storm") => void;
   sound: (muted: boolean) => void;
+  /** Open or close the Share Studio postcard/timelapse drawer. */
+  share?: () => void;
 }
 
 export interface DevStatus {
@@ -231,11 +233,20 @@ export function createDevPanel(on: DevHandlers) {
   panel.append(bar, body);
   document.body.append(panel);
 
-  // Minimal frosted-glass bottom-right quick bar (time-of-day mood, village life heart).
+  // Minimal frosted-glass bottom-right quick bar (share postcard, time-of-day, weather, village life).
   const dock = document.createElement("div");
   dock.className = "ai-dock";
   let curTimeIdx = 0;
   let curLife = true;
+  const shareQuick = document.createElement("button");
+  shareQuick.type = "button";
+  shareQuick.setAttribute("aria-expanded", "false");
+  shareQuick.append(svgIcon([
+    "M4 8.5A2.5 2.5 0 0 1 6.5 6h2.1l1.2-2h4.4l1.2 2h2.1A2.5 2.5 0 0 1 20 8.5v8.5a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17V8.5Z",
+    "M12 16a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z",
+  ]));
+  shareQuick.onclick = () => on.share?.();
+  if (!on.share) shareQuick.hidden = true;
   const timeQuick = document.createElement("button");
   timeQuick.type = "button";
   timeQuick.append(svgIcon(["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "M12 7v5l3.5 2"]));
@@ -245,8 +256,6 @@ export function createDevPanel(on: DevHandlers) {
   };
   const weatherQuick = document.createElement("button");
   weatherQuick.type = "button";
-  weatherQuick.title = t("panel.weather");
-  weatherQuick.setAttribute("aria-label", t("panel.weather"));
   weatherQuick.append(svgIcon([
     "M7 18h10a4 4 0 0 0 .8-7.9A6 6 0 0 0 6.2 8.6 4.5 4.5 0 0 0 7 18Z",
     "M9 21l1-2M13 21l1-2M17 21l1-2",
@@ -257,6 +266,7 @@ export function createDevPanel(on: DevHandlers) {
     "rain",
     "storm",
   ];
+  const QUICK_WEATHER_CLOUDS: (number | null)[] = [null, 0.05, 0.86, 0.97];
   let curWeatherIdx = 0;
   weatherQuick.onclick = () => {
     curWeatherIdx = (curWeatherIdx + 1) % QUICK_WEATHER.length;
@@ -270,7 +280,7 @@ export function createDevPanel(on: DevHandlers) {
     ]),
   );
   heartQuick.onclick = () => on.villageLife(!curLife);
-  dock.append(timeQuick, weatherQuick, heartQuick);
+  dock.append(shareQuick, timeQuick, weatherQuick, heartQuick);
   document.body.append(dock);
 
   // Open on a laptop, tucked away on a phone, unless the spectator chose otherwise here before.
@@ -497,6 +507,11 @@ export function createDevPanel(on: DevHandlers) {
         clouds === held || (clouds !== null && held !== null && Math.abs(clouds - held) < 0.001),
       );
     });
+    mark(weatherQuick, held !== null);
+    const matchedQuick = QUICK_WEATHER_CLOUDS.findIndex((c) =>
+      c === held || (c !== null && held !== null && Math.abs(c - held) < 0.001)
+    );
+    if (matchedQuick >= 0) curWeatherIdx = matchedQuick;
     const qLabel = t(QUALITY_KEY[s.quality]);
     quality.head.textContent = s.qualityAuto
       ? t("panel.qualityHeadAuto", { quality: qLabel })
@@ -706,8 +721,12 @@ export function createDevPanel(on: DevHandlers) {
 
   const applyStaticLocale = () => {
     bar.title = open ? t("panel.hide") : t("panel.show");
+    shareQuick.title = t("share.open");
+    shareQuick.setAttribute("aria-label", t("share.open"));
     timeQuick.title = t("panel.dockTime");
     timeQuick.setAttribute("aria-label", t("panel.dockTime"));
+    weatherQuick.title = t("panel.weather");
+    weatherQuick.setAttribute("aria-label", t("panel.weather"));
     heartQuick.title = t("panel.dockLife");
     heartQuick.setAttribute("aria-label", t("panel.dockLife"));
     quality.head.textContent = t("panel.quality");
@@ -717,6 +736,7 @@ export function createDevPanel(on: DevHandlers) {
     speedButtons[0].textContent = t("panel.pause");
     world.head.textContent = t("panel.world");
     soundButton.textContent = muted ? t("panel.soundOff") : t("panel.soundOn");
+    weatherButtons.forEach((b, i) => (b.textContent = t(WEATHER[i][1])));
     language.head.textContent = t("panel.language");
     populateLanguageSelect(langSelect);
     worlds.head.textContent = t("panel.worlds");
@@ -756,6 +776,11 @@ export function createDevPanel(on: DevHandlers) {
       note.style.display = "";
       clearTimeout(noteTimer);
       noteTimer = setTimeout(() => (note.style.display = "none"), 15_000);
+    },
+    /** Highlight the bottom-right dock's Share Studio button while the studio drawer is open. */
+    setShareOpen(isOpen: boolean) {
+      mark(shareQuick, isOpen);
+      shareQuick.setAttribute("aria-expanded", String(isOpen));
     },
     /** The world slots, as the worker last listed them. */
     worlds: renderWorlds,

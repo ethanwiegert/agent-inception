@@ -19,7 +19,7 @@ import {
   t,
 } from "./i18n.ts";
 import { Overlay, project, TAG_HEIGHT } from "./overlay.ts";
-import { createShareStudio } from "./sharestudio.ts";
+import { chronicleClearSlot, createShareStudio } from "./sharestudio.ts";
 import { createFrameStats } from "./perf.ts";
 import { pref, setPref } from "./prefs.ts";
 import { newSecret, relayFor } from "../relay/core.ts";
@@ -250,7 +250,7 @@ client.onEvent = (event) => {
     overlay.log(`✦ ${event.rule}`, event.text);
   } else if (event.type === "moment") {
     overlay.log(`★ ${event.kind.replace(/_/g, " ")}`, event.text);
-    void shareStudio?.moment(event.text);
+    if (!headless) void shareStudio?.moment(event.text, event.kind);
   } else if (event.type === "catalog") {
     overlay.log(event.agent ? agentName(event.agent) : t("feed.catalog"), event.text);
   } else if (event.type === "physics") {
@@ -556,6 +556,7 @@ const worldHandlers = {
       return;
     }
     setPref(`link.${slot}`, null);
+    await chronicleClearSlot(slot);
     await refreshWorlds(await client.slots({ op: "delete", slot }));
   },
   async exportWorld(slot: number) {
@@ -571,13 +572,18 @@ const worldHandlers = {
     const r = await client.slots({ op: "import", data: await file.arrayBuffer() });
     if (r.slot === undefined) return refreshWorlds(r);
     setPref(`link.${r.slot}`, null); // an imported world gets its own new link
+    await chronicleClearSlot(r.slot);
     await openWorld(r.slot);
   },
 };
 
 // ---------------------------------------------------------------- spectator UI
 
-if (!headless) shareStudio = createShareStudio(canvas, () => captureView(null, 1200, 800));
+const LEVEL_LABEL_KEY = {
+  camp: "panel.levelCamp",
+  hamlet: "panel.levelHamlet",
+  village: "panel.levelVillage",
+} as const;
 
 const panel = createDevPanel({
   quality: (q) => {
@@ -606,6 +612,39 @@ const panel = createDevPanel({
   unpin: (id) => client.send({ type: "unpin", id }),
   hideReply: (wish, index, hidden) => client.send({ type: "hideReply", wish, index, hidden }),
   sound: (muted) => sound.setMuted(muted),
+  share: () => shareStudio?.toggle(),
+});
+
+shareStudio = createShareStudio({
+  canvas,
+  capture: (w, h) => captureView(null, w, h),
+  snapshot: () => {
+    const v = client.village;
+    const levelLabel = v
+      ? v.life
+        ? (v.level in LEVEL_LABEL_KEY
+          ? t(LEVEL_LABEL_KEY[v.level as keyof typeof LEVEL_LABEL_KEY])
+          : v.level)
+        : t("panel.sandbox")
+      : t("panel.levelCamp");
+    return {
+      slot: client.slot,
+      seed: client.seed,
+      worldName: client.name,
+      day: client.day,
+      timeOfDay: client.timeOfDay,
+      clouds: client.clouds,
+      rain: client.weather2[0],
+      levelLabel,
+      villagers: client.agents(performance.now()).map((a) => ({
+        name: a.name,
+        head: a.floatsee.head,
+        colors: a.floatsee.colors,
+        expression: a.expression,
+      })),
+    };
+  },
+  onOpenChange: (open) => panel.setShareOpen(open),
 });
 
 /**
@@ -778,6 +817,10 @@ Object.assign(globalThis, {
       pose: Pose | null = null,
       at?: number,
     ) => "data:image/png;base64," + await captureView(pose, width, height, "image/png", at),
+    /** Render a full-resolution Share Studio postcard PNG data URL for tests/verification. */
+    postcard: (
+      opts?: Parameters<NonNullable<typeof shareStudio>["renderPostcardDataUrl"]>[0],
+    ) => shareStudio!.renderPostcardDataUrl(opts),
   },
 });
 
@@ -924,13 +967,14 @@ function updatePanel(now: number, agents: { id: number; name: string }[]) {
     lastPanel = now;
     const s = stats.summary();
     const r = renderer.stats;
-    if (client.day > 0 && lastChronicleDay === -1) {
-      lastChronicleDay = client.day;
-      void shareStudio?.moment(`Day ${client.day} on ${client.name}`);
-    }
-    if (client.day !== lastChronicleDay && client.timeOfDay > 0.3) {
-      lastChronicleDay = client.day;
-      void shareStudio?.moment(`Day ${client.day} on ${client.name}`);
+    if (!headless && client.hasClock && client.name) {
+      if (client.day > 0 && lastChronicleDay === -1) {
+        lastChronicleDay = client.day;
+        void shareStudio?.moment(`Day ${client.day} on ${client.name}`, "daily");
+      } else if (client.day !== lastChronicleDay && client.timeOfDay > 0.3) {
+        lastChronicleDay = client.day;
+        void shareStudio?.moment(`Day ${client.day} on ${client.name}`, "daily");
+      }
     }
     const qLabel = quality === "low" ? t("panel.qualityLow") : t("panel.qualityMedium");
     panel.update({
