@@ -25,7 +25,7 @@ function run(
 }
 
 function farmDay(seed: number) {
-  const sim = new Sim(seed);
+  const sim = new Sim(seed, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   run(sim, "s1", "join", { name: "Fern" });
   const fern = sim.agents[0];
   const x = Math.floor(fern.x) + 2, z = Math.floor(fern.z) - 1;
@@ -61,7 +61,7 @@ Deno.test("save and load round-trips the world", () => {
 });
 
 Deno.test("tools need a joined agent and validate input", () => {
-  const sim = new Sim(1);
+  const sim = new Sim(1, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   assert(run(sim, "s", "look").isError);
   run(sim, "s", "join", { name: "Moss" });
   assert(run(sim, "s", "look").text.includes("Moss — Day 1"));
@@ -71,7 +71,7 @@ Deno.test("tools need a joined agent and validate input", () => {
 });
 
 Deno.test("rejoining by name reattaches the same body", () => {
-  const sim = new Sim(1);
+  const sim = new Sim(1, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   run(sim, "s1", "join", { name: "Moss" });
   run(sim, "s1", "journal_write", { text: "plant by the cliff" });
   // A new session (a restarted agent) gets the body once the old one has been away a game day.
@@ -83,7 +83,7 @@ Deno.test("rejoining by name reattaches the same body", () => {
 });
 
 Deno.test("a lookalike name can't join as a new villager", () => {
-  const sim = new Sim(1);
+  const sim = new Sim(1, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   run(sim, "s1", "join", { name: "Nettle" });
   for (const name of ["Nett1e", "N3ttle", "Net tle", "Net-tle"]) {
     const r = run(sim, "s2", "join", { name });
@@ -96,7 +96,7 @@ Deno.test("a lookalike name can't join as a new villager", () => {
 });
 
 Deno.test("set_body makes any Design with a body part a villager's look", () => {
-  const sim = new Sim(1);
+  const sim = new Sim(1, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   run(sim, "s", "join", { name: "Pip" });
   const add = (name: string, parts: unknown[]) =>
     run(sim, "s", "catalog_add", { kind: "design", name, description: "test", content: { parts } });
@@ -129,7 +129,8 @@ Deno.test("set_body makes any Design with a body part a villager's look", () => 
 });
 
 Deno.test("props generate per seed: groves, ground cover, a clearing at spawn", () => {
-  const a = new Sim(7), b = new Sim(7);
+  const a = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 }),
+    b = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   assertEquals([...a.props.map], [...b.props.map]);
   const counts = new Map<string, number>();
   for (const p of a.props.map.values()) {
@@ -147,7 +148,7 @@ Deno.test("props generate per seed: groves, ground cover, a clearing at spawn", 
 });
 
 Deno.test("trees block walking and building; saplings grow and survive a save", () => {
-  const sim = new Sim(3);
+  const sim = new Sim(3, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   run(sim, "s", "join", { name: "Rowan" });
   const me = sim.agents[0];
   const x = Math.floor(me.x) + 2, z = Math.floor(me.z);
@@ -180,10 +181,10 @@ Deno.test("trees block walking and building; saplings grow and survive a save", 
 });
 
 Deno.test("herds spawn per seed, wander, sleep at night and follow wheat", () => {
-  const sim = new Sim(11);
+  const sim = new Sim(11, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   const counts = SPECIES.map((_, s) => sim.animals.filter((a) => a.species === s).length);
   assert(counts.every((n) => n > 0), String(counts));
-  assertEquals(new Sim(11).animals, sim.animals);
+  assertEquals(new Sim(11, { sizeX: 256, sizeZ: 256, genVersion: 1 }).animals, sim.animals);
   for (const a of sim.animals) {
     const key = Math.floor(a.z) * sim.world.sizeX + Math.floor(a.x);
     const wet = sim.world.waterTop[key] >= 0;
@@ -221,8 +222,8 @@ Deno.test("herds spawn per seed, wander, sleep at night and follow wheat", () =>
 });
 
 Deno.test("fish schools keep to their water, and casting near one catches fish", () => {
-  const sim = new Sim(11);
-  assertEquals(new Sim(11).schools, sim.schools);
+  const sim = new Sim(11, { sizeX: 256, sizeZ: 256, genVersion: 1 });
+  assertEquals(new Sim(11, { sizeX: 256, sizeZ: 256, genVersion: 1 }).schools, sim.schools);
   assert(FISH.every((_, s) => sim.schools.some((f) => f.species === s)), "every species spawns");
   for (let i = 0; i < 2000; i++) sim.step();
   for (const f of sim.schools) {
@@ -264,7 +265,7 @@ Deno.test("fish schools keep to their water, and casting near one catches fish",
 });
 
 Deno.test("a world holds a capped number of villagers, so joins can't swell a save past loading", () => {
-  const sim = new Sim(3);
+  const sim = new Sim(3, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   for (let i = 0; i < MAX_VILLAGERS; i++) {
     const name = `V${String.fromCharCode(97 + Math.floor(i / 10))}${
       String.fromCharCode(97 + i % 10)
@@ -278,7 +279,7 @@ Deno.test("a world holds a capped number of villagers, so joins can't swell a sa
 });
 
 Deno.test("a call that moved the villager says where they are now", () => {
-  const sim = new Sim(1337);
+  const sim = new Sim(1337, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   run(sim, "a", "join", { name: "Fern" });
   const fern = sim.agents[0];
   const home = [Math.floor(fern.x), Math.floor(fern.z)];

@@ -7,6 +7,8 @@ export interface WorldGenOptions {
   sizeX?: number;
   sizeZ?: number;
   sizeY?: number;
+  /** 1 is the original v1 256² generator; 2 is the v1.1 biome generator. */
+  genVersion?: number;
 }
 
 /** Water level for the sea, rivers and lakes. */
@@ -27,7 +29,15 @@ const terrace = (h: number, step: number) => {
  * An island meadow: rolling hills with some terraced cliffs, river valleys
  * winding down to the sea, sandy beaches and clay/gravel riverbeds.
  */
-export function generateWorld({ seed, sizeX = 256, sizeZ = 256, sizeY = 64 }: WorldGenOptions) {
+export function generateWorld(options: WorldGenOptions) {
+  const genVersion = options.genVersion ?? (options.sizeX === 256 && options.sizeZ === 256 ? 1 : 2);
+  if (genVersion === 1) return generateWorldV1({ ...options, genVersion });
+  // Sub-task B builds the biome generator on this path; until then it shares v1's landform kernel.
+  return generateWorldV1({ ...options, genVersion });
+}
+
+/** The original v1 generator, kept bit-exact for migrated save version 4 worlds. */
+export function generateWorldV1({ seed, sizeX = 256, sizeZ = 256, sizeY = 64 }: WorldGenOptions) {
   const world = new World(sizeX, sizeY, sizeZ);
   const raw = new Float32Array(sizeX * sizeZ);
   const heights = new Int16Array(sizeX * sizeZ);

@@ -9,7 +9,7 @@ import { hash32 } from "./rng.ts";
 import type { SaveData } from "./sim.ts";
 
 /** The version `Sim.save` writes. Bump it with a migration below whenever the format changes. */
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 /** The oldest save that can still be brought forward. Older ones start their island afresh. */
 export const OLDEST_SAVE = 2;
 /** What an exported world file says it is. */
@@ -39,6 +39,9 @@ const MIGRATIONS: Record<number, (save: Raw) => Raw> = {
       }))
       : save.agents,
   }),
+  // 4 → 5 (v1.1): saves stamp their original 256² v1 terrain size and generator, while new
+  // worlds default to 512² genVersion 2.
+  4: (save) => ({ ...save, version: 5, sizeX: 256, sizeY: 64, sizeZ: 256, genVersion: 1 }),
 };
 
 /** Bring a save (from IndexedDB or a world file) up to SAVE_VERSION, or say why it can't be. */
@@ -73,6 +76,8 @@ function check(s: Raw) {
   };
   const int = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v);
   if (!int(s.seed)) fail("seed");
+  if (!int(s.sizeX) || !int(s.sizeY) || !int(s.sizeZ)) fail("world size");
+  if (!int(s.genVersion)) fail("generator version");
   if (!int(s.tick) || (s.tick as number) < 0) fail("tick");
   if (!int(s.dayOffset)) fail("clock");
   if (typeof s.name !== "string") fail("name");

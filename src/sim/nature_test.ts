@@ -40,7 +40,7 @@ const bad = (sim: Sim, kind: string, content: unknown, includes: string) => {
 
 /** A joined villager on a flat 3×3 patch of grass next to them, cleared of plants. */
 function farm(seed = 7) {
-  const sim = new Sim(seed);
+  const sim = new Sim(seed, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   run(sim, "a", "join", { name: "Fern" });
   const fern = sim.agents[0];
   const x = Math.floor(fern.x) + 2, z = Math.floor(fern.z);
@@ -81,7 +81,7 @@ Deno.test("built-in blocks, items and looks are nature's Materials", () => {
 });
 
 Deno.test("block ids follow the Catalog: built-ins fixed, new block Materials appended", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   const reg = sim.blocks;
   BUILTIN_BLOCKS.forEach((name, id) => assertEquals(reg.byName(name)?.id, id, name));
   assertEquals(reg.byName("wheat"), undefined, "items aren't blocks");
@@ -139,7 +139,7 @@ Deno.test("harvests follow drops Relations and replacements", () => {
 });
 
 Deno.test("fish are Materials; a retired fish no longer bites", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   const trout = sim.catalog.byName("trout")!;
   assertEquals(trout.kind, "material");
   trout.retired = true;
@@ -204,7 +204,7 @@ Deno.test("an agent-made crop grows on its own schedule and drops what it says",
 });
 
 Deno.test("growth Relations and habitats are checked", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   bad(sim, "relation", { type: "grows_into", from: "oak", to: "oak sapling" }, "grows_into goes");
   bad(sim, "relation", { type: "grows_into", from: "wool", to: "stone bench" }, "with a habitat");
   bad(sim, "relation", { type: "drops", from: "oak", to: "log", hours: 2 }, "only for grows_into");
@@ -229,7 +229,7 @@ Deno.test("growth Relations and habitats are checked", () => {
 // ---------------------------------------------------------------- designs
 
 Deno.test("design parts take cones, tilt, roles, joints and a map mark", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   const arm = {
     part: "cone",
     material: "skin",
@@ -263,7 +263,7 @@ Deno.test("design parts take cones, tilt, roles, joints and a map mark", () => {
 // ---------------------------------------------------------------- the world from the Catalog
 
 Deno.test("worldgen grows only nature's Designs that have a zone", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   const used = new Set([...sim.props.map.values()].map((p) => sim.catalog.get(p.design)!.name));
   for (const name of used) {
     const h = (sim.catalog.byName(name)!.content as DesignContent).habitat;
@@ -287,7 +287,7 @@ Deno.test("worldgen grows only nature's Designs that have a zone", () => {
 });
 
 Deno.test("animals follow whoever carries their food", () => {
-  const sim = new Sim(11);
+  const sim = new Sim(11, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   sim.setTimeOfDay(0.4);
   run(sim, "s", "join", { name: "Hazel" });
   const hazel = sim.agents[0];
@@ -308,7 +308,7 @@ Deno.test("animals follow whoever carries their food", () => {
 });
 
 Deno.test("a plant named with a leading digit is not marked as a villager", () => {
-  const sim = new Sim(1);
+  const sim = new Sim(1, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   const e = add(sim, "design", "2 clover", {
     habitat: { on: ["grass"] },
     parts: [{ part: "sphere", material: "wool", at: [0.5, 0.1, 0.5], size: [0.2, 0.2, 0.2] }],
@@ -358,7 +358,7 @@ Deno.test("replacing a wheat design recolors the crop; a non-plant replacement s
 });
 
 Deno.test("look names the plants in view from their Designs", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   run(sim, "a", "join", { name: "Fern" });
   const fern = sim.agents[0];
   // Walk to the nearest tree and look around.

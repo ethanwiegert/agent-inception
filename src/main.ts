@@ -148,9 +148,11 @@ const slotParam = Number(params.get("slot")) - 1;
 const startSlot = Number.isInteger(slotParam) && slotParam >= 0 && slotParam < SLOTS
   ? slotParam
   : Math.max(0, Math.min(SLOTS - 1, Number(pref("slot") ?? 0) || 0));
+const sizeParam = Number(params.get("size"));
 const client = new SimClient(
   params.has("seed") ? Number(params.get("seed")) : undefined,
   startSlot,
+  sizeParam === 256 ? 256 : undefined,
 );
 if (params.has("speed")) client.send({ type: "speed", speed: Number(params.get("speed")) });
 if (params.has("time")) client.send({ type: "setTime", timeOfDay: Number(params.get("time")) });

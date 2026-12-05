@@ -30,7 +30,7 @@ const err = (r: CallResult, includes: string) => {
 
 /** A villager beside a flat, clear patch of meadow, `w` × `d` columns, south of them. */
 function site(w = 8, d = 8, seed = 1337) {
-  const sim = new Sim(seed);
+  const sim = new Sim(seed, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   sim.village.life = false; // M7-M11 mechanics on their own: a Sandbox, nothing locked
   ok(run(sim, "a", "join", { name: "Fern" }));
   const fern = sim.agents[0];
@@ -130,7 +130,7 @@ const hinge = (joins: unknown, extra = {}) => ({
 });
 
 Deno.test("joint parts: pieces hang off the root like a tree, with limits and speeds checked", () => {
-  const sim = new Sim(1);
+  const sim = new Sim(1, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   sim.village.life = false; // M7-M11 mechanics on their own: a Sandbox, nothing locked
   const ok1 = sim.catalog.add(
     {
@@ -504,7 +504,7 @@ Deno.test("a house's door is a wall until it's opened, and then the way in is cl
 });
 
 Deno.test("a world saved before joints existed gains nature's joint Parts and examples on load", () => {
-  const sim = new Sim(5);
+  const sim = new Sim(5, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   sim.village.life = false; // M7-M11 mechanics on their own: a Sandbox, nothing locked
   const save = sim.save(0);
   const added = ["hinge", "axle", "slider", "motor", "garden gate", "hand cart", "windmill"];

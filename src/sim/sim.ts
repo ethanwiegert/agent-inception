@@ -168,6 +168,11 @@ export interface SaveData {
   /** SAVE_VERSION; older saves are brought forward by `migrateSave` (save.ts) before loading. */
   version: typeof SAVE_VERSION;
   seed: number;
+  /** World dimensions and generator version (save version 5). */
+  sizeX: number;
+  sizeY: number;
+  sizeZ: number;
+  genVersion: number;
   /** The world's name, from its seed at first (save version 3). */
   name: string;
   tick: number;
@@ -204,6 +209,13 @@ export interface SaveData {
  * Deterministic world state. Advances only through `step()` and inputs
  * (tool calls, time changes); never reads clocks or Math.random.
  */
+export interface SimWorldOptions {
+  sizeX?: number;
+  sizeY?: number;
+  sizeZ?: number;
+  genVersion?: number;
+}
+
 export class Sim {
   tick = 0;
   /** Shifts the clock so a new world starts in the morning. */
@@ -255,9 +267,25 @@ export class Sim {
   /** What the world is called in its slot and on exported files. */
   name: string;
 
-  constructor(readonly seed: number) {
+  readonly sizeX: number;
+  readonly sizeY: number;
+  readonly sizeZ: number;
+  readonly genVersion: number;
+
+  constructor(readonly seed: number, options: SimWorldOptions = {}) {
     this.name = worldName(seed);
-    this.world = generateWorld({ seed });
+    this.sizeX = options.sizeX ?? 512;
+    this.sizeY = options.sizeY ?? 64;
+    this.sizeZ = options.sizeZ ?? 512;
+    this.genVersion = options.genVersion ??
+      (this.sizeX === 256 && this.sizeZ === 256 ? 1 : 2);
+    this.world = generateWorld({
+      seed,
+      sizeX: this.sizeX,
+      sizeY: this.sizeY,
+      sizeZ: this.sizeZ,
+      genVersion: this.genVersion,
+    });
     this.props = new Props(this.world, seed, this.catalog);
     this.objects = new Objects(this.world, this.catalog);
     this.physics = new Physics(this.world, this.catalog);
@@ -833,7 +861,7 @@ export class Sim {
   private findSpawn(): [number, number] {
     const w = this.world;
     const cx = w.sizeX >> 1, cz = w.sizeZ >> 1;
-    for (let r = 0; r < 64; r++) {
+    for (let r = 0; r < Math.max(64, w.sizeX / 4); r++) {
       for (let tries = 0; tries < 16; tries++) {
         const x = cx + Math.round(this.rng.range(-r, r) + this.agents.length * 3);
         const z = cz + Math.round(this.rng.range(-r, r));
@@ -858,6 +886,10 @@ export class Sim {
     return {
       version: SAVE_VERSION,
       seed: this.seed,
+      sizeX: this.sizeX,
+      sizeY: this.sizeY,
+      sizeZ: this.sizeZ,
+      genVersion: this.genVersion,
       name: this.name,
       tick: this.tick,
       dayOffset: this.dayOffset,
@@ -883,7 +915,12 @@ export class Sim {
   }
 
   static load(data: SaveData): Sim {
-    const sim = new Sim(data.seed);
+    const sim = new Sim(data.seed, {
+      sizeX: data.sizeX,
+      sizeY: data.sizeY,
+      sizeZ: data.sizeZ,
+      genVersion: data.genVersion,
+    });
     sim.tick = data.tick;
     sim.name = data.name ?? sim.name;
     sim.weatherOverride = data.weatherOverride ?? null;

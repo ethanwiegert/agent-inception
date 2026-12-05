@@ -25,7 +25,7 @@ const err = (r: CallResult, includes: string) => {
 };
 
 function world() {
-  const sim = new Sim(1337);
+  const sim = new Sim(1337, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   ok(run(sim, "a", "join", { name: "Fern" }));
   ok(run(sim, "b", "join", { name: "Moss" }));
   sim.events = [];

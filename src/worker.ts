@@ -65,7 +65,7 @@ scope.onmessage = (e: MessageEvent<ToWorker>) => {
 async function handle(msg: ToWorker) {
   switch (msg.type) {
     case "init": {
-      const { notice } = await open(msg.slot, msg.seed);
+      const { notice } = await open(msg.slot, msg.seed, msg.size);
       const s = sim!;
       const away = s.tick ? Math.min(MAX_CATCH_UP, ((Date.now() - savedAt) / 1000) * TICK_HZ) : 0;
       s.tick += Math.floor(away); // crops grow from the clock, so idle time is just elapsed ticks
@@ -316,7 +316,7 @@ let savedAt = 0;
  * Open world slot `want`, or with a seed that isn't its world, a new world in a free slot. A save
  * this version can't read is left alone: the world runs without saving and the notice says why.
  */
-async function open(want: number, seed?: number): Promise<{ notice?: string }> {
+async function open(want: number, seed?: number, size?: number): Promise<{ notice?: string }> {
   slot = Number.isInteger(want) && want >= 0 && want < SLOTS ? want : 0;
   readOnly = false;
   savedAt = Date.now();
@@ -331,11 +331,11 @@ async function open(want: number, seed?: number): Promise<{ notice?: string }> {
       };
     }
     slot = free;
-    sim = new Sim(seed);
+    sim = new Sim(seed, size === 256 ? { sizeX: 256, sizeZ: 256, genVersion: 1 } : {});
     return {};
   }
   if (!raw) {
-    sim = new Sim(seed ?? SEED);
+    sim = new Sim(seed ?? SEED, size === 256 ? { sizeX: 256, sizeZ: 256, genVersion: 1 } : {});
     return {};
   }
   return load(raw);

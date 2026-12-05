@@ -96,7 +96,7 @@ export type ToWorker =
    * Open world slot `slot`. With a seed that isn't that slot's world, a new world starts in a free
    * slot instead (the slot it went to comes back in `ready`).
    */
-  | { type: "init"; seed?: number; slot: number }
+  | { type: "init"; seed?: number; slot: number; size?: number }
   | ({ type: "slots"; req: number } & SlotOp)
   | { type: "call"; callId: number; session: string; tool: string; args: Record<string, unknown> }
   | { type: "speed"; speed: number }

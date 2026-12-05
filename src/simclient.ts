@@ -149,12 +149,12 @@ export class SimClient {
   private slotReplies = new Map<number, (r: SlotsReply) => void>();
   private nextReq = 1;
 
-  constructor(seed: number | undefined, slot: number) {
+  constructor(seed: number | undefined, slot: number, size?: number) {
     // Sibling of this bundle. An itch embed serves the game from a subdirectory, so a root path
     // (`/worker.js`) would miss it. import.meta.url is the bundled main.js.
     this.worker = new Worker(new URL("worker.js", import.meta.url), { type: "module" });
     this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
-    this.send({ type: "init", seed, slot });
+    this.send({ type: "init", seed, slot, size });
   }
 
   /** Ask the worker about world slots: list, save, delete, export or import. */
