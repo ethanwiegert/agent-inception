@@ -69,7 +69,9 @@ function waterAt(sim: Sim, x: number, z: number): number {
 function passageFloorNear(sim: Sim, x: number, z: number, from: number, maxY: number): number {
   const world = sim.world;
   let best = -1, bestDist = Infinity;
-  for (let y = 0; y <= maxY; y++) {
+  // Vehicle routes never step more than two blocks, so surfaces farther below the traveller
+  // can never be the right level; only a small vertical window needs clearance checks.
+  for (let y = Math.max(0, from - 2); y <= maxY; y++) {
     if (
       solid(world.get(x, y, z)) && !solid(world.get(x, y + 1, z)) &&
       !solid(world.get(x, y + 2, z))
