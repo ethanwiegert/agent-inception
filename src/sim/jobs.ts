@@ -59,10 +59,21 @@ export function* walk(
           if (h < 0 || sim.world.propSolid[z * sim.world.sizeX + x]) continue;
           if (sim.world.waterDepth(x, z, h) > 1) continue;
           const y = h + 1;
-          const climb = y - agent.y, drop = agent.y - y;
-          // A rider can step up one block or drop two. Outside that, it is a wall/roof, not a step.
-          if (climb > 1.05 || drop > 2.05) continue;
-          const score = Math.abs(y - agent.y) + Math.hypot(dx, dz) * 0.01;
+          // Compare pathing levels rather than raw feet: a swimmer's feet hang below the surface,
+          // so a bank less than one block above the water is still a valid step out.
+          const floorHere = sim.world.floorBelow(
+            Math.floor(c[0]),
+            Math.floor(c[2]),
+            Math.floor(agent.y + 0.5),
+          );
+          const fromLevel = sim.world.waterDepth(Math.floor(c[0]), Math.floor(c[2]), floorHere) > 1
+            ? sim.world.waterTop[Math.floor(c[2]) * sim.world.sizeX + Math.floor(c[0])]
+            : floorHere;
+          const depth = sim.world.waterDepth(x, z, h);
+          const toLevel = depth > 1 ? sim.world.waterTop[z * sim.world.sizeX + x] : h;
+          const climb = toLevel - fromLevel, drop = fromLevel - toLevel;
+          if (climb > 1 || drop > 2) continue;
+          const score = Math.abs(toLevel - fromLevel) + Math.hypot(dx, dz) * 0.01;
           if (score < best) {
             best = score;
             spot = [x + 0.5, y, z + 0.5];
