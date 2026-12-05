@@ -21,6 +21,7 @@ import {
 import { BUILD_HANDLERS, BUILD_TOOL_DEFS } from "./buildtools.ts";
 import { MAKE_HANDLERS, MAKE_TOOL_DEFS } from "./maketools.ts";
 import { BODY_HANDLERS, BODY_TOOL_DEFS, CARRY_MAX, kg, PUSH_MAX } from "./bodytools.ts";
+import { steerJob, VEHICLE_HANDLERS, VEHICLE_TOOL_DEFS } from "./vehicletools.ts";
 import { CATALOG_HANDLERS, CATALOG_TOOL_DEFS, catalogSummary } from "./catalogtools.ts";
 import { JOINT_HANDLERS, JOINT_TOOL_DEFS, mechanismsText } from "./jointtools.ts";
 import { FIRE_HANDLERS, FIRE_TOOL_DEFS, fireText } from "./firetools.ts";
@@ -43,6 +44,7 @@ import {
 } from "./floatsee.ts";
 import { type Agent, Anim, type Job, type Sim, TICK_HZ, TICKS_PER_DAY } from "./sim.ts";
 import { Block } from "./world.ts";
+import { biomeAt } from "./worldgen.ts";
 import { daylight } from "./light.ts";
 
 /**
@@ -225,6 +227,7 @@ export const TOOL_DEFS: ToolDef[] = [
   ...BUILD_TOOL_DEFS,
   ...MAKE_TOOL_DEFS,
   ...BODY_TOOL_DEFS,
+  ...VEHICLE_TOOL_DEFS,
   ...JOINT_TOOL_DEFS,
   ...FIRE_TOOL_DEFS,
   ...VILLAGE_TOOL_DEFS,
@@ -612,6 +615,7 @@ const HANDLERS: Record<string, Handler> = {
   ...BUILD_HANDLERS,
   ...MAKE_HANDLERS,
   ...BODY_HANDLERS,
+  ...VEHICLE_HANDLERS,
   ...JOINT_HANDLERS,
   ...FIRE_HANDLERS,
   ...VILLAGE_HANDLERS,
@@ -623,6 +627,7 @@ const HANDLERS: Record<string, Handler> = {
   },
 
   walk_to(sim, agent, args) {
+    if (agent.riding) return steerJob(sim, agent, args);
     const x = num(args.x, "x"), z = num(args.z, "z");
     if (sim.world.heightAt(x, z) < 0) throw new Error(`(${x}, ${z}) is outside the world.`);
     const inWay = solidProp(sim, x, z) ??
@@ -695,7 +700,7 @@ const HANDLERS: Record<string, Handler> = {
       check(x, _y, z) {
         const crop = sim.crops.get(z * sim.world.sizeX + x);
         if (!crop) return "nothing planted";
-        if (sim.cropGrowth(crop) < 1) return "not ripe yet";
+        if (sim.cropGrowth(crop, z * sim.world.sizeX + x) < 1) return "not ripe yet";
       },
       apply(x, y, z) {
         const key = z * sim.world.sizeX + x;
@@ -1028,6 +1033,14 @@ function heightMark(dh: number): string {
   return dh > 0 ? String(n) : String.fromCharCode(96 + n);
 }
 
+const BIOME_NAMES = {
+  meadow: "Sunlit Meadow",
+  birch: "Birch Glade",
+  highland: "Pine Highlands",
+  cove: "Sandy Coves",
+  marsh: "Willow River Delta",
+} as const;
+
 function describe(sim: Sim, agent: Agent, r: number): string {
   const w = sim.world;
   const ax = Math.floor(agent.x), az = Math.floor(agent.z);
@@ -1141,7 +1154,7 @@ function describe(sim: Sim, agent: Agent, r: number): string {
       if (om && o && spots.get(o.id) === z * w.sizeX + x) c = om;
       const crop = sim.crops.get(z * w.sizeX + x);
       if (crop) {
-        const g = sim.cropGrowth(crop);
+        const g = sim.cropGrowth(crop, z * w.sizeX + x);
         c = g >= 1 ? "W" : g >= 0.4 ? "w" : "s";
         if (g >= 1) ripe++;
         else growing++, soonest = Math.min(soonest, (1 - g) * crop.grow);
@@ -1177,7 +1190,15 @@ function describe(sim: Sim, agent: Agent, r: number): string {
     `${agent.name} — Day ${sim.day()}, ${clock(t)} (${partOfDay(t)}). Light here: ${
       light.toFixed(2)
     } (${how}).`,
-    `You stand at x=${ax} z=${az}, ground level ${ah}. ${inventoryText(agent)}`,
+    `${
+      agent.riding
+        ? `Riding: ${
+          sim.catalog.get(sim.objects.get(agent.riding)?.design ?? 0)?.name ?? "vehicle"
+        } (#${agent.riding}). `
+        : ""
+    }Weather: ${sim.weatherText()}. You stand at x=${ax} z=${az}, ground level ${ah}. Biome: ${
+      BIOME_NAMES[biomeAt(ax, az, sim.seed, w.sizeX, w.sizeZ)]
+    }. ${inventoryText(agent)}`,
     villageText(sim, agent),
     ...[sim.board.lookText(agent)].filter(Boolean),
     "",

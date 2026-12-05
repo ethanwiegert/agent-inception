@@ -5,6 +5,7 @@
   },
   "tasks": {
     "dev": "deno run -A tools/dev.ts",
+    "bench": "deno run -A tools/bench.ts",
     "build": "deno run -A tools/build.ts",
     "bridge": "deno run -A tools/bridge.ts",
     "host": "deno run -A tools/host.ts",
@@ -15,6 +16,6 @@
     "camshot": "deno run -A tools/camshot.ts",
     "shotset": "deno run -A tools/shotset.ts"
   },
-  "fmt": { "lineWidth": 100, "exclude": ["dist"] },
-  "lint": { "exclude": ["dist"] }
+  "fmt": { "lineWidth": 100, "exclude": ["dist", "shotset"] },
+  "lint": { "exclude": ["dist", "shotset"] }
 }

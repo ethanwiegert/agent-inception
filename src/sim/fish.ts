@@ -71,8 +71,9 @@ export function spawnSchools(world: World, seed: number): School[] {
   const schools: School[] = [];
   const cx = world.sizeX / 2, cz = world.sizeZ / 2;
   let n = 0;
+  const areaScale = Math.max(1, Math.round((world.sizeX * world.sizeZ) / (256 * 256)));
   FISH.forEach((def, species) => {
-    for (let s = 0; s < def.schools; s++, n++) {
+    for (let s = 0; s < def.schools * areaScale; s++, n++) {
       const nearby = def.habitat === "river" && s === 0;
       for (let tries = 0; tries < 2000; tries++) {
         const x = Math.floor(hash2(n, tries, seed + 1501) * world.sizeX);
@@ -114,10 +115,22 @@ export function stepSchools(
   rng: Rng,
   tick: number,
   tickHz: number,
+  swimmers: readonly { x: number; z: number; swimming?: boolean }[] = [],
 ) {
   const speed = 0.45 / tickHz;
   for (const s of schools) {
     const def = FISH[s.species];
+    // Swimmers scatter a school away from the splash; its ordinary drift then regroups it.
+    for (const swimmer of swimmers) {
+      if (!swimmer.swimming) continue;
+      const dx = s.x - swimmer.x, dz = s.z - swimmer.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 0.01 && d < 4) {
+        const push = 4.5 / d;
+        s.tx = s.x + dx * push;
+        s.tz = s.z + dz * push;
+      }
+    }
     if (s.count < def.size && tick >= s.regrowAt) {
       s.count++;
       s.regrowAt = tick + FISH_REGROW;

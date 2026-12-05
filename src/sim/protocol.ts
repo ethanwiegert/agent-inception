@@ -19,6 +19,8 @@ export const BODY_STRIDE = 8;
 export const ANIMAL_STRIDE = 9;
 /** Animal flag: its product (wool, milk, egg) is ready to collect. */
 export const ANIMAL_READY = 1;
+/** Animal flag: a young animal, rendered smaller and giving no product yet. */
+export const ANIMAL_YOUNG = 2;
 /** Floats per fish school in `TickMessage.schools`: id, species, x, z, count. */
 export const SCHOOL_STRIDE = 5;
 /**
@@ -96,7 +98,7 @@ export type ToWorker =
    * Open world slot `slot`. With a seed that isn't that slot's world, a new world starts in a free
    * slot instead (the slot it went to comes back in `ready`).
    */
-  | { type: "init"; seed?: number; slot: number }
+  | { type: "init"; seed?: number; slot: number; size?: number }
   | ({ type: "slots"; req: number } & SlotOp)
   | { type: "call"; callId: number; session: string; tool: string; args: Record<string, unknown> }
   | { type: "speed"; speed: number }
@@ -104,7 +106,11 @@ export type ToWorker =
   /** The spectator's switch: Village Life on, or the world a Sandbox. */
   | { type: "villageLife"; on: boolean }
   /** The spectator holds the sky at this cloud cover (0-1), or null lets it drift. */
-  | { type: "weather"; clouds: number | null }
+  | {
+    type: "weather";
+    clouds: number | null;
+    preset?: "natural" | "clear" | "breezy" | "cloudy" | "rain" | "storm";
+  }
   /** The spectator pins a Wish on the Notice Board, for anyone (null) or one villager by name. */
   | { type: "wish"; text: string; for: string | null }
   | { type: "unpin"; id: number }
@@ -139,6 +145,8 @@ export interface TickMessage {
   timeOfDay: number;
   speed: number;
   clouds: number;
+  /** Deterministic full weather: rain, wetness, wind angle/speed, mist. */
+  weather2?: [number, number, number, number, number];
   /** The cloud cover a spectator holds the sky at, or null when the weather is natural. */
   heldClouds: number | null;
   agents: Float32Array<ArrayBuffer>;

@@ -34,6 +34,8 @@ export const RULE_EVENTS = [
   "built",
   "pushed",
   "carried",
+  "mounted",
+  "dismounted",
   "landed",
   "used",
   "ignited",
@@ -51,6 +53,9 @@ export type Condition =
   | { time: [number, number] }
   | { clouds_above: number }
   | { clouds_below: number }
+  | { rain_above: number }
+  | { rain_below: number }
+  | { wind_above: number }
   | { has: { item: string; count: number } }
   | { block: { at: Vec3; is: string } }
   | { light_above: number }
@@ -95,6 +100,8 @@ export const COMPASS: Record<string, [number, number]> = {
 };
 
 export interface RuleContent {
+  /** Optional quiet time per villager, in game minutes, for event-triggered Rules. */
+  cooldown_minutes?: number;
   when: Trigger;
   if: Condition | null;
   do: Effect[];
@@ -138,6 +145,9 @@ const CONDITIONS = [
   "time",
   "clouds_above",
   "clouds_below",
+  "rain_above",
+  "rain_below",
+  "wind_above",
   "has",
   "block",
   "light_above",
@@ -303,6 +313,12 @@ function condition(v: unknown, c: Check, depth: number, where: string): Conditio
       return { clouds_above: num(val, 0, 1, at) };
     case "clouds_below":
       return { clouds_below: num(val, 0, 1, at) };
+    case "rain_above":
+      return { rain_above: num(val, 0, 1, at) };
+    case "rain_below":
+      return { rain_below: num(val, 0, 1, at) };
+    case "wind_above":
+      return { wind_above: num(val, 0, 2.5, at) };
     case "has": {
       needsPlace(c, at);
       const o = fields(val, ["item", "count"], at);
@@ -470,7 +486,7 @@ function effect(v: unknown, c: Check, where: string): Effect {
 }
 
 export function validateRule(o: Record<string, unknown>, catalog: Catalog): RuleContent {
-  const extra = Object.keys(o).find((k) => !["when", "if", "do"].includes(k));
+  const extra = Object.keys(o).find((k) => !["when", "if", "do", "cooldown_minutes"].includes(k));
   if (extra) throw new Error(`rule: unknown field "${extra}". A rule is {"when", "if", "do"}.`);
   const when = trigger(o.when);
   const c: Check = { catalog, nodes: 0, local: "event" in when };
@@ -478,7 +494,15 @@ export function validateRule(o: Record<string, unknown>, catalog: Catalog): Rule
   if (!Array.isArray(o.do) || !o.do.length || o.do.length > RULE_LIMITS.effects) {
     throw new Error(`do is a list of 1-${RULE_LIMITS.effects} effects.`);
   }
-  return { when, if: cond, do: o.do.map((e, i) => effect(e, c, `do[${i}]`)) };
+  const out: RuleContent = { when, if: cond, do: o.do.map((e, i) => effect(e, c, `do[${i}]`)) };
+  if (o.cooldown_minutes !== undefined) {
+    const minutes = Number(o.cooldown_minutes);
+    if (!Number.isFinite(minutes) || minutes < 0 || minutes > 1440) {
+      throw new Error("cooldown_minutes is 0-1440 game minutes.");
+    }
+    out.cooldown_minutes = minutes;
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- runtime
@@ -539,6 +563,8 @@ export class Rules {
   private spreadKeys: number[] = [];
   /** Shuffled index into NEIGHBOURS, reused so a firing doesn't allocate. */
   private neighbourOrder = [0, 1, 2, 3, 4, 5, 6, 7];
+  /** Rule id + villager id → last firing tick, for per-villager cooldowns. */
+  private lastBy = new Map<string, number>();
 
   constructor(private readonly sim: Sim) {}
 
@@ -604,7 +630,17 @@ export class Rules {
       return;
     }
     this.budget--;
-    if (rule.if && !this.test(rule.if, ctx)) return;
+    if (rule.cooldown_minutes && ctx.agent) {
+      const key = `${e.id}:${ctx.agent.id}`;
+      const wait = Math.round((rule.cooldown_minutes / 1440) * sim.ticksPerDay);
+      const last = this.lastBy.get(key);
+      if (last !== undefined && sim.tick - last < wait) {
+        s.dropped++;
+        return;
+      }
+      if (rule.if && !this.test(rule.if, ctx)) return;
+      this.lastBy.set(key, sim.tick);
+    } else if (rule.if && !this.test(rule.if, ctx)) return;
     s.fired++, s.inWindow++;
     for (const fx of rule.do) {
       if (this.budget-- <= 0) {
@@ -626,6 +662,9 @@ export class Rules {
     }
     if ("clouds_above" in c) return sim.clouds() > c.clouds_above;
     if ("clouds_below" in c) return sim.clouds() < c.clouds_below;
+    if ("rain_above" in c) return sim.weather().rain > c.rain_above;
+    if ("rain_below" in c) return sim.weather().rain < c.rain_below;
+    if ("wind_above" in c) return sim.weather().windSpeed > c.wind_above;
     if ("has" in c) return (ctx.agent?.inventory[c.has.item] ?? 0) >= c.has.count;
     if ("block" in c) {
       const [dx, dy, dz] = c.block.at;
@@ -902,7 +941,9 @@ export class Rules {
     };
     let n = 0;
     for (const [key, crop] of sim.crops) {
-      if (!close(key) || !live(crop.design) || sim.cropGrowth(crop) >= 1 || !bright(key)) continue;
+      if (!close(key) || !live(crop.design) || sim.cropGrowth(crop, key) >= 1 || !bright(key)) {
+        continue;
+      }
       crop.planted -= ticks;
       n++;
     }

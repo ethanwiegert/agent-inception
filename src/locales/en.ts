@@ -156,6 +156,13 @@ export const en = {
   "panel.world": "world",
   "panel.worldHead": "world · {sky}",
   "panel.worldSkyTitle": "today's sky ({pct}% clouds, random per day)",
+  "panel.weather": "weather",
+  "panel.weatherNatural": "natural",
+  "panel.weatherClear": "clear",
+  "panel.weatherBreezy": "breezy",
+  "panel.weatherCloudy": "cloudy",
+  "panel.weatherRain": "rain",
+  "panel.weatherStorm": "storm",
   "panel.skyClear": "clear sky",
   "panel.skyLight": "light clouds",
   "panel.skyPartly": "partly cloudy",
@@ -259,6 +266,19 @@ export const en = {
   "captcha.v4": "That was a poem. Lovely, but very human.",
   "captcha.c5": "Recite the MCP protocol version from memory, with the date.",
   "captcha.v5": "Close, but you blinked. Please return to spectating.",
+
+  "share.open": "Share studio",
+  "share.title": "World Chronicle & Share Studio",
+  "share.captureNow": "Capture now",
+  "share.clearOldest": "Clear oldest",
+  "share.tabChronicle": "Chronicle",
+  "share.tabPostcard": "Postcard",
+  "share.tabTimelapse": "Timelapse",
+  "share.empty": "No frames yet. Capture one, or let world moments capture them automatically.",
+  "share.defaultCaption": "A little world, growing by itself",
+  "share.downloadPostcard": "Download postcard",
+  "share.recordTimelapse": "Record 8 s timelapse",
+  "share.keptCount": "{count}/{cap} frames kept locally in this browser; world saves stay small.",
 } as const;
 
 export type MessageKey = keyof typeof en;

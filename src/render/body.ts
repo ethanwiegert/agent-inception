@@ -1,8 +1,9 @@
 import { identity, mat4, rotateX, rotateY, rotateZ, scale, translate } from "../math.ts";
 import type { Catalog, DesignContent, DesignPart, Role, Vec3 } from "../sim/catalog.ts";
 import type { FloatseeAppearance, HeadShape } from "../sim/floatsee.ts";
+import { FIRE_STRIDE } from "../sim/protocol.ts";
 import { Anim, DOWN_TICKS } from "../sim/sim.ts";
-import type { AgentView } from "../simclient.ts";
+import type { AgentView, AnimalView } from "../simclient.ts";
 import { DECAL_CYL, DECAL_FLAT, DECAL_SPHERE, type FloatseeDecals } from "./decals.ts";
 import { ANCHOR, jointOf, materialRgb, meshDesign } from "./designs.ts";
 import type { InstanceBatch, MeshBuilder, MeshLibrary, Rgb } from "./meshes.ts";
@@ -43,6 +44,8 @@ const FACE_PLACEMENT: Record<HeadShape, FacePlacement> = {
 };
 
 const POSED: Role[] = ["left leg", "right leg", "body", "left arm", "right arm", "head", "eyes"];
+/** Visual-only floating-head spring state: yaw, yaw velocity, pitch, last timestamp per id slot. */
+const HEAD_SPRING = new Float32Array(128 * 4);
 
 const mixRgb = (a: Rgb, b: Rgb, t: number): Rgb => [
   a[0] + (b[0] - a[0]) * t,
@@ -486,6 +489,10 @@ export function buildBodies(
   ids: BodyModels,
   catalog: Catalog,
   decals?: FloatseeDecals,
+  animals: readonly AnimalView[] = [],
+  rain = 0,
+  fires: Float32Array = new Float32Array(0),
+  timeOfDay = 0.5,
 ) {
   const add = (id: number, m: Float32Array, c: Rgb = WHITE) => out.add(id, m, c[0], c[1], c[2]);
 
@@ -500,7 +507,8 @@ export function buildBodies(
     };
     const t = time + a.id * 1.7;
     const phase = a.stride * 2.4;
-    const walking = a.anim === Anim.Walk;
+    const walking = a.anim === Anim.Walk || a.anim === Anim.Wade || a.anim === Anim.Swim ||
+      a.anim === Anim.Ride || a.anim === Anim.Row;
 
     let legSwing = 0, armL = 0, armR = 0, bob = 0, lean = 0, headPitch = 0, headYaw = 0, crouch = 0;
     const work = 0.5 + 0.5 * Math.sin(t * 6);
@@ -512,6 +520,40 @@ export function buildBodies(
         bob = Math.abs(Math.cos(phase)) * 0.045;
         lean = 0.06;
         break;
+      case Anim.Wade:
+        legSwing = Math.sin(phase) * 0.42;
+        armL = -Math.sin(phase) * 0.28;
+        armR = Math.sin(phase) * 0.28;
+        bob = Math.abs(Math.cos(phase)) * 0.065;
+        lean = 0.1;
+        break;
+      case Anim.Swim: {
+        const stroke = Math.sin(t * 5.2);
+        legSwing = stroke * 0.28;
+        armL = -1.1 + stroke * 0.7;
+        armR = -1.1 - stroke * 0.7;
+        bob = Math.sin(t * 2.2) * 0.04;
+        lean = 0.48;
+        headPitch = -0.18;
+        break;
+      }
+      case Anim.Ride:
+        crouch = 0.34;
+        legSwing = 0.18;
+        armL = -0.45;
+        armR = -0.45;
+        lean = 0.08;
+        break;
+      case Anim.Row: {
+        const pull = Math.sin(t * 4.6);
+        crouch = 0.34;
+        legSwing = 0.14;
+        armL = -1.15 + pull * 0.55;
+        armR = -1.15 - pull * 0.55;
+        lean = 0.16 + pull * 0.04;
+        headPitch = 0.08;
+        break;
+      }
       case Anim.Till:
         armR = -2.0 + work * 1.4;
         armL = -0.9 + work * 0.5;
@@ -565,6 +607,56 @@ export function buildBodies(
         bob = breathe * 0.008;
         headYaw = Math.sin(t * 0.37) * 0.42 * Math.max(0, Math.sin(t * 0.13));
         headPitch = Math.sin(t * 0.23) * 0.07;
+        // Idle curiosity is purely visual: look toward the nearest nearby villager or animal
+        // without touching sim coordinates, jobs, needs, or determinism.
+        let tx = 0, tz = 0, best = 64, nearVillager = false;
+        for (const b of agents) {
+          if (b.id === a.id) continue;
+          const dx = b.x - a.x, dz = b.z - a.z, d = dx * dx + dz * dz;
+          if (d < best) best = d, tx = dx, tz = dz, nearVillager = d < 25;
+        }
+        for (const b of animals) {
+          const dx = b.x - a.x, dz = b.z - a.z, d = dx * dx + dz * dz;
+          if (d < best) best = d, tx = dx, tz = dz;
+        }
+        if (best < 64) {
+          let turn = Math.atan2(tx, tz) - a.yaw;
+          while (turn > Math.PI) turn -= Math.PI * 2;
+          while (turn < -Math.PI) turn += Math.PI * 2;
+          headYaw = Math.max(-0.78, Math.min(0.78, turn));
+          headPitch = Math.max(headPitch, -0.08);
+        }
+        if (nearVillager) {
+          // A warm little wave, phase-offset per villager and naturally throttled to a few
+          // seconds in every fifteen while a friend stays nearby.
+          const cycle = (time / 15 + a.id * 0.173) % 1;
+          if (cycle < 0.16) {
+            armR = -2.15 + Math.sin(time * 8) * 0.35;
+            headYaw *= 0.55;
+          }
+        }
+        if (rain > 0.25) {
+          const cycle = (time / 11 + a.id * 0.311) % 1;
+          if (cycle < 0.2) {
+            headPitch = -0.36;
+            headYaw = Math.sin(time * 7.2) * 0.12;
+          } else if (cycle < 0.27) {
+            headYaw = Math.sin(time * 18) * 0.16;
+          }
+        }
+        if (timeOfDay < 0.24 || timeOfDay > 0.78) {
+          // Cold hands drift toward a nearby flame at night. This affects only the pose matrices.
+          for (let i = 0; i < fires.length; i += FIRE_STRIDE) {
+            const fx = (fires[i] + fires[i + 1]) / 2 - a.x;
+            const fz = (fires[i + 4] + fires[i + 5]) / 2 - a.z;
+            if (fx * fx + fz * fz < 3.5 * 3.5) {
+              armL = Math.min(armL, -0.82 + Math.sin(t * 1.6) * 0.05);
+              armR = Math.min(armR, -0.86 + Math.cos(t * 1.4) * 0.05);
+              headPitch = Math.max(headPitch, 0.03);
+              break;
+            }
+          }
+        }
       }
     }
 
@@ -652,8 +744,20 @@ export function buildBodies(
       translate(head, 0, hover, 0);
       rotateZ(head, swayZ);
     }
-    rotateY(head, headYaw - torsoTwist * 0.65);
-    rotateX(head, headPitch - (walking ? lean * 0.5 : 0));
+    const targetYaw = headYaw - torsoTwist * 0.65;
+    const targetPitch = headPitch - (walking ? lean * 0.5 : 0);
+    const hs = (a.id % 128) * 4;
+    const last = HEAD_SPRING[hs + 3];
+    const dt = last ? Math.max(0, Math.min(0.06, time - last)) : 0;
+    if (!last) HEAD_SPRING[hs] = targetYaw, HEAD_SPRING[hs + 2] = targetPitch;
+    HEAD_SPRING[hs + 1] += (targetYaw - HEAD_SPRING[hs]) * 34 * dt;
+    HEAD_SPRING[hs + 1] *= Math.max(0, 1 - 10 * dt);
+    HEAD_SPRING[hs] += HEAD_SPRING[hs + 1] * dt;
+    // Pitch shares the yaw velocity's spring scale in a cheaper critically damped chase.
+    HEAD_SPRING[hs + 2] += (targetPitch - HEAD_SPRING[hs + 2]) * Math.min(1, 13 * dt);
+    HEAD_SPRING[hs + 3] = time;
+    rotateY(head, HEAD_SPRING[hs]);
+    rotateX(head, HEAD_SPRING[hs + 2]);
     add(pieces.head.id, head);
 
     if (rig.floatsee && decals) {

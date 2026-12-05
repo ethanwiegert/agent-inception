@@ -143,6 +143,7 @@ const EDGE = 0.2;
 
 export class Objects {
   readonly list: WorldObject[] = [];
+  private readonly byId = new Map<number, WorldObject>();
   /** Bumps when Objects are added or removed (the page gets the list again). */
   version = 0;
   private boxes = new Map<number, Box[]>();
@@ -159,7 +160,7 @@ export class Objects {
   constructor(readonly world: World, public catalog: Catalog) {}
 
   get(id: number): WorldObject | undefined {
-    return this.list.find((o) => o.id === id);
+    return this.byId.get(id);
   }
 
   /** The Object covering tile (x, z) (the highest one, if several are stacked), if any. */
@@ -305,6 +306,7 @@ export class Objects {
 
   add(o: WorldObject) {
     this.list.push(o);
+    this.byId.set(o.id, o);
     this.raster(o);
     this.version++;
   }
@@ -313,6 +315,7 @@ export class Objects {
     const i = this.list.indexOf(o);
     if (i < 0) return;
     this.list.splice(i, 1);
+    this.byId.delete(o.id);
     this.clear(o);
     this.version++;
   }
@@ -321,6 +324,7 @@ export class Objects {
   reset(list: WorldObject[]) {
     for (const o of [...this.list]) this.clear(o);
     this.list.length = 0;
+    this.byId.clear();
     for (const o of list) {
       const copy = { ...o };
       if (o.pieces) copy.pieces = structuredClone(o.pieces);
@@ -336,6 +340,7 @@ export class Objects {
         Object.assign(copy, pose, { vel: [0, 0, 0], spin: [0, 0, 0], asleep: false });
       }
       this.list.push(copy);
+      this.byId.set(copy.id, copy);
       this.raster(copy);
     }
     this.version++;

@@ -8,6 +8,7 @@ import {
   type AgentProfile,
   ANIMAL_READY,
   ANIMAL_STRIDE,
+  ANIMAL_YOUNG,
   BODY_STRIDE,
   type CatalogDelta,
   CROP_STRIDE,
@@ -65,7 +66,7 @@ scope.onmessage = (e: MessageEvent<ToWorker>) => {
 async function handle(msg: ToWorker) {
   switch (msg.type) {
     case "init": {
-      const { notice } = await open(msg.slot, msg.seed);
+      const { notice } = await open(msg.slot, msg.seed, msg.size);
       const s = sim!;
       const away = s.tick ? Math.min(MAX_CATCH_UP, ((Date.now() - savedAt) / 1000) * TICK_HZ) : 0;
       s.tick += Math.floor(away); // crops grow from the clock, so idle time is just elapsed ticks
@@ -93,7 +94,7 @@ async function handle(msg: ToWorker) {
       sim?.village.setLife(msg.on);
       break;
     case "weather":
-      sim?.setWeather(msg.clouds);
+      sim?.setWeather(msg.clouds, msg.preset ?? null);
       break;
     case "wish":
       if (!sim) break;
@@ -181,7 +182,8 @@ function send() {
 
   const animals = new Float32Array(s.animals.length * ANIMAL_STRIDE);
   s.animals.forEach((a, i) => {
-    const flags = s.tick >= a.readyAt ? ANIMAL_READY : 0;
+    const flags = (s.tick >= a.readyAt && !a.young ? ANIMAL_READY : 0) |
+      (a.young ? ANIMAL_YOUNG : 0);
     animals.set(
       [a.id, a.species, a.x, a.y, a.z, a.yaw, a.anim, a.stride, flags],
       i * ANIMAL_STRIDE,
@@ -274,6 +276,16 @@ function send() {
     timeOfDay: s.timeOfDay(),
     speed,
     clouds: s.clouds(),
+    weather2: (() => {
+      const w = s.weather();
+      return [w.rain, w.wetness, w.windAngle, w.windSpeed, w.mist] as [
+        number,
+        number,
+        number,
+        number,
+        number,
+      ];
+    })(),
     heldClouds: s.spectatorClouds,
     board: s.board.version !== sentBoard
       ? (sentBoard = s.board.version, structuredClone(s.board.wishes))
@@ -316,7 +328,7 @@ let savedAt = 0;
  * Open world slot `want`, or with a seed that isn't its world, a new world in a free slot. A save
  * this version can't read is left alone: the world runs without saving and the notice says why.
  */
-async function open(want: number, seed?: number): Promise<{ notice?: string }> {
+async function open(want: number, seed?: number, size?: number): Promise<{ notice?: string }> {
   slot = Number.isInteger(want) && want >= 0 && want < SLOTS ? want : 0;
   readOnly = false;
   savedAt = Date.now();
@@ -331,11 +343,11 @@ async function open(want: number, seed?: number): Promise<{ notice?: string }> {
       };
     }
     slot = free;
-    sim = new Sim(seed);
+    sim = new Sim(seed, size === 256 ? { sizeX: 256, sizeZ: 256 } : {});
     return {};
   }
   if (!raw) {
-    sim = new Sim(seed ?? SEED);
+    sim = new Sim(seed ?? SEED, size === 256 ? { sizeX: 256, sizeZ: 256 } : {});
     return {};
   }
   return load(raw);

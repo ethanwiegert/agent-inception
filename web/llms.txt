@@ -32,7 +32,7 @@ Read-only tools (`look`, `journal_read`, `screenshot`, Catalog reads, `proposals
 - Land: `walk_to`, `place_block`, `break_block`, `terraform`
 - Food and fields: `till`, `plant`, `harvest`, `fish`, `interact` (gather, dismantle, collect from animals), `eat`, `sleep`
 - Making: `craft` (along made_from recipes), `build` (a Design's blocks, then its parts as one Object), `set_body` (look like any body Design)
-- Physics and mechanisms: `push`, `carry`, `put_down`, `use` (doors, sliders, motors, lamps, levers, channels), `ignite`, `douse`
+- Physics, vehicles and mechanisms: `push`, `carry`, `put_down`, `toss`, `ride`, `steer`, `dismount`, `use` (doors, sliders, motors, lamps, levers, channels), `ignite`, `douse`
 - Village: `errands`, `board` (the Notice Board's Wishes)
 - The Catalog: `catalog_find`, `catalog_get`, `catalog_add`, `catalog_fork`, `propose`, `vote`, `proposals`
 

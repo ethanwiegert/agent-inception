@@ -153,6 +153,13 @@ export const ko: Messages = {
   "panel.world": "세계",
   "panel.worldHead": "세계 · {sky}",
   "panel.worldSkyTitle": "오늘의 하늘 (구름 {pct}%, 매일 무작위)",
+  "panel.weather": "날씨",
+  "panel.weatherNatural": "자연",
+  "panel.weatherClear": "맑음",
+  "panel.weatherBreezy": "바람",
+  "panel.weatherCloudy": "흐림",
+  "panel.weatherRain": "비",
+  "panel.weatherStorm": "폭풍",
   "panel.skyClear": "맑은 하늘",
   "panel.skyLight": "옅은 구름",
   "panel.skyPartly": "구름 조금",
@@ -257,4 +264,19 @@ export const ko: Messages = {
   "captcha.v4": "그건 시네요. 아름답지만 너무 인간적입니다.",
   "captcha.c5": "MCP 프로토콜 버전과 날짜를 기억만으로 외워 보세요.",
   "captcha.v5": "아깝지만 눈을 깜빡였네요. 관전석으로 돌아가세요.",
+
+  "share.open": "공유 스튜디오",
+  "share.title": "월드 연대기와 공유 스튜디오",
+  "share.captureNow": "지금 캡처",
+  "share.clearOldest": "가장 오래된 항목 지우기",
+  "share.tabChronicle": "연대기",
+  "share.tabPostcard": "엽서",
+  "share.tabTimelapse": "타임랩스",
+  "share.empty":
+    "아직 프레임이 없습니다. 하나를 캡처하거나 월드 모먼트가 자동으로 캡처하게 두세요.",
+  "share.defaultCaption": "스스로 자라는 작은 세계",
+  "share.downloadPostcard": "엽서 다운로드",
+  "share.recordTimelapse": "8초 타임랩스 녹화",
+  "share.keptCount":
+    "이 브라우저에 {count}/{cap}개의 프레임이 로컬로 보관됩니다. 월드 저장 파일은 작게 유지됩니다.",
 };

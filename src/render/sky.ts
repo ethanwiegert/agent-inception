@@ -96,6 +96,25 @@ fn disc(dir: vec3f, d: vec3f, r: f32) -> vec4f {
   color += vec3f(0.55, 0.65, 1.0) * frame.moonDir.w * pow(haloDot, 40.0) *
     (0.1 + 0.5 * frame.weather.x) * above;
 
+  // A faint post-rain rainbow opposite the sun. It is a physical angular band around the
+  // antisolar point, kept translucent and behind the cloud layer so it stays painterly.
+  if (frame.weather2.y > 0.3 && frame.weather2.x < 0.15 && frame.sunPos.w > 0.3 && dir.y > 0.0) {
+    let anti = normalize(-frame.sunPos.xyz);
+    let ang = acos(clamp(dot(dir, anti), -1.0, 1.0));
+    let band = smoothstep(0.705, 0.728, ang) * (1.0 - smoothstep(0.77, 0.795, ang));
+    if (band > 0.001) {
+      let x = clamp((ang - 0.705) / 0.09, 0.0, 1.0);
+      let spectral = clamp(vec3f(
+        1.35 - abs(x - 0.12) * 4.2,
+        1.15 - abs(x - 0.48) * 3.4,
+        1.25 - abs(x - 0.84) * 3.8,
+      ), vec3f(0.0), vec3f(1.0));
+      let strength = smoothstep(0.3, 0.72, frame.weather2.y) * smoothstep(0.15, 0.05, frame.weather2.x) *
+        smoothstep(0.0, 0.16, dir.y) * 0.16;
+      color += spectral * band * strength;
+    }
+  }
+
   // A drifting cloud layer, the same one that casts shadows on the ground.
   if (dir.y > 0.01) {
     // Overhead this is the flat layer whose shadows fall on the ground; toward the horizon it

@@ -24,7 +24,7 @@ const SAFE_SVG = "data:image/svg+xml;base64," +
   );
 
 Deno.test("Floatsee join customizes head shape, colors, expressions, and front/back graphic tees", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   const pixelArt = {
     palette: { g: "#4aa64c", y: "#ffd659" },
     pixels: [
@@ -73,7 +73,7 @@ Deno.test("Floatsee join customizes head shape, colors, expressions, and front/b
 });
 
 Deno.test("Floatsee image validation rejects external URLs, scripts, and corrupt payloads", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   const bad = (args: Record<string, unknown>, needle: string) => {
     const r = run(sim, "bad", "join", { name: "Naughty", ...args });
     assert(r.isError, `expected error for ${JSON.stringify(args)}`);
@@ -112,7 +112,7 @@ Deno.test("Floatsee image validation rejects external URLs, scripts, and corrupt
 });
 
 Deno.test("customize, emote, say expression, and automatic mood reactions work", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   assert(!run(sim, "s1", "join", { name: "Teacup" }).isError);
   const a = sim.agents[0];
   assertEquals(sim.effectiveExpression(a), "happy");
@@ -153,7 +153,7 @@ Deno.test("customize, emote, say expression, and automatic mood reactions work",
 });
 
 Deno.test("save v3 migrates cleanly to v4 with default Floatsee appearance, and v4 round-trips", () => {
-  const sim = new Sim(11);
+  const sim = new Sim(11, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   assert(
     !run(sim, "s1", "join", {
       name: "Cloudy",
@@ -189,7 +189,7 @@ Deno.test("save v3 migrates cleanly to v4 with default Floatsee appearance, and 
 });
 
 Deno.test("bunnies spawn in herds and turnip seeds grow into harvestable turnip crops", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   assert(sim.animals.some((a) => a.species === 4), "bunnies spawn in new worlds");
   assert(!run(sim, "s1", "join", { name: "Gardener" }).isError);
   const a = sim.agents[0];
@@ -207,8 +207,8 @@ Deno.test("bunnies spawn in herds and turnip seeds grow into harvestable turnip 
 });
 
 Deno.test("weather varies randomly per game day and stays steady within a day", () => {
-  const sim = new Sim(77);
-  const sim2 = new Sim(77);
+  const sim = new Sim(77, { sizeX: 256, sizeZ: 256, genVersion: 1 });
+  const sim2 = new Sim(77, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   const perDay = sim.ticksPerDay;
   // Midday and late afternoon on day 1 share the same daily weather.
   sim.tick = Math.round(perDay * 0.3);

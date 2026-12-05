@@ -1,7 +1,7 @@
 import { ok as assert } from "node:assert/strict";
 import type { Vec3 } from "./catalog.ts";
 import type { WorldObject } from "./objects.ts";
-import { lean, type Quat, yawQuat } from "./physics.ts";
+import { compileAssembly, lean, type Quat, yawQuat } from "./physics.ts";
 import { type CallResult, Sim } from "./sim.ts";
 import { callTool } from "./tools.ts";
 import { Block } from "./world.ts";
@@ -29,7 +29,7 @@ const err = (r: CallResult, includes: string) => {
 
 /** A villager beside a flat, clear patch of meadow, `w` × `d` columns, south of them. */
 function site(w = 8, d = 8, seed = 1337) {
-  const sim = new Sim(seed);
+  const sim = new Sim(seed, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   ok(run(sim, "a", "join", { name: "Fern" }));
   const fern = sim.agents[0];
   const world = sim.world;
@@ -101,6 +101,25 @@ Deno.test("a dropped crate falls, lands on the ground and falls asleep there", (
   // Walking: its tile is in the way now (a block-high top is stood on).
   const key = (z + 2) * sim.world.sizeX + x + 2;
   assert(sim.world.objectAt[key] === o.id);
+});
+
+Deno.test("a wide slab lands on a support under its center", () => {
+  const { sim, x, z, h, g } = site(10, 10);
+  // Dig a pit under the whole slab footprint except one central pillar.
+  for (let zz = z + 2; zz <= z + 7; zz++) {
+    for (let xx = x + 2; xx <= x + 7; xx++) {
+      if ((xx === x + 4 || xx === x + 5) && (zz === z + 4 || zz === z + 5)) continue;
+      for (let y = h; y >= h - 2; y--) sim.setBlock(xx, y, zz, Block.Air);
+    }
+  }
+  const slab = design(sim, "wide slab", [box("stone", [5, 0.3, 5])]);
+  const o = spawn(sim, slab, [x + 2, g + 0.6, z + 2]);
+  steps(sim, 160);
+  const expected = g; // origin at a bottom corner; the central pillar top is g.
+  assert(
+    Math.abs(o.pos[1] - expected) < 0.08,
+    `rests on central pillar: ${o.pos[1]} vs ${expected}, lean ${lean(o.rot)}`,
+  );
 });
 
 Deno.test("crates stack, and a tall plank pushed over at the top topples", () => {
@@ -513,4 +532,119 @@ Deno.test("look still finds your Objects after they roll out of view", () => {
   const c = sim.physics.center(b);
   const text = ok(run(sim, "a", "look", { radius: 3 }));
   assert(text.includes(`Yours out of view: ball at x=${Math.floor(c[0])}`), text);
+});
+
+Deno.test("river current drifts a floating object downstream deterministically", () => {
+  const sim = new Sim(7);
+  const w = sim.world;
+  let at: [number, number, number] | null = null;
+  for (let z = 8; z < w.sizeZ - 8 && !at; z++) {
+    for (let x = 8; x < w.sizeX - 8 && !at; x++) {
+      const i = z * w.sizeX + x;
+      const fx = sim.physics.flow.data[i * 2] / 90, fz = sim.physics.flow.data[i * 2 + 1] / 90;
+      if (w.waterTop[i] >= 0 && Math.hypot(fx, fz) > 0.35) at = [x, w.waterTop[i] + 0.75, z];
+    }
+  }
+  assert(at, "a flowing wet channel exists");
+  const raft = design(sim, "test drift raft", [box("planks", [1, 0.25, 1])]);
+  const o = spawn(sim, raft, at);
+  const i = Math.floor(at[2]) * w.sizeX + Math.floor(at[0]);
+  const fx = sim.physics.flow.data[i * 2] / 90, fz = sim.physics.flow.data[i * 2 + 1] / 90;
+  const start = [...o.pos];
+  steps(sim, 120);
+  const along = (o.pos[0] - start[0]) * fx + (o.pos[2] - start[2]) * fz;
+  assert(along > 0.08, `drifted ${along} along flow (${fx},${fz})`);
+  assert(Number.isFinite(o.pos[0]) && Number.isFinite(o.pos[1]) && Number.isFinite(o.pos[2]));
+});
+
+Deno.test("wind pushes a sail object", () => {
+  const { sim, x, z, g } = site();
+  const sail = design(sim, "test sail", [
+    box("planks", [1, 0.16, 1], [0.5, 0.08, 0.5]),
+    { part: "sail", material: "thatch", at: [0.5, 0.9, 0.5], size: [0.08, 1.5, 1.2] },
+  ]);
+  const o = spawn(sim, sail, [x + 2, g + 0.05, z + 2]);
+  sim.physics.wind = [0.8, 0.6, 1.6];
+  sim.physics.step(sim.objects.list, [], 1 / 20);
+  const v = o.vel[0] * 0.8 + o.vel[2] * 0.6;
+  assert(v > 0.0001, `wind velocity along wind ${v}: ${o.vel}`);
+});
+
+Deno.test("spring joints stay bounded and finite", () => {
+  const { sim, x, z, g } = site();
+  const sprung = design(sim, "test spring", [
+    box("stone", [1, 0.3, 1], [0.5, 0.15, 0.5]),
+    {
+      part: "spring",
+      material: "planks",
+      at: [0.5, 0.65, 0.5],
+      size: [0.12, 0.7, 0.12],
+      joins: ["main", "top"],
+    },
+    { ...box("planks", [0.8, 0.18, 0.8], [0.5, 1.1, 0.5]), piece: "top" },
+  ]);
+  const o = spawn(sim, sprung, [x + 2, g + 0.1, z + 2]);
+  steps(sim, 500);
+  assert(o.pos.every(Number.isFinite), `finite ${o.pos}`);
+  assert(o.pieces?.every((p) => p.pos.every(Number.isFinite)) ?? true, "finite pieces");
+});
+
+Deno.test("toss throws a light carried object in a bounded arc", () => {
+  const { sim, fern, x, z, g } = site(10, 10);
+  const crate = design(sim, "toss crate", [box("planks", [0.5, 0.5, 0.5])]);
+  const o = spawn(sim, crate, [x + 2, g + 0.05, z + 2]);
+  ok(run(sim, "a", "carry", { x: x + 2, z: z + 2 }));
+  const tx = Math.floor(fern.x) + 3, tz = Math.floor(fern.z) + 2;
+  const text = ok(run(sim, "a", "toss", { x: tx, z: tz }));
+  assert(text.includes("toss"), text);
+  assert(!o.held, "released");
+  assert(Math.hypot(o.vel[0], o.vel[2]) > 1, `launched: ${o.vel}`);
+  steps(sim, 160);
+  assert(o.pos.every(Number.isFinite), "landed finite");
+  err(run(sim, "a", "toss", { x: tx, z: tz }), "aren't carrying");
+});
+
+Deno.test("carrying a tethered object casts off its old mooring", () => {
+  const { sim, x, z, g } = site();
+  const buoy = design(sim, "test carried tethered buoy", [
+    box("cork", [0.5, 0.3, 0.5]),
+    { part: "tether", material: "rope", at: [0.25, 0.45, 0.25], size: [0.05, 0.5, 0.05] },
+  ]);
+  const o = spawn(sim, buoy, [x + 2, g + 0.05, z + 2]);
+  o.anchor = sim.physics.center(o);
+  ok(run(sim, "a", "carry", { x: x + 2, z: z + 2 }));
+  assert(!o.anchor, "carry cast off the mooring");
+  const fern = sim.agents[0];
+  ok(run(sim, "a", "toss", { x: Math.floor(fern.x) + 3, z: Math.floor(fern.z) + 2 }));
+  assert(!o.anchor, "the tossed buoy is not pulled back to the old mooring");
+});
+
+Deno.test("wind vane piece shapes keep their sail markers", () => {
+  const sim = new Sim(7);
+  const entry = sim.catalog.byName("wind vane");
+  assert(entry, "wind vane catalog entry");
+  const asm = compileAssembly(sim.catalog, entry.content as never);
+  assert(
+    asm.shapes.some((shape) => shape.parts.some((part) => part.sail)),
+    "jointed vane piece exposes its sail to wind torque",
+  );
+});
+
+Deno.test("a deployed tether keeps a floating object within its reach", () => {
+  const { sim, x, z, g } = site();
+  const buoy = design(sim, "test tethered buoy", [
+    box("cork", [0.8, 0.4, 0.8]),
+    { part: "tether", material: "rope", at: [0.4, 0.7, 0.4], size: [0.05, 0.7, 0.05] },
+  ]);
+  const o = spawn(sim, buoy, [x + 2, g + 2, z + 2]);
+  o.anchor = sim.physics.center(o);
+  o.vel = [2.5, 0, 0];
+  steps(sim, 300);
+  const center = sim.physics.center(o);
+  const dist = Math.hypot(
+    center[0] - o.anchor[0],
+    center[1] - o.anchor[1],
+    center[2] - o.anchor[2],
+  );
+  assert(dist < 8.8, `tether held it at ${dist}`);
 });

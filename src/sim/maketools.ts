@@ -115,16 +115,20 @@ export const MAKE_HANDLERS: Record<string, Handler> = {
       if (bench && bench.d > BENCH_REACH) yield* reach(sim, agent, bench.x, bench.z);
       let made = 0, used = 0;
       for (let i = 0; i < times; i++) {
-        if ((agent.inventory[recipe.input] ?? 0) < 1) break;
+        if (!hasIngredients(agent, recipe)) break;
         yield* work(agent, Anim.Build, CRAFT_TICKS);
-        if ((agent.inventory[recipe.input] ?? 0) < 1) break;
+        if (!hasIngredients(agent, recipe)) break;
         agent.inventory[recipe.input]--;
+        for (const extra of recipe.extras) agent.inventory[extra.material] -= extra.count;
         give(agent, recipe.output, recipe.count);
         used++, made += recipe.count;
         const fx = Math.floor(agent.x), fz = Math.floor(agent.z);
         sim.fire("crafted", agent, fx, sim.world.heightAt(fx, fz), fz, recipe.output);
       }
-      const short = used < times ? ` You ran out of ${recipe.input} after ${used}.` : "";
+      const inputs = [recipe.input, ...recipe.extras.map((x) => `${x.count} ${x.material}`)].join(
+        " + ",
+      );
+      const short = used < times ? ` You ran out of ${inputs} after ${used}.` : "";
       const at = bench ? ` at the ${sim.catalog.get(bench.o.design)?.name ?? "workbench"}` : "";
       const others = recipe.others.length
         ? ` (It's also made from ${recipe.others.join(" or ")}: pass from to choose.)`
@@ -288,6 +292,12 @@ export const MAKE_HANDLERS: Record<string, Handler> = {
           skipped.push(`the ${def.name} gives nothing now (no drops Relation)`);
           continue;
         }
+        if (a.young) {
+          skipped.push(
+            `the young ${def.name} at (${Math.floor(a.x)},${Math.floor(a.z)}) gives nothing yet`,
+          );
+          continue;
+        }
         if (sim.tick < a.readyAt) {
           const mins = Math.ceil(((a.readyAt - sim.tick) / sim.ticksPerDay) * 24 * 60);
           skipped.push(
@@ -412,9 +422,15 @@ function* approach(sim: Sim, agent: Agent, a: Animal): Generator<void, boolean> 
 interface Recipe {
   output: string;
   input: string;
+  extras: { material: string; count: number }[];
   count: number;
   /** Other ingredients it can be made from, when no `from` chose. */
   others: string[];
+}
+
+function hasIngredients(agent: Agent, recipe: Recipe): boolean {
+  if ((agent.inventory[recipe.input] ?? 0) < 1) return false;
+  return recipe.extras.every((x) => (agent.inventory[x.material] ?? 0) >= x.count);
 }
 
 /**
@@ -457,10 +473,9 @@ function pickRecipe(sim: Sim, agent: Agent, item: unknown, from: unknown): Recip
       }.`,
     );
   }
-  if (!agent.inventory[pick.input]) {
-    throw new Error(
-      `You need ${pick.input} to craft ${output.name} (${pick.count} from each).${hint}`,
-    );
+  if (!hasIngredients(agent, pick)) {
+    const inputs = [pick.input, ...pick.extras.map((x) => `${x.count} ${x.material}`)].join(" + ");
+    throw new Error(`You need ${inputs} to craft ${output.name} (${pick.count} from each).${hint}`);
   }
   const others = fromName ? [] : recipes.filter((r) => r !== pick).map((r) => r.input);
   return { ...pick, output: output.name, others };
@@ -472,7 +487,15 @@ function recipesFor(sim: Sim, e: Entry): Recipe[] {
   const out: Recipe[] = [];
   for (const { entry, rel } of c.links(e.id, "made_from")) {
     const input = c.current(entry);
-    if (input) out.push({ output: e.name, input: input.name, count: rel.count, others: [] });
+    if (input) {
+      out.push({
+        output: e.name,
+        input: input.name,
+        count: rel.count,
+        extras: rel.ingredients ?? [],
+        others: [],
+      });
+    }
   }
   return out;
 }

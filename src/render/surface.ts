@@ -1,5 +1,37 @@
 import { Block, CHUNK, World } from "../sim/world.ts";
 
+/** A rectangle of texel columns that changed since the last takeDirtyRects() call. */
+export interface DirtyRect {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+}
+
+/** Recompute the surface texels of the columns in [x0,x1) x [z0,z1) from the world. */
+export function fillSurfaceTexels(
+  world: World,
+  texels: Uint16Array,
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number,
+) {
+  for (let z = z0; z < z1; z++) {
+    for (let x = x0; x < x1; x++) {
+      const c = z * world.sizeX + x, h = world.top[c], t = c * 4;
+      texels[t] = Math.max(h, 0);
+      texels[t + 1] = h >= 0 ? world.get(x, h, z) : 0;
+      let edges = 0;
+      for (let k = 0; k < 8; k++) {
+        if (grassy(world, x + NEIGHBOURS[k * 2], z + NEIGHBOURS[k * 2 + 1], h)) edges |= 1 << k;
+      }
+      texels[t + 2] = world.slopeMask(x, z) | (edges << 4);
+      texels[t + 3] = world.waterTop[c] + 1;
+    }
+  }
+}
+
 /**
  * One rgba16uint texel per column, shared by every GPU-generated layer (grass,
  * water, terrain blending):
@@ -17,6 +49,14 @@ export class SurfaceTexture {
   /** Bumps whenever any texel changes, so layers built from the texels know to rebuild. */
   version = 0;
   private versions: Uint32Array;
+  private dirty: DirtyRect[] = [];
+
+  /** The column rects rewritten since the last call. */
+  takeDirtyRects(): DirtyRect[] {
+    const d = this.dirty;
+    this.dirty = [];
+    return d;
+  }
 
   constructor(private device: GPUDevice, private world: World) {
     this.texture = device.createTexture({
@@ -39,19 +79,8 @@ export class SurfaceTexture {
       const cx = (i % world.chunksX) * CHUNK, cz = Math.floor(i / world.chunksX) * CHUNK;
       const x0 = Math.max(0, cx - 1), z0 = Math.max(0, cz - 1);
       const x1 = Math.min(world.sizeX, cx + CHUNK + 1), z1 = Math.min(world.sizeZ, cz + CHUNK + 1);
-      for (let z = z0; z < z1; z++) {
-        for (let x = x0; x < x1; x++) {
-          const c = z * world.sizeX + x, h = world.top[c], t = c * 4;
-          this.texels[t] = Math.max(h, 0);
-          this.texels[t + 1] = h >= 0 ? world.get(x, h, z) : 0;
-          let edges = 0;
-          for (let k = 0; k < 8; k++) {
-            if (grassy(world, x + NEIGHBOURS[k * 2], z + NEIGHBOURS[k * 2 + 1], h)) edges |= 1 << k;
-          }
-          this.texels[t + 2] = world.slopeMask(x, z) | (edges << 4);
-          this.texels[t + 3] = world.waterTop[c] + 1;
-        }
-      }
+      fillSurfaceTexels(world, this.texels, x0, z0, x1, z1);
+      this.dirty.push({ x0, z0, x1, z1 });
       this.device.queue.writeTexture(
         { texture: this.texture, origin: [x0, z0] },
         this.texels,

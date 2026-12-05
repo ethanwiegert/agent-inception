@@ -19,9 +19,18 @@ import { type School, schoolFits, spawnSchools, stepSchools } from "./fish.ts";
 import { daylight, LightField, lightSources } from "./light.ts";
 import { Objects, type WorldObject } from "./objects.ts";
 import { levelAt, standY, step as stepTo } from "./path.ts";
-import { foldPieces, type Mover, Physics, quatMul, yawQuat as yawQuatOf } from "./physics.ts";
+import {
+  foldPieces,
+  type Mover,
+  Physics,
+  quatMatrix,
+  quatMul,
+  yawQuat as yawQuatOf,
+} from "./physics.ts";
 import { type PropDiff, Props } from "./props.ts";
 import { hash2, Rng } from "./rng.ts";
+import { addMoment, type WorldMoment } from "./moments.ts";
+import { describeWeather, weatherAt, type WeatherState } from "./weather.ts";
 import { type RuleCtx, type RuleEvent, Rules, type RuleStat } from "./rules.ts";
 import { Signals } from "./signals.ts";
 import { TICK_HZ, TICKS_PER_DAY } from "./time.ts";
@@ -52,6 +61,10 @@ export const Anim = {
   /** Asleep, lying down. */
   Sleep: 8,
   Eat: 9,
+  Wade: 10,
+  Swim: 11,
+  Ride: 12,
+  Row: 13,
 } as const;
 
 /** A blow this fast (blocks/s) with this much momentum (tonne · blocks/s) knocks a villager over. */
@@ -128,6 +141,8 @@ export interface Agent {
   pace?: number;
   /** Asleep: the bed Object they lie on, or 0 on the ground. Not saved. */
   sleeping?: number;
+  /** The vehicle Object they ride, or undefined on foot. */
+  riding?: number;
   queue: QueuedJob[];
 }
 
@@ -138,11 +153,14 @@ export interface Crop {
   planted: number;
   /** Ticks to ripen, fixed when planted. */
   grow: number;
+  /** Once ripe, a crop stays ripe even if a passing boost later goes away. */
+  ripe?: true;
 }
 
 export type SimEvent =
   | { type: "say"; agent: number; text: string }
   | { type: "joined"; agent: number }
+  | { type: "moment"; kind: string; text: string; x: number; y: number; z: number }
   | { type: "catch"; agent: number; fish: string }
   /** A Rule's `say` effect; agent is 0 for timer Rules. */
   | { type: "rule"; agent: number; rule: string; text: string }
@@ -168,14 +186,19 @@ export interface SaveData {
   /** SAVE_VERSION; older saves are brought forward by `migrateSave` (save.ts) before loading. */
   version: typeof SAVE_VERSION;
   seed: number;
+  /** World dimensions and generator version (save version 5). */
+  sizeX: number;
+  sizeY: number;
+  sizeZ: number;
+  genVersion: number;
   /** The world's name, from its seed at first (save version 3). */
   name: string;
   tick: number;
   dayOffset: number;
   savedAt: number;
   edits: number[];
-  /** [tile key, design, planted, grow] */
-  crops: [number, number, number, number][];
+  /** [tile key, design, planted, grow, scaled progress] */
+  crops: number[][];
   agents: Omit<Agent, "queue" | "anim" | "stride" | "notes" | "pace" | "sleeping">[];
   /** Trees, rocks, flowers etc. that differ from generation. */
   props?: PropDiff;
@@ -198,12 +221,21 @@ export interface SaveData {
   spectatorClouds?: number | null;
   /** MCP session → agent id, so connected agents survive a page reload. */
   sessions: [string, number][];
+  /** Compact story beats, newest last (save version 8). */
+  moments: WorldMoment[];
 }
 
 /**
  * Deterministic world state. Advances only through `step()` and inputs
  * (tool calls, time changes); never reads clocks or Math.random.
  */
+export interface SimWorldOptions {
+  sizeX?: number;
+  sizeY?: number;
+  sizeZ?: number;
+  genVersion?: number;
+}
+
 export class Sim {
   tick = 0;
   /** Shifts the clock so a new world starts in the morning. */
@@ -217,6 +249,8 @@ export class Sim {
   /** Bumps whenever an Object moved (the page gets every pose again). */
   posesVersion = 0;
   animals: Animal[];
+  /** Deterministic story beats, newest last. */
+  moments: WorldMoment[] = [];
   /** Fish schools in rivers and the sea. */
   schools: School[];
   /** Kinds of things that can exist (ADR 0003); the World holds the things that do. */
@@ -236,6 +270,11 @@ export class Sim {
   events: SimEvent[] = [];
   results: CallResult[] = [];
   cropsVersion = 0;
+  /** Last tick's vehicle origin for soft cargo coupling (runtime-only, not save state). */
+  private readonly cargoPose = new WeakMap<WorldObject, [number, number, number]>();
+  private readonly cargoLinks = new WeakMap<WorldObject, Set<WorldObject>>();
+  private seatCacheVersion = -1;
+  private readonly seatCache = new Map<number, boolean>();
   /** An agent-set cloud cover that holds until `until` (a tick), then the weather drifts again. */
   weatherOverride: { clouds: number; until: number } | null = null;
   agentsVersion = 0;
@@ -252,12 +291,29 @@ export class Sim {
   readonly board: Board = new Board(this);
   /** Cloud cover a spectator holds the weather at (it wins over Rules), or null: natural. */
   spectatorClouds: number | null = null;
+  /** Session-only named spectator preset; spectatorClouds remains the saved compatible hold. */
+  spectatorPreset: "natural" | "clear" | "breezy" | "cloudy" | "rain" | "storm" | null = null;
   /** What the world is called in its slot and on exported files. */
   name: string;
 
-  constructor(readonly seed: number) {
+  readonly sizeX: number;
+  readonly sizeY: number;
+  readonly sizeZ: number;
+  readonly genVersion: number;
+
+  constructor(readonly seed: number, options: SimWorldOptions = {}) {
     this.name = worldName(seed);
-    this.world = generateWorld({ seed });
+    this.sizeX = options.sizeX ?? 512;
+    this.sizeY = options.sizeY ?? 64;
+    this.sizeZ = options.sizeZ ?? 512;
+    this.genVersion = options.genVersion ?? 2;
+    this.world = generateWorld({
+      seed,
+      sizeX: this.sizeX,
+      sizeY: this.sizeY,
+      sizeZ: this.sizeZ,
+      genVersion: this.genVersion,
+    });
     this.props = new Props(this.world, seed, this.catalog);
     this.objects = new Objects(this.world, this.catalog);
     this.physics = new Physics(this.world, this.catalog);
@@ -314,13 +370,71 @@ export class Sim {
     return prev + (today - prev) * blend;
   }
 
+  private weatherCache: WeatherState | null = null;
+  private weatherCacheTick = -1;
+
+  /** Full deterministic weather: clouds, rain, wetness, wind and mist. */
+  weather(): WeatherState {
+    if (this.weatherCache && this.weatherCacheTick === this.tick) return this.weatherCache;
+    const cloudAt = (t: number) => {
+      // History before overrides is reconstructed by the same daily bands as clouds(); for short
+      // temporary overrides the held value is close enough and remains deterministic.
+      const saveTick = this.tick;
+      try {
+        this.tick = t;
+        return this.clouds();
+      } finally {
+        this.tick = saveTick;
+      }
+    };
+    const base = weatherAt(this.seed, this.tick, this.clouds(), cloudAt);
+    let w = base;
+    switch (this.spectatorPreset) {
+      case "clear":
+        w = { ...base, rain: 0, wetness: Math.min(base.wetness, 0.15), windSpeed: 0.3, mist: 0 };
+        break;
+      case "breezy":
+        w = { ...base, rain: 0, windSpeed: Math.max(1.25, base.windSpeed), mist: base.mist * 0.4 };
+        break;
+      case "cloudy":
+        w = { ...base, rain: 0, windSpeed: Math.max(0.75, base.windSpeed) };
+        break;
+      case "rain":
+        w = { ...base, rain: Math.max(0.48, base.rain), wetness: Math.max(0.42, base.wetness) };
+        break;
+      case "storm":
+        w = {
+          ...base,
+          rain: Math.max(0.86, base.rain),
+          wetness: Math.max(0.72, base.wetness),
+          windSpeed: Math.max(1.55, base.windSpeed),
+        };
+        break;
+    }
+    this.weatherCache = w;
+    this.weatherCacheTick = this.tick;
+    return w;
+  }
+
+  /** Concise weather words for look. */
+  weatherText(): string {
+    return describeWeather(this.weather());
+  }
+
   /** A spectator holds the sky at `clouds` (0-1), or lets the weather drift again (null). */
-  setWeather(clouds: number | null) {
+  setWeather(
+    clouds: number | null,
+    preset: "natural" | "clear" | "breezy" | "cloudy" | "rain" | "storm" | null = null,
+  ) {
+    const samePreset = this.spectatorPreset === preset;
+    this.spectatorPreset = preset;
     const held = clouds === null || !Number.isFinite(clouds)
       ? null
       : Math.min(1, Math.max(0, clouds));
-    if (held === this.spectatorClouds) return;
+    if (samePreset && held === this.spectatorClouds) return;
     this.spectatorClouds = held;
+    // Presets override rain/wind directly, so even a paused clock must recompute immediately.
+    this.weatherCacheTick = -1;
     this.events.push({
       type: "village",
       agent: 0,
@@ -359,8 +473,29 @@ export class Sim {
     this.physics.wakeNear(this.objects.list, x + 0.5, y + 0.5, z + 0.5, 1.5);
   }
 
-  cropGrowth(crop: Crop): number {
-    return crop.grow ? Math.min(1, (this.tick - crop.planted) / crop.grow) : 1;
+  private cropBoost(key: number): number {
+    let boost = this.weather().rain > 0.2 ? 1.35 : 1;
+    const x = key % this.world.sizeX, z = Math.floor(key / this.world.sizeX);
+    if (
+      this.animals.some((a) =>
+        SPECIES[a.species]?.name === "bee" && a.mode !== AnimalMode.Sleep &&
+        Math.hypot(a.x - x, a.z - z) <= 6
+      )
+    ) boost *= 1.2;
+    return boost;
+  }
+
+  cropGrowth(crop: Crop, key?: number): number {
+    if (!crop.grow || crop.ripe) return 1;
+    const boost = key === undefined ? 1 : this.cropBoost(key);
+    return Math.min(1, ((this.tick - crop.planted) * boost) / crop.grow);
+  }
+
+  /** Latch ripeness once a crop reaches it. Boosts are clock-based, but never taken away. */
+  private stepCrops() {
+    for (const [key, crop] of this.crops) {
+      if (!crop.ripe && this.cropGrowth(crop, key) >= 1) crop.ripe = true;
+    }
   }
 
   addAgent(name: string): Agent {
@@ -390,6 +525,14 @@ export class Sim {
     this.agents.push(agent);
     this.agentsVersion++;
     this.events.push({ type: "joined", agent: agent.id });
+    this.moment(
+      "first_join",
+      agent.x,
+      agent.y,
+      agent.z,
+      [agent.id],
+      `${agent.name} first joined the island`,
+    );
     return agent;
   }
 
@@ -521,6 +664,29 @@ export class Sim {
   }
 
   /** A villager did something Rules can listen for, at block (x, y, z). */
+  /** Record a story beat in the bounded deterministic World Moments timeline. */
+  moment(
+    kind: WorldMoment["kind"],
+    x: number,
+    y: number,
+    z: number,
+    agents: number[],
+    label: string,
+  ) {
+    const m = addMoment(this.moments, {
+      tick: this.tick,
+      day: Math.floor((this.tick + this.dayOffset) / TICKS_PER_DAY) + 1,
+      kind,
+      x: Math.round(x),
+      y: Math.round(y),
+      z: Math.round(z),
+      agents,
+      label,
+    });
+    this.events.push({ type: "moment", kind: m.kind, text: m.label, x: m.x, y: m.y, z: m.z });
+    return m;
+  }
+
   fire(event: RuleEvent, agent: Agent | null, x: number, y: number, z: number, what: string) {
     if (agent) {
       if (event === "harvested" || event === "caught" || event === "built" || event === "ate") {
@@ -546,6 +712,9 @@ export class Sim {
         agent: 0,
         text: `Proposal #${p.id} to ${what} ${p.status} (${p.outcome}).`,
       });
+      if (p.status === "passed") {
+        this.moment("proposal_passed", this.world.sizeX / 2, 0, this.world.sizeZ / 2, [], what);
+      }
     }
   }
 
@@ -559,7 +728,7 @@ export class Sim {
     this.tick++;
     this.rules.beginTick();
     this.stepAnimals();
-    stepSchools(this.schools, this.world, this.rng, this.tick, TICK_HZ);
+    this.stepCrops();
     for (const agent of this.agents) {
       // Bodies follow the ground: slopes while walking, edits while standing still. A sleeper
       // lies where their bed holds them.
@@ -666,6 +835,115 @@ export class Sim {
     return this.objects.list.find((o) => o.held === agent.id);
   }
 
+  /** Put every rider on their vehicle's seat after the vehicle's current pose. */
+  updateRiders() {
+    const R = new Float64Array(9);
+    for (const a of this.agents) {
+      if (!a.riding) continue;
+      const o = this.objects.get(a.riding);
+      if (!o) {
+        delete a.riding;
+        if (a.anim === Anim.Ride || a.anim === Anim.Row) a.anim = Anim.Idle;
+        continue;
+      }
+      const design = this.catalog.get(o.design)?.content as DesignContent | undefined;
+      const seat = design?.parts?.find((p) => p.part === "seat");
+      quatMatrix(o.rot, R);
+      const at = seat?.at ?? [0.5, 0.5, 0.5];
+      a.x = o.pos[0] + R[0] * at[0] + R[1] * at[1] + R[2] * at[2];
+      a.y = o.pos[1] + R[3] * at[0] + R[4] * at[1] + R[5] * at[2] + 0.18;
+      a.z = o.pos[2] + R[6] * at[0] + R[7] * at[1] + R[8] * at[2];
+      a.yaw = Math.atan2(R[2], R[8]);
+    }
+  }
+
+  /** Soft deck constraint: light cargo visibly resting in a seat vehicle moves with the hull. */
+  private updateCargo() {
+    const R = new Float64Array(9);
+    for (const vehicle of this.objects.list) {
+      if (vehicle.held) continue;
+      if (this.seatCacheVersion !== this.catalog.version) {
+        this.seatCache.clear();
+        this.seatCacheVersion = this.catalog.version;
+      }
+      let seat = this.seatCache.get(vehicle.design);
+      if (seat === undefined) {
+        const design = this.catalog.get(vehicle.design)?.content as DesignContent | undefined;
+        seat = !!design?.parts?.some((p) => p.part === "seat");
+        this.seatCache.set(vehicle.design, seat);
+      }
+      if (!seat) continue;
+      const hull = this.physics.shape(vehicle.design);
+      if (!hull || hull.fixed) continue;
+      const remembered = this.cargoLinks.get(vehicle);
+      if (remembered) {
+        for (const cargo of remembered) if (!this.objects.get(cargo.id)) remembered.delete(cargo);
+      }
+      const vc = this.physics.center(vehicle);
+      const lastPose = this.cargoPose.get(vehicle);
+      const moveX = lastPose ? vehicle.pos[0] - lastPose[0] : 0;
+      const moveY = lastPose ? vehicle.pos[1] - lastPose[1] : 0;
+      const moveZ = lastPose ? vehicle.pos[2] - lastPose[2] : 0;
+      this.cargoPose.set(vehicle, [vehicle.pos[0], vehicle.pos[1], vehicle.pos[2]]);
+      quatMatrix(vehicle.rot, R);
+      for (const cargo of this.objects.list) {
+        if (cargo === vehicle || cargo.held) continue;
+        const load = this.physics.shape(cargo.design);
+        if (!load || load.fixed || load.mass > hull.mass * 0.75) continue;
+        const cc = this.physics.center(cargo);
+        const rx = cc[0] - vc[0], ry = cc[1] - vc[1], rz = cc[2] - vc[2];
+        // Transpose(R) × relative center: is the load inside the hull's top footprint?
+        const lx = R[0] * rx + R[3] * ry + R[6] * rz;
+        const ly = R[1] * rx + R[4] * ry + R[7] * rz;
+        const lz = R[2] * rx + R[5] * ry + R[8] * rz;
+        const insetX = hull.box[0] + Math.min(0.35, load.box[0] * 0.4);
+        const insetZ = hull.box[2] + Math.min(0.35, load.box[2] * 0.4);
+        let links = this.cargoLinks.get(vehicle);
+        const linked = links?.has(cargo) ?? false;
+        const deckY = ly >= 0.05 && ly <= Math.min(hull.box[1] + load.box[1] + 0.7, 1.45);
+        const inBed = Math.abs(lx) <= insetX && Math.abs(lz) <= insetZ;
+        if (!linked && (!inBed || !deckY)) continue;
+        // Once a load is aboard, keep hold of it through the edge of the bed long enough for
+        // the recentering below to act; it is released only when it genuinely leaves the deck.
+        if (!linked) {
+          if (!links) this.cargoLinks.set(vehicle, links = new Set());
+          links.add(cargo);
+        } else if (
+          !deckY || Math.abs(lx) > insetX + 0.75 || Math.abs(lz) > insetZ + 0.75
+        ) {
+          links!.delete(cargo);
+          continue;
+        }
+        // Contacts still resolve collision and friction; this only removes the unrealistic
+        // relative sliding a flat deck would otherwise allow during gentle vehicle motion.
+        const grip = 0.72;
+        if (Math.abs(moveX) + Math.abs(moveY) + Math.abs(moveZ) < 1) {
+          cargo.pos[0] += moveX;
+          cargo.pos[1] += moveY;
+          cargo.pos[2] += moveZ;
+        }
+        cargo.vel[0] += (vehicle.vel[0] - cargo.vel[0]) * grip;
+        cargo.vel[2] += (vehicle.vel[2] - cargo.vel[2]) * grip;
+        cargo.vel[1] += (vehicle.vel[1] - cargo.vel[1]) * grip * 0.35;
+        // A velocity match alone lets a bump become permanent drift. Gently recentre cargo
+        // inside the bed, preserving its lateral placement rather than snapping it aboard.
+        const holdX = insetX * 0.68, holdZ = insetZ * 0.68;
+        if (Math.abs(lx) > holdX) {
+          const move = (Math.abs(lx) - holdX) * Math.sign(lx) * 0.22;
+          cargo.pos[0] -= R[0] * move, cargo.pos[1] -= R[3] * move, cargo.pos[2] -= R[6] * move;
+        }
+        if (Math.abs(lz) > holdZ) {
+          const move = (Math.abs(lz) - holdZ) * Math.sign(lz) * 0.22;
+          cargo.pos[0] -= R[2] * move, cargo.pos[1] -= R[5] * move, cargo.pos[2] -= R[8] * move;
+        }
+        if ((Math.abs(vehicle.vel[0]) + Math.abs(vehicle.vel[2])) > 0.05 && cargo.asleep) {
+          cargo.asleep = false;
+          this.physics.wake(cargo);
+        }
+      }
+    }
+  }
+
   /** Hold a carried Object over its villager's head, turning with them. */
   private holdUp(agent: Agent, o: WorldObject) {
     const rot = yawQuatOf(agent.yaw);
@@ -734,18 +1012,25 @@ export class Sim {
     };
     agents.forEach((a, i) => {
       put(i, a.x, a.y, a.z, 0.3, a.anim === Anim.Fall ? 0.7 : 1.75, 4);
-      movers[i].ignore = a.pushing ?? 0;
+      movers[i].ignore = a.pushing ?? a.riding ?? 0;
     });
     animals.forEach((a, i) => {
       put(agents.length + i, a.x, a.y, a.z, 0.35, 1, 4);
       movers[agents.length + i].ignore = 0;
     });
+    this.updateRiders();
     for (const a of agents) {
       const o = this.carried(a);
       if (o) this.holdUp(a, o), this.posesVersion++;
     }
     const physics = this.physics;
+    const weather = this.weather();
+    physics.wind[0] = Math.cos(weather.windAngle);
+    physics.wind[1] = Math.sin(weather.windAngle);
+    physics.wind[2] = weather.windSpeed;
     physics.step(list, movers, 1 / TICK_HZ);
+    this.updateCargo();
+    this.updateRiders();
     if (physics.moved.length) this.posesVersion++;
     for (const o of physics.moved) {
       // Moving bodies re-mark their tiles now and then (spread over ticks), resting ones at once.
@@ -812,6 +1097,7 @@ export class Sim {
     this.agents.forEach((a, i) => {
       const o = f[i] ??= { x: 0, z: 0, moving: false, food: 0 };
       o.x = a.x, o.z = a.z, o.moving = a.anim === Anim.Walk && !a.gentle;
+      o.swimming = a.anim === Anim.Wade || a.anim === Anim.Swim;
       o.food = 0;
       SPECIES.forEach((_, s) => {
         if (this.foodFor(s).some((item) => (a.inventory[item] ?? 0) > 0)) o.food |= 1 << s;
@@ -826,14 +1112,17 @@ export class Sim {
       t < 0.2 || t > 0.86,
       TICK_HZ,
       this.extraAnimalRng,
+      this.weather().rain,
+      this.tick,
     );
+    stepSchools(this.schools, this.world, this.rng, this.tick, TICK_HZ, f);
   }
 
   /** Spread arrivals around the world center on flat grass. */
   private findSpawn(): [number, number] {
     const w = this.world;
     const cx = w.sizeX >> 1, cz = w.sizeZ >> 1;
-    for (let r = 0; r < 64; r++) {
+    for (let r = 0; r < Math.max(64, w.sizeX / 4); r++) {
       for (let tries = 0; tries < 16; tries++) {
         const x = cx + Math.round(this.rng.range(-r, r) + this.agents.length * 3);
         const z = cz + Math.round(this.rng.range(-r, r));
@@ -858,12 +1147,22 @@ export class Sim {
     return {
       version: SAVE_VERSION,
       seed: this.seed,
+      sizeX: this.sizeX,
+      sizeY: this.sizeY,
+      sizeZ: this.sizeZ,
+      genVersion: this.genVersion,
       name: this.name,
       tick: this.tick,
       dayOffset: this.dayOffset,
       savedAt,
       edits: [...this.edits].flat(),
-      crops: [...this.crops].map(([key, c]) => [key, c.design, c.planted, c.grow]),
+      crops: [...this.crops].map(([key, c]) => [
+        key,
+        c.design,
+        c.planted,
+        c.grow,
+        c.ripe ? 1 : 0,
+      ]),
       props: this.props.diff(),
       objects: structuredClone(this.objects.list),
       animals: structuredClone(this.animals),
@@ -875,6 +1174,7 @@ export class Sim {
       village: this.village.save(),
       board: this.board.save(),
       spectatorClouds: this.spectatorClouds,
+      moments: structuredClone(this.moments),
       sessions: [...this.sessions].map(([session, agent]) => [session, agent.id]),
       agents: this.agents.map((
         { queue: _q, anim: _a, stride: _s, notes: _n, pace: _p, sleeping: _z, key: _k, ...rest },
@@ -883,13 +1183,19 @@ export class Sim {
   }
 
   static load(data: SaveData): Sim {
-    const sim = new Sim(data.seed);
+    const sim = new Sim(data.seed, {
+      sizeX: data.sizeX,
+      sizeY: data.sizeY,
+      sizeZ: data.sizeZ,
+      genVersion: data.genVersion,
+    });
     sim.tick = data.tick;
     sim.name = data.name ?? sim.name;
     sim.weatherOverride = data.weatherOverride ?? null;
     if (data.catalog) {
       sim.catalog = Catalog.load(data.catalog);
       sim.catalog.addMissingNature(data.tick);
+      sim.props.retargetCatalog(sim.catalog);
     }
     sim.props.catalog = sim.catalog;
     sim.objects.catalog = sim.catalog;
@@ -910,13 +1216,19 @@ export class Sim {
     sim.village.load(data.village);
     sim.board.load(data.board);
     sim.spectatorClouds = data.spectatorClouds ?? null;
+    sim.moments = structuredClone(data.moments ?? []);
     if (data.animals) sim.animals = structuredClone(data.animals);
     // Saves from before a placement change get fresh schools.
     if (data.schools?.every((f) => schoolFits(sim.world, f))) {
       sim.schools = structuredClone(data.schools);
     }
-    for (const [key, design, planted, grow] of data.crops) {
-      sim.crops.set(key, { design, planted, grow });
+    for (const [key, design, planted, grow, progress] of data.crops) {
+      sim.crops.set(key, {
+        design,
+        planted,
+        grow,
+        ...(progress ? { ripe: true as const } : {}),
+      });
     }
     for (const a of data.agents) {
       const agent = structuredClone(a);

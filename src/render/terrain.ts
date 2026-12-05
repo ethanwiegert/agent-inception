@@ -296,7 +296,11 @@ fn wetnessFrom(world: vec3f, shore: f32) -> f32 {
   let needLight = frame.sunDir.w > 0.001 && (dot(n2, frame.sunDir.xyz) > 0.0 || underWater || (in.face != 2u && natural(block)));
   var light = 0.0;
   if (needLight) { light = keyLight(in.world, n2); }
-  var color = shadeWith(albedo, n2, light, ao, 0.0) +
+  // Sloped top triangles otherwise alternate hard geometric facets in shade. Bias their lighting
+  // normal upward and wrap the sun slightly; the shape still comes from the mesh and shadows.
+  let lightingN = select(n2, normalize(mix(n2, vec3f(0.0, 1.0, 0.0), 0.38)), in.face == 2u && natural(block));
+  let wrap = select(0.0, 0.22, in.face == 2u && natural(block));
+  var color = shadeWith(albedo, lightingN, light, ao, wrap) +
     albedo * (lampLight(in.world, n2) + groundBounce(n2)) * ao +
     selfLit(albedo * fract(info.w) * EMISSIVE * mix(1.0, 1.8, frame.extra.x));
 
@@ -304,7 +308,11 @@ fn wetnessFrom(world: vec3f, shore: f32) -> f32 {
   // surfaces: stone and tiles get a soft sheen, the wet band goes glossy.
   let view = normalize(frame.cameraPos.xyz - in.world);
   var rough = patternRough(pattern);
-  if (in.face == 2u) { rough = mix(rough, 0.2, wet); }
+  // Only the column's top surface is rain-wet: floors inside a roofed build stay dry.
+  let exposedTop = in.face == 2u && in.world.y > f32(s.r) + 0.55;
+  let rainWet = select(0.0, frame.weather2.y, exposedTop);
+  if (rainWet > 0.0) { color *= 1.0 - rainWet * 0.16; }
+  if (in.face == 2u) { rough = mix(rough, 0.2, max(wet, rainWet * 0.8)); }
   let gloss = 1.0 - rough;
   if (gloss > 0.03) {
     let hdir = normalize(view + frame.sunDir.xyz);
@@ -338,6 +346,23 @@ fn wetnessFrom(world: vec3f, shore: f32) -> f32 {
     color *= mix(1.0, 0.86 + 0.14 * bevel + topEdge * 0.08, painterly * 0.85);
   }
 
+  // Thin rain puddles in flat open pockets: a cool sky reflection and a crisp sun glint,
+  // noise-broken so they read as shallow water rather than a second terrain material.
+  if (exposedTop && !underWater && frame.weather2.y > 0.45) {
+    let puddlePatch = smoothstep(0.64, 0.82, valueNoise(in.world.xz * 2.4 + vec2f(4.2, 8.1))) *
+      smoothstep(0.3, 0.68, valueNoise(in.world.xz * 7.5 + vec2f(1.7, 5.3)));
+    let flat = smoothstep(0.82, 0.96, n.y);
+    let puddle = puddlePatch * flat * smoothstep(0.45, 0.78, frame.weather2.y);
+    if (puddle > 0.01) {
+      let r = reflect(-view, n2);
+      let skyRef = skyColor(r) * (0.45 + 0.55 * frame.sunColor.w);
+      color = mix(color, skyRef, puddle * 0.28);
+      let hp = normalize(view + frame.sunDir.xyz);
+      color += frame.sunColor.rgb * frame.sunDir.w * light *
+        pow(max(dot(n2, hp), 0.0), 260.0) * puddle * 1.6;
+    }
+  }
+
   // Under water: light is absorbed with depth (red first) and dances in caustics.
   if (underWater) {
     let t = frame.cameraPos.w;
@@ -362,6 +387,8 @@ const srgbToLinear = (c: number) => Math.pow(c / 255, 2.2);
 
 /** Owns chunk meshes and draws them; remeshes chunks whose world version changed. */
 export class TerrainRenderer {
+  /** Sum of quads over all chunk meshes; kept in step by update(). */
+  totalQuads = 0;
   private chunks: ChunkMesh[];
   private indexBuffer: GPUBuffer | null = null;
   private originBuffer: GPUBuffer;
@@ -384,6 +411,8 @@ export class TerrainRenderer {
       () => ({ buffer: null, quads: 0, version: 0 }),
     );
 
+    this.maxY = new Float32Array(this.chunks.length);
+    this.computeMaxY();
     const origins = new Float32Array(this.chunks.length * 4);
     for (let i = 0; i < this.chunks.length; i++) {
       origins[i * 4] = (i % world.chunksX) * CHUNK;
@@ -479,10 +508,68 @@ export class TerrainRenderer {
     this.device.queue.writeBuffer(this.paletteBuffer, 0, this.palette);
   }
 
-  /** Remesh chunks whose world version moved. Returns how many were rebuilt. */
-  update(): number {
-    let rebuilt = 0;
+  /** Per-chunk top of the highest solid column + 1: a tight AABB for frustum culling. */
+  private maxY = new Float32Array(0);
+
+  private computeMaxY() {
+    const { world } = this;
+    const cx = world.chunksX;
     for (let i = 0; i < this.chunks.length; i++) {
+      const ox = (i % cx) * CHUNK, oz = Math.floor(i / cx) * CHUNK;
+      let max = 0;
+      for (let z = oz; z < Math.min(world.sizeZ, oz + CHUNK); z++) {
+        for (let x = ox; x < Math.min(world.sizeX, ox + CHUNK); x++) {
+          const t = world.top[z * world.sizeX + x];
+          if (t + 1 > max) max = t + 1;
+        }
+      }
+      this.maxY[i] = max;
+    }
+  }
+
+  /** Refresh the tight AABB of one chunk after a remesh. */
+  private computeChunkMaxY(i: number) {
+    const { world } = this;
+    const cx = world.chunksX;
+    const ox = (i % cx) * CHUNK, oz = Math.floor(i / cx) * CHUNK;
+    let max = 0;
+    for (let z = oz; z < Math.min(world.sizeZ, oz + CHUNK); z++) {
+      for (let x = ox; x < Math.min(world.sizeX, ox + CHUNK); x++) {
+        const t = world.top[z * world.sizeX + x];
+        if (t + 1 > max) max = t + 1;
+      }
+    }
+    this.maxY[i] = max;
+  }
+
+  /** Set once the first full pass has built every stale chunk (world load). */
+  private warmedUp = false;
+
+  /**
+   * Remesh chunks whose world version moved. The first call builds everything (world
+   * load); later calls rebuild at most `maxChunks` nearest-to-camera chunks per frame,
+   * so a big terraform never stalls a frame. Returns how many were rebuilt.
+   */
+  update(cameraX = 0, cameraZ = 0, maxChunks = 4, budgetMs = 2): number {
+    let rebuilt = 0;
+    const dirty: number[] = [];
+    for (let i = 0; i < this.chunks.length; i++) {
+      if (this.chunks[i].version !== this.world.chunkVersion[i]) dirty.push(i);
+    }
+    if (this.warmedUp && dirty.length > 1) {
+      const cx = this.world.chunksX;
+      dirty.sort((a, b) => {
+        const ax = (a % cx) * CHUNK + CHUNK / 2 - cameraX,
+          az = Math.floor(a / cx) * CHUNK + CHUNK / 2 - cameraZ;
+        const bx = (b % cx) * CHUNK + CHUNK / 2 - cameraX,
+          bz = Math.floor(b / cx) * CHUNK + CHUNK / 2 - cameraZ;
+        return ax * ax + az * az - (bx * bx + bz * bz);
+      });
+    }
+    const t0 = performance.now();
+    for (const i of dirty) {
+      if (this.warmedUp && rebuilt >= maxChunks) break;
+      if (this.warmedUp && performance.now() - t0 >= budgetMs) break;
       const chunk = this.chunks[i];
       const version = this.world.chunkVersion[i];
       if (chunk.version === version) continue;
@@ -493,6 +580,7 @@ export class TerrainRenderer {
       );
       chunk.buffer?.destroy();
       chunk.buffer = null;
+      this.totalQuads += verts.length / 8 - chunk.quads;
       chunk.quads = verts.length / 8;
       chunk.version = version;
       if (chunk.quads > 0) {
@@ -503,8 +591,10 @@ export class TerrainRenderer {
         this.device.queue.writeBuffer(chunk.buffer, 0, verts);
         this.ensureIndices(chunk.quads);
       }
+      this.computeChunkMaxY(i);
       rebuilt++;
     }
+    if (!this.warmedUp) this.warmedUp = true;
     return rebuilt;
   }
 
@@ -525,12 +615,12 @@ export class TerrainRenderer {
   private drawChunks(pass: GPURenderPassEncoder, planes: Float32Array) {
     if (!this.indexBuffer) return;
     pass.setIndexBuffer(this.indexBuffer, "uint32");
-    const { chunksX } = this.world, h = this.world.sizeY;
+    const { chunksX } = this.world;
     for (let i = 0; i < this.chunks.length; i++) {
       const chunk = this.chunks[i];
       if (!chunk.buffer) continue;
       const x = (i % chunksX) * CHUNK, z = Math.floor(i / chunksX) * CHUNK;
-      if (!aabbVisible(planes, x, 0, z, x + CHUNK, h, z + CHUNK)) continue;
+      if (!aabbVisible(planes, x, 0, z, x + CHUNK, this.maxY[i], z + CHUNK)) continue;
       pass.setVertexBuffer(0, chunk.buffer);
       pass.drawIndexed(chunk.quads * 6, 1, 0, 0, i);
     }

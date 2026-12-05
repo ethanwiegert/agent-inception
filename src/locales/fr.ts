@@ -159,6 +159,13 @@ export const fr: Messages = {
   "panel.world": "monde",
   "panel.worldHead": "monde · {sky}",
   "panel.worldSkyTitle": "ciel du jour ({pct} % de nuages, aléatoire chaque jour)",
+  "panel.weather": "météo",
+  "panel.weatherNatural": "naturelle",
+  "panel.weatherClear": "clair",
+  "panel.weatherBreezy": "venteux",
+  "panel.weatherCloudy": "nuageux",
+  "panel.weatherRain": "pluie",
+  "panel.weatherStorm": "orage",
   "panel.skyClear": "ciel dégagé",
   "panel.skyLight": "nuages légers",
   "panel.skyPartly": "partiellement nuageux",
@@ -265,4 +272,19 @@ export const fr: Messages = {
   "captcha.v4": "C'était un poème. Très joli, mais très humain.",
   "captcha.c5": "Récitez de mémoire la version du protocole MCP, avec la date.",
   "captcha.v5": "Presque, mais vous avez cligné des yeux. Retournez regarder.",
+
+  "share.open": "Studio de partage",
+  "share.title": "Chronique du monde et studio de partage",
+  "share.captureNow": "Capturer maintenant",
+  "share.clearOldest": "Effacer les plus anciennes",
+  "share.tabChronicle": "Chronique",
+  "share.tabPostcard": "Carte postale",
+  "share.tabTimelapse": "Timelapse",
+  "share.empty":
+    "Pas encore d’images. Capturez-en une ou laissez les moments du monde les capturer automatiquement.",
+  "share.defaultCaption": "Un petit monde qui grandit tout seul",
+  "share.downloadPostcard": "Télécharger la carte postale",
+  "share.recordTimelapse": "Enregistrer un timelapse de 8 s",
+  "share.keptCount":
+    "{count}/{cap} images conservées localement dans ce navigateur ; les sauvegardes du monde restent légères.",
 };

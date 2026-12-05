@@ -6,7 +6,9 @@ import {
 import { meshChunk } from "../render/mesher.ts";
 import { findPath, levelAt, standY, step } from "./path.ts";
 import { Block, CHUNK, solid, World } from "./world.ts";
-import { generateWorld, SEA_LEVEL } from "./worldgen.ts";
+import { biomeAt, generateWorld, SEA_LEVEL } from "./worldgen.ts";
+import { generateProps } from "./props.ts";
+import { Catalog } from "./catalog.ts";
 
 Deno.test("worldgen is deterministic per seed", () => {
   const a = generateWorld({ seed: 42, sizeX: 64, sizeZ: 64 });
@@ -25,7 +27,7 @@ Deno.test("the island has land, sea and a consistent height and water map", () =
       assertEquals(solid(w.get(x, h, z)), true);
       if (w.waterTop[i] >= 0) {
         sea++;
-        assertEquals(w.get(x, h + 1, z), Block.Water);
+        assertEquals(w.get(x, h < SEA_LEVEL ? h + 1 : SEA_LEVEL, z), Block.Water);
         assertEquals(w.waterTop[i], SEA_LEVEL);
         assertEquals(w.get(x, h, z) === Block.Grass, false);
       } else {
@@ -36,7 +38,31 @@ Deno.test("the island has land, sea and a consistent height and water map", () =
   }
   // Mostly land in the middle, sea around it.
   assertEquals(land > w.sizeX * w.sizeZ * 0.4 && sea > w.sizeX * w.sizeZ * 0.2, true);
-  assertEquals(w.waterTop[0] >= 0 && w.waterTop[128 * w.sizeX + 128] < 0, true);
+  assertEquals(
+    w.waterTop[0] >= 0 &&
+      w.waterTop[Math.floor(w.sizeZ / 2) * w.sizeX + Math.floor(w.sizeX / 2)] < 0,
+    true,
+  );
+});
+
+Deno.test("v2 worlds are 512², biome-seeded, wet at marsh banks, and dotted with landmarks", () => {
+  const w = generateWorld({ seed: 7 });
+  assertEquals([w.sizeX, w.sizeY, w.sizeZ], [512, 64, 512]);
+  const seen = new Set<string>();
+  for (let z = 8; z < w.sizeZ; z += 8) {
+    for (let x = 8; x < w.sizeX; x += 8) seen.add(biomeAt(x, z, 7, w.sizeX, w.sizeZ));
+  }
+  assertEquals(seen, new Set(["meadow", "birch", "highland", "cove", "marsh"]));
+  let cobble = 0, planks = 0;
+  for (const b of w.blocks) {
+    if (b === Block.Cobble) cobble++;
+    if (b === Block.Planks) planks++;
+  }
+  assert(cobble > 0 && planks > 0, "stone arch/cairn and fishing pier generated");
+  const props = generateProps(w, 7);
+  const catalog = Catalog.create();
+  const names = new Set([...props.values()].map((p) => catalog.get(p.design)?.name));
+  assert(names.has("willow") && names.has("birch") && names.has("pine"));
 });
 
 Deno.test("edits update the height map and bump neighbouring chunk versions", () => {
@@ -58,9 +84,9 @@ Deno.test("a lone block meshes to six quads with full AO", () => {
     assertEquals(verts[i] >>> 24, Block.Dirt);
     assertEquals((verts[i] >>> 22) & 3, 3);
   }
-  // A neighbour on top hides the top face of the lower block and the bottom face of the upper.
+  // A neighbour on top hides the two touching faces; the four walls merge into one quad each.
   w.set(4, 3, 4, Block.Dirt);
-  assertEquals(meshChunk(w, 0, 0).length, 10 * 4 * 2);
+  assertEquals(meshChunk(w, 0, 0).length, 6 * 4 * 2);
 });
 
 Deno.test("a pocket dug deep inside solid ground still meshes its inner walls", () => {

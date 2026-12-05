@@ -105,13 +105,18 @@ export const BUILD_TOOL_DEFS: ToolDef[] = [
       "`block` you name) from your inventory; flatten digs the high columns first, then fills " +
       "the low ones. Grass stays on top. Earthwork is quick, about 3× place_block, and moves " +
       `at most ${LAND_CELLS} blocks a call: call flatten again with the same area and height ` +
-      "to carry on. Trees, rocks, crops and Objects are left alone.",
+      "to carry on. `shape` can be rect, circle or ring: circles and rings fit inside the width/depth. Trees, rocks, crops and Objects are left alone.",
     inputSchema: {
       type: "object",
       properties: {
         action: { type: "string", enum: ["raise", "lower", "flatten"] },
         x: int("West edge of the area."),
         z: int("North edge of the area."),
+        shape: {
+          type: "string",
+          enum: ["rect", "circle", "ring"],
+          description: "Area footprint, default rect.",
+        },
         width: { ...int("Columns along x, default 1."), minimum: 1, maximum: LAND_SIDE },
         depth: { ...int("Columns along z, default 1."), minimum: 1, maximum: LAND_SIDE },
         amount: layers("Blocks to raise or lower each column"),
@@ -300,7 +305,19 @@ export const BUILD_HANDLERS: Record<string, Handler> = {
     if (!["raise", "lower", "flatten"].includes(action)) {
       throw new Error('action is "raise", "lower" or "flatten".');
     }
-    const cols = columns(args, LAND_SIDE * LAND_SIDE, LAND_SIDE);
+    let cols = columns(args, LAND_SIDE * LAND_SIDE, LAND_SIDE);
+    const shape = String(args.shape ?? "rect").trim().toLowerCase();
+    if (!["rect", "circle", "ring"].includes(shape)) {
+      throw new Error('shape is "rect", "circle" or "ring".');
+    }
+    if (shape !== "rect") {
+      cols = shapeColumns(
+        cols,
+        num(args.width ?? 1, "width"),
+        num(args.depth ?? 1, "depth"),
+        shape as "circle" | "ring",
+      );
+    }
     const w = sim.world;
     if (cols.every(([x, z]) => w.heightAt(x, z) < 0)) {
       throw new Error(`(${cols[0][0]}, ${cols[0][1]}) is outside the world.`);
@@ -712,6 +729,7 @@ function* raise(
   };
   const asm = sim.physics.assembly(design);
   if (asm) ensurePieces(o, asm);
+  if (content.parts.some((p) => p.part === "tether")) o.anchor = sim.physics.center(o);
   sim.objects.add(o);
   sim.fire("built", agent, x, y, z, name);
   return o;
@@ -811,6 +829,24 @@ function columns(args: Args, max = MAX_COLUMNS, side = MAX_COLUMNS): [number, nu
     for (let i = 0; i < width; i++) out.push([x0 + (j % 2 ? width - 1 - i : i), z0 + j]);
   }
   return out;
+}
+
+/** Crop a rectangular boustrophedon column list into a filled circle or ring footprint. */
+function shapeColumns(
+  cols: [number, number][],
+  width: number,
+  depth: number,
+  shape: "circle" | "ring",
+): [number, number][] {
+  const xs = cols.map((c) => c[0]), zs = cols.map((c) => c[1]);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+  const rx = Math.max(0.5, width / 2), rz = Math.max(0.5, depth / 2);
+  const norm = ([x, z]: [number, number]) => ((x - cx) / rx) ** 2 + ((z - cz) / rz) ** 2;
+  const inside = cols.filter((c) => norm(c) <= 1.12);
+  if (shape === "circle") return inside.length ? inside : cols.slice(0, 1);
+  const ring = inside.filter((c) => norm(c) >= 0.34);
+  return ring.length ? ring : inside;
 }
 
 /**

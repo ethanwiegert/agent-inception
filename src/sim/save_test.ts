@@ -2,6 +2,8 @@ import { deepStrictEqual as assertEquals, ok as assert, throws } from "node:asse
 import { migrateSave, SAVE_VERSION, SaveError, worldName } from "./save.ts";
 import { Sim, TICKS_PER_DAY } from "./sim.ts";
 import { callTool, HOLD_TICKS } from "./tools.ts";
+import { Objects } from "./objects.ts";
+import type { DesignContent } from "./catalog.ts";
 
 /** A save as version 2 wrote it: no name. */
 function v2(sim: Sim) {
@@ -10,7 +12,7 @@ function v2(sim: Sim) {
 }
 
 Deno.test("saves: a version 2 save gains its world's name and loads the same world", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   callTool(sim, "s1", "join", { name: "Fern" }, 1);
   for (let i = 0; i < 40; i++) sim.step();
   const old = v2(sim);
@@ -19,19 +21,91 @@ Deno.test("saves: a version 2 save gains its world's name and loads the same wor
   assertEquals(migrated.name, worldName(7));
   const loaded = Sim.load(migrated);
   assertEquals(loaded.name, worldName(7));
+  assertEquals(loaded.save(0), { ...sim.save(0), moments: [] });
+});
+
+Deno.test("saves: a v4 256² world migrates to v5 with its exact terrain and state", () => {
+  const opt = { sizeX: 256, sizeZ: 256, genVersion: 1 };
+  const sim = new Sim(7, opt);
+  callTool(sim, "s1", "join", { name: "Fern" }, 1);
+  sim.setBlock(128, sim.world.heightAt(128, 128) + 1, 128, 4);
+  sim.crops.set(128 * sim.world.sizeX + 128, { design: 1, planted: 3, grow: 40 });
+  const bench = sim.catalog.byName("stone bench")!;
+  const bx = 130, bz = 128, by = sim.world.heightAt(bx, bz) + 1;
+  const pose = Objects.buildPose(bench.content as DesignContent, bx, by, bz, 0);
+  sim.objects.add({
+    id: 1,
+    design: bench.id,
+    x: bx,
+    y: by,
+    z: bz,
+    turn: 0,
+    by: "Fern",
+    pos: pose.pos,
+    rot: pose.rot,
+    vel: [0, 0, 0],
+    spin: [0, 0, 0],
+    asleep: true,
+  });
+  const old = { ...sim.save(0), version: 4 } as Record<string, unknown>;
+  delete old.sizeX, delete old.sizeY, delete old.sizeZ, delete old.genVersion;
+  const migrated = migrateSave(structuredClone(old));
+  assertEquals([migrated.sizeX, migrated.sizeY, migrated.sizeZ, migrated.genVersion], [
+    256,
+    64,
+    256,
+    1,
+  ]);
+  const loaded = Sim.load(migrated);
+  assertEquals(loaded.save(0), { ...sim.save(0), moments: [] });
+});
+
+Deno.test("saves: a new 512² genVersion-2 world round-trips exactly", () => {
+  const sim = new Sim(8);
+  assertEquals([sim.world.sizeX, sim.world.sizeY, sim.world.sizeZ, sim.genVersion], [
+    512,
+    64,
+    512,
+    2,
+  ]);
+  const loaded = Sim.load(migrateSave(structuredClone(sim.save(0))));
   assertEquals(loaded.save(0), sim.save(0));
 });
 
 Deno.test("saves: the current version passes through untouched, and names survive a reload", () => {
-  const sim = new Sim(3);
+  const sim = new Sim(3, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   sim.name = "Ethan's Isle";
   const save = sim.save(5);
   assertEquals(migrateSave(structuredClone(save)), save);
   assertEquals(Sim.load(migrateSave(save)).name, "Ethan's Isle");
 });
 
+Deno.test("saves: regenerated wild plants follow nature ids remapped in older catalogs", () => {
+  const sim = new Sim(11, { sizeX: 256, sizeZ: 256, genVersion: 1 });
+  const [key, prop] = [...sim.props.map][0];
+  const original = sim.catalog.get(prop.design)!;
+  const data = sim.save(0);
+  // Simulate a Catalog saved before this plant Design existed: the migration appends it after
+  // later villager-authored entries instead of at its pristine nature id.
+  data.catalog!.entries = data.catalog!.entries.filter((e) => e.id !== prop.design);
+  const loaded = Sim.load(data);
+  const x = key % loaded.world.sizeX, z = Math.floor(key / loaded.world.sizeX);
+  const migrated = loaded.props.at(x, z)!;
+  assert(migrated.design !== prop.design, "missing nature is appended at a new id");
+  assertEquals(loaded.catalog.get(migrated.design)?.name, original.name);
+});
+
+Deno.test("saves: imported worlds with unbounded dimensions are refused", () => {
+  const save = new Sim(1, { sizeX: 256, sizeZ: 256, genVersion: 1 }).save(0);
+  save.sizeX = 100000;
+  throws(() => migrateSave(save), SaveError);
+});
+
 Deno.test("saves: a newer save is refused, never guessed at", () => {
-  const save = { ...new Sim(1).save(0), version: SAVE_VERSION + 1 };
+  const save = {
+    ...new Sim(1, { sizeX: 256, sizeZ: 256, genVersion: 1 }).save(0),
+    version: SAVE_VERSION + 1,
+  };
   const e = (() => {
     try {
       migrateSave(save);
@@ -44,7 +118,7 @@ Deno.test("saves: a newer save is refused, never guessed at", () => {
 });
 
 Deno.test("saves: broken files fail with a reason before loading", () => {
-  const good = new Sim(2).save(0);
+  const good = new Sim(2, { sizeX: 256, sizeZ: 256, genVersion: 1 }).save(0);
   const cases: [unknown, RegExp][] = [
     [null, /isn't a saved world/],
     [[1, 2], /isn't a saved world/],
@@ -76,7 +150,7 @@ function results(sim: Sim) {
 }
 
 Deno.test("join: another session can't take a villager its agent is playing", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   callTool(sim, "wren", "join", { name: "Wren" }, 1);
   callTool(sim, "rook", "join", { name: "WREN" }, 2);
   const [, refused] = results(sim);
@@ -90,7 +164,7 @@ Deno.test("join: another session can't take a villager its agent is playing", ()
 });
 
 Deno.test("join: a villager is free again a game day after its agent's last call", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   callTool(sim, "old", "join", { name: "Fern" }, 1);
   results(sim);
   sim.tick += HOLD_TICKS - 20;
@@ -112,7 +186,7 @@ Deno.test("join: a villager is free again a game day after its agent's last call
 });
 
 Deno.test("join: a running job holds a villager however long it has been", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   callTool(sim, "a", "join", { name: "Moss" }, 1);
   const moss = sim.sessions.get("a")!;
   callTool(sim, "a", "walk_to", { x: Math.floor(moss.x) + 6, z: Math.floor(moss.z) }, 2);
@@ -125,7 +199,7 @@ Deno.test("join: a running job holds a villager however long it has been", () =>
 });
 
 Deno.test("join: switching to a new name lets go of the old villager at once", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   callTool(sim, "a", "join", { name: "Ash" }, 1);
   callTool(sim, "a", "join", { name: "Birch" }, 2);
   callTool(sim, "b", "join", { name: "Ash" }, 3);
@@ -136,7 +210,7 @@ Deno.test("join: switching to a new name lets go of the old villager at once", (
 });
 
 Deno.test("join: holds survive a save and reload", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   callTool(sim, "a", "join", { name: "Ash" }, 1);
   const loaded = Sim.load(migrateSave(structuredClone(sim.save(0))));
   callTool(loaded, "b", "join", { name: "Ash" }, 2);
@@ -144,7 +218,7 @@ Deno.test("join: holds survive a save and reload", () => {
 });
 
 Deno.test("join: freeing every villager lets a restarted agent back in, and tells the others why", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   callTool(sim, "before-restart", "join", { name: "Bramble" }, 1);
   callTool(sim, "other", "join", { name: "Juniper" }, 2);
   callTool(sim, "after-restart", "join", { name: "Bramble" }, 3);
@@ -162,7 +236,7 @@ Deno.test("join: freeing every villager lets a restarted agent back in, and tell
 });
 
 Deno.test("join: the rejoin key takes a held villager straight back after a connection reset", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   callTool(sim, "first-session", "join", { name: "Muse" }, 1);
   const [welcome] = results(sim);
   const key = welcome.text.match(/Rejoin key: ([0-9A-Z]{5}-[0-9A-Z]{5})\./)?.[1];
@@ -190,7 +264,7 @@ Deno.test("join: the rejoin key takes a held villager straight back after a conn
 });
 
 Deno.test("join: a session that still has its context gets the short welcome", () => {
-  const sim = new Sim(7);
+  const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   callTool(sim, "a", "join", { name: "Fern" }, 1);
   const first = results(sim)[0].text;
   assert(first.includes("Start with look.") && first.length > 2000, `${first.length}`);
@@ -222,7 +296,7 @@ Deno.test("join: a session that still has its context gets the short welcome", (
 
 Deno.test("join: rejoin keys are deterministic and differ by session", () => {
   const keyOf = (session: string) => {
-    const sim = new Sim(7);
+    const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
     callTool(sim, session, "join", { name: "Dots" }, 1);
     return results(sim)[0].text.match(/Rejoin key: (\S+)\./)![1];
   };

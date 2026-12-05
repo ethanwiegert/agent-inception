@@ -268,7 +268,7 @@ export class Fire {
       if (this.lines.size) this.lines.clear();
       return;
     }
-    const rain = sim.clouds() >= FIRE_LIMITS.rain;
+    const rain = sim.weather().rain > 0.25 || sim.clouds() >= FIRE_LIMITS.rain;
     let moved = false;
     for (const [k, b] of [...this.burning]) {
       if (!this.burning.has(k)) continue;

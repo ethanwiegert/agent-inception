@@ -50,15 +50,34 @@ function memo(c: Catalog): Memo {
 }
 
 /** made_from recipes of Material `id`: [ingredient id, how many one craft makes]. */
-function recipes(c: Catalog, id: number, extra?: DraftRecipe): [number, number][] {
-  const out = c.links(id, "made_from").map(({ entry, rel }) =>
-    [entry.id, rel.count] as [
-      number,
-      number,
-    ]
-  );
-  if (extra?.from === id) out.push([extra.to, extra.count]);
+interface RecipeInput {
+  input: number;
+  count: number;
+  extras: { material: string; count: number }[];
+}
+
+function recipes(c: Catalog, id: number, extra?: DraftRecipe): RecipeInput[] {
+  const out = c.links(id, "made_from").map(({ entry, rel }) => ({
+    input: entry.id,
+    count: rel.count,
+    extras: rel.ingredients ?? [],
+  }));
+  if (extra?.from === id) out.push({ input: extra.to, count: extra.count, extras: [] });
   return out;
+}
+
+function extrasWorth(
+  c: Catalog,
+  extras: { material: string; count: number }[],
+  seen: Map<number, number>,
+  extra?: DraftRecipe,
+) {
+  let sum = 0;
+  for (const x of extras) {
+    const e = c.byName(x.material);
+    if (e) sum += rawWorth(c, e.id, seen, extra) * x.count;
+  }
+  return sum;
 }
 
 function rawWorth(
@@ -72,7 +91,12 @@ function rawWorth(
   seen.set(id, 1); // a loop (refused when added) reads as raw
   const list = recipes(c, id, extra);
   let w = list.length ? Infinity : 1;
-  for (const [input, n] of list) w = Math.min(w, rawWorth(c, input, seen, extra) / n);
+  for (const r of list) {
+    w = Math.min(
+      w,
+      (rawWorth(c, r.input, seen, extra) + extrasWorth(c, r.extras, seen, extra)) / r.count,
+    );
+  }
   seen.set(id, w);
   return w;
 }
@@ -150,10 +174,15 @@ export function food(c: Catalog, e: Entry): number {
   else {
     const bench = c.links(e.id, "needs").length > 0;
     let derived = Infinity;
-    for (const [input, n] of recipes(c, e.id)) {
-      const ing = c.get(input)!;
+    for (const r of recipes(c, e.id)) {
+      const ing = c.get(r.input)!;
       const boost = bench && ing.author === NATURE ? BENCH_FOOD : 1;
-      derived = Math.min(derived, (food(c, ing) * boost) / n);
+      let inFood = food(c, ing) * boost;
+      for (const x of r.extras) {
+        const xe = c.byName(x.material);
+        if (xe) inFood += food(c, xe) * x.count * boost;
+      }
+      derived = Math.min(derived, inFood / r.count);
     }
     f = Math.min(declared, derived === Infinity ? 0 : derived);
   }
@@ -182,7 +211,7 @@ export function unlockLevel(c: Catalog, e: Entry): number {
       if (mc.glows > 0) u = Math.max(u, named("lamp"));
       const list = recipes(c, e.id);
       if (list.length) {
-        u = Math.max(u, Math.min(...list.map(([input]) => unlockLevel(c, c.get(input)!))));
+        u = Math.max(u, Math.min(...list.map((r) => unlockLevel(c, c.get(r.input)!))));
       }
     }
     for (const { entry } of c.links(e.id, "needs")) u = Math.max(u, unlockLevel(c, entry));

@@ -6,7 +6,7 @@ import type { Props } from "../sim/props.ts";
 import type { Objects } from "../sim/objects.ts";
 import { hash2 } from "../sim/rng.ts";
 import type { World } from "../sim/world.ts";
-import { ANCHOR, meshDesign } from "./designs.ts";
+import { ANCHOR, materialRgb, meshDesign } from "./designs.ts";
 import type { BodyPose } from "../simclient.ts";
 import type { InstanceBatch, MeshLibrary } from "./meshes.ts";
 
@@ -20,9 +20,27 @@ export class FloraModels {
   private still = new Map<number, number>();
   /** Levers and plates, one template per part (they move on their own), by `design:part`. */
   private loose = new Map<string, number>();
+  private rope = -2;
   private catalog: Catalog | null = null;
 
   constructor(private lib: MeshLibrary) {}
+
+  /** A unit-height rope segment, stretched between catenary samples when a tether is out. */
+  ropeTemplate(): number {
+    if (this.rope !== -2) return this.rope;
+    this.rope = this.lib.define(
+      "tether-rope",
+      (b) =>
+        b.cylinder(null, 0.035, 0.035, 1, { color: materialRgb("#9b7a4c"), rough: 0.86 }, {
+          segments: 6,
+        }),
+      (b) =>
+        b.cylinder(null, 0.035, 0.035, 1, { color: materialRgb("#9b7a4c"), rough: 0.86 }, {
+          segments: 4,
+        }),
+    );
+    return this.rope;
+  }
 
   /** Template id for Design `design` in `catalog`, or -1 if it isn't a drawable Design. */
   template(catalog: Catalog, design: number): number {
@@ -234,6 +252,9 @@ export function buildObjects(
         models.stillTemplate(objects.catalog, o.design, k),
         lamps && !lit ? -1 : 1,
       );
+      if (k === 0 && o.anchor && d.parts.some((p) => p.part === "tether")) {
+        addTetherRope(out, models.ropeTemplate(), o.anchor, pose);
+      }
       d.parts.forEach((p, i) => {
         if (of[i] !== k || !movesAlone(p.part)) return;
         const lever = p.part === "lever", on = deviceOn(o, i, lever ? "lever" : "plate");
@@ -258,6 +279,46 @@ export function buildObjects(
         out.add(tid, m, 1, 1, 1, 1);
       });
     }
+  }
+}
+
+const ropeP = new Float32Array(15);
+const ropeM = mat4();
+
+/** A four-piece catenary from the mooring anchor to the floating body's tether stub. */
+function addTetherRope(out: InstanceBatch, tid: number, anchor: Vec3, pose: BodyPose) {
+  if (tid < 0) return;
+  const endX = pose.pos[0] + 0.5, endY = pose.pos[1] + 0.42, endZ = pose.pos[2] + 0.5;
+  const dx = endX - anchor[0], dy = endY - anchor[1], dz = endZ - anchor[2];
+  const length = Math.hypot(dx, dy, dz);
+  if (length < 0.05) return;
+  // Slack scales with span: enough to read as rope, never so deep it clips through the float.
+  const sag = Math.min(0.55, 0.08 * length + 0.04);
+  for (let i = 0; i <= 4; i++) {
+    const t = i / 4;
+    ropeP[i * 3] = anchor[0] + dx * t;
+    ropeP[i * 3 + 1] = anchor[1] + dy * t - sag * 4 * t * (1 - t);
+    ropeP[i * 3 + 2] = anchor[2] + dz * t;
+  }
+  for (let i = 0; i < 4; i++) {
+    const a = i * 3, b = a + 3;
+    const sx = ropeP[b] - ropeP[a],
+      sy = ropeP[b + 1] - ropeP[a + 1],
+      sz = ropeP[b + 2] - ropeP[a + 2];
+    const len = Math.hypot(sx, sy, sz);
+    if (len < 0.01) continue;
+    // Column-major basis: local Y runs along this segment, X/Z are any stable perpendiculars.
+    const ux = sx / len, uy = sy / len, uz = sz / len;
+    let xx = -uz, xy = 0, xz = ux;
+    let xl = Math.hypot(xx, xz);
+    if (xl < 0.01) xx = 1, xy = 0, xz = 0, xl = 1;
+    xx /= xl, xy /= xl, xz /= xl;
+    const zx = uy * xz - uz * xy, zy = uz * xx - ux * xz, zz = ux * xy - uy * xx;
+    ropeM[0] = xx, ropeM[1] = xy, ropeM[2] = xz, ropeM[3] = 0;
+    ropeM[4] = ux * len, ropeM[5] = uy * len, ropeM[6] = uz * len, ropeM[7] = 0;
+    ropeM[8] = zx, ropeM[9] = zy, ropeM[10] = zz, ropeM[11] = 0;
+    ropeM[12] = ropeP[a], ropeM[13] = ropeP[a + 1], ropeM[14] = ropeP[a + 2], ropeM[15] = 1;
+    out.add(tid, ropeM, 1, 1, 1, 1);
   }
 }
 

@@ -44,7 +44,7 @@ export type LevelName = (typeof LEVELS)[number];
 export const PART_SHAPES = ["box", "sphere", "cylinder", "cone"] as const;
 export type PartShapeName = (typeof PART_SHAPES)[number];
 /** Mechanisms: a joint part joins two pieces of a Design and lets them move about its axis. */
-export const JOINTS = ["hinge", "axle", "slider", "motor"] as const;
+export const JOINTS = ["hinge", "axle", "slider", "motor", "spring"] as const;
 export type JointKind = (typeof JOINTS)[number];
 /** The shape each joint is drawn and collides as: a pin, or a slider's rail. */
 export const JOINT_SHAPES: Record<JointKind, PartShapeName> = {
@@ -52,6 +52,7 @@ export const JOINT_SHAPES: Record<JointKind, PartShapeName> = {
   axle: "cylinder",
   slider: "box",
   motor: "cylinder",
+  spring: "cylinder",
 };
 /**
  * Fields (physics phase 4): a lamp shines, a flame is tame fire, a lever is flipped by `use` and
@@ -68,9 +69,12 @@ export const DEVICE_SHAPES: Record<DeviceKind, PartShapeName> = {
   plate: "box",
 };
 /** Furniture: a mattress is where a villager sleeps best (a bed is a Design with one). */
-export const FURNITURE = ["mattress"] as const;
+export const FURNITURE = ["mattress", "seat"] as const;
 export type FurnitureKind = (typeof FURNITURE)[number];
-export const FURNITURE_SHAPES: Record<FurnitureKind, PartShapeName> = { mattress: "box" };
+export const FURNITURE_SHAPES: Record<FurnitureKind, PartShapeName> = {
+  mattress: "box",
+  seat: "box",
+};
 /** The piece of a Design its parts belong to unless they name another (and its blocks always). */
 export const MAIN_PIECE = "main";
 export interface PartContent {
@@ -137,6 +141,9 @@ export const ZONES = [
   "forest",
   "highland",
   "forest edge",
+  "birch glade",
+  "marsh",
+  "cove",
   "meadow",
   "shore",
   "shallows",
@@ -243,6 +250,8 @@ export interface RelationContent {
   count: number;
   /** grows_into only: game hours from planting to grown. */
   hours?: number;
+  /** made_from only: extra inputs beyond the primary `to` ingredient. */
+  ingredients?: { material: string; count: number }[];
 }
 
 export type Content =
@@ -1123,7 +1132,7 @@ function validateRelation(
   c: Catalog,
   author: string,
 ): RelationContent {
-  onlyKeys(o, ["type", "from", "to", "count", "hours"], "relation");
+  onlyKeys(o, ["type", "from", "to", "count", "hours", "ingredients"], "relation");
   const type = String(o.type ?? "").trim().toLowerCase();
   if (!(ENGINE_RELATIONS as readonly string[]).includes(type) && !FREE_RELATION_RE.test(type)) {
     throw new Error(
@@ -1173,6 +1182,26 @@ function validateRelation(
     }
     if (author !== NATURE && out.count > LIMITS.recipeCount) {
       throw new Error(`A recipe makes at most ${LIMITS.recipeCount} from each ingredient.`);
+    }
+    if (o.ingredients !== undefined) {
+      if (!Array.isArray(o.ingredients) || o.ingredients.length > 4) {
+        throw new Error("ingredients is a list of at most 4 {material, count} inputs.");
+      }
+      out.ingredients = o.ingredients.map((raw, i) => {
+        if (!isObject(raw)) throw new Error(`ingredients[${i}] is {material, count}.`);
+        onlyKeys(raw, ["material", "count"], `ingredients[${i}]`);
+        const m = c.resolve(raw.material, "material");
+        if (m.kind !== "material") {
+          throw new Error(`ingredients[${i}].material must be a Material.`);
+        }
+        if (m.retired) throw new Error(`"${m.name}" is retired.`);
+        return {
+          material: m.name,
+          count: Math.round(
+            numberIn(raw.count ?? 1, 1, LIMITS.relationCount, `ingredients[${i}].count`),
+          ),
+        };
+      });
     }
     // No loops: crafting round a cycle would make something from nothing.
     const seen = new Set<number>(), stack = [to.id];

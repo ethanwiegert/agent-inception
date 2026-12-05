@@ -38,7 +38,7 @@ function add(sim: Sim, kind: string, name: string, content: unknown) {
 
 /** A villager beside a flat, clear patch of meadow south of them. */
 function site(seed = 1337) {
-  const sim = new Sim(seed);
+  const sim = new Sim(seed, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   ok(run(sim, "a", "join", { name: "Fern" }));
   const fern = sim.agents[0];
   const w = sim.world;
@@ -486,7 +486,7 @@ Deno.test("needs, the village and its errands survive a save", () => {
 });
 
 Deno.test("join and look tell an agent about Village Life", () => {
-  const sim = new Sim(1337);
+  const sim = new Sim(1337, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   const j = ok(run(sim, "a", "join", { name: "Fern" }));
   assert(j.includes("Village Life is on") && j.includes("errands"), j);
   const look = ok(run(sim, "a", "look"));

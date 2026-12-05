@@ -25,6 +25,7 @@ import {
   type FloatseeAppearance,
 } from "./sim/floatsee.ts";
 import { World } from "./sim/world.ts";
+import { WaterFlow } from "./sim/waterflow.ts";
 
 export interface AgentView {
   id: number;
@@ -79,6 +80,8 @@ export interface ToolResult {
  */
 export class SimClient {
   world: World | null = null;
+  /** Deterministic river/current directions mirrored for the water shader. */
+  flow: WaterFlow | null = null;
   seed = 0;
   /** The world slot this world lives in, and its name. */
   slot = 0;
@@ -92,6 +95,7 @@ export class SimClient {
   village: VillageStatus | null = null;
   speed = 1;
   clouds = 0.35;
+  weather2: [number, number, number, number, number] = [0, 0, 0, 0.4, 0];
   /** The cloud cover the spectator holds the sky at, or null for natural weather. */
   heldClouds: number | null = null;
   /** The Notice Board as the worker last told it, and a counter that bumps when it changes. */
@@ -149,12 +153,12 @@ export class SimClient {
   private slotReplies = new Map<number, (r: SlotsReply) => void>();
   private nextReq = 1;
 
-  constructor(seed: number | undefined, slot: number) {
+  constructor(seed: number | undefined, slot: number, size?: number) {
     // Sibling of this bundle. An itch embed serves the game from a subdirectory, so a root path
     // (`/worker.js`) would miss it. import.meta.url is the bundled main.js.
     this.worker = new Worker(new URL("worker.js", import.meta.url), { type: "module" });
     this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
-    this.send({ type: "init", seed, slot });
+    this.send({ type: "init", seed, slot, size });
   }
 
   /** Ask the worker about world slots: list, save, delete, export or import. */
@@ -294,6 +298,7 @@ export class SimClient {
       this.objects = new Objects(world, this.catalog);
       this.objects.reset(msg.objects);
       this.world = world;
+      this.flow = new WaterFlow(world);
       this.light = new LightField(world);
       this.glowing = glowingBlocks(world, this.blocks);
       this.fires = new Float32Array(0);
@@ -333,6 +338,7 @@ export class SimClient {
     this.hasClock = true;
     this.speed = msg.speed;
     this.clouds = msg.clouds;
+    if (msg.weather2) this.weather2 = msg.weather2;
     this.heldClouds = msg.heldClouds;
     if (msg.board) {
       this.board = msg.board;

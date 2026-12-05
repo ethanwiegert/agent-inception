@@ -30,7 +30,7 @@ const err = (r: CallResult, includes: string) => {
 
 /** A villager beside a flat, clear patch of meadow, `w` × `d` columns, south of them. */
 function site(w = 8, d = 8, seed = 1337) {
-  const sim = new Sim(seed);
+  const sim = new Sim(seed, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   ok(run(sim, "a", "join", { name: "Fern" }));
   const fern = sim.agents[0];
   const world = sim.world;
@@ -440,7 +440,7 @@ Deno.test("Rules send signals (nature lights its lanterns at dusk); the signal t
 });
 
 Deno.test("channels and devices are checked in Designs", () => {
-  const sim = new Sim(1);
+  const sim = new Sim(1, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   const bad = (parts: unknown[], includes: string, extra = {}) => {
     let msg = "";
     try {
@@ -487,7 +487,7 @@ Deno.test("channels and devices are checked in Designs", () => {
 });
 
 Deno.test("a world saved before M11 gains its Parts, examples, Rules and recipe on load", () => {
-  const save = new Sim(1).save(0);
+  const save = new Sim(1, { sizeX: 256, sizeZ: 256, genVersion: 1 }).save(0);
   const first = save.catalog!.entries.findIndex((e) => e.name === "lantern glass");
   assert(first > 0, "M11's entries come after everything older");
   save.catalog!.entries = save.catalog!.entries.slice(0, first);

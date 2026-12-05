@@ -54,6 +54,12 @@ export function standY(world: World, x: number, z: number, feetY: number): numbe
 
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
+/** Pedestrian movement cost: wading and swimming are slow, so paths prefer dry land. */
+function defaultCost(world: World, x: number, z: number, floor: number): number {
+  const depth = world.waterDepth(x, z, world.floorBelow(x, z, floor));
+  return depth > MAX_WADE ? 4 : depth > 0 ? 2.5 : 1;
+}
+
 // Search scratch, reused across calls. `stamp` marks which entries belong to the current search.
 let stamp = new Uint32Array(0);
 let gScore = new Float32Array(0);
@@ -77,8 +83,11 @@ export function findPath(
   heuristic: (x: number, z: number) => number,
   maxNodes = 8000,
   maxDrop = MAX_STEP_DOWN,
+  stepFn: typeof step = step,
+  costFn: (world: World, x: number, z: number, floor: number) => number = defaultCost,
 ): number[] | null {
   const w = world.sizeX, n = world.sizeX * world.sizeZ;
+  if (maxNodes === 8000) maxNodes *= Math.max(1, Math.round(n / (256 * 256)));
   if (stamp.length !== n) {
     stamp = new Uint32Array(n);
     gScore = new Float32Array(n);
@@ -115,17 +124,15 @@ export function findPath(
       const nx = cx + dx, nz = cz + dz;
       if (nx < 0 || nz < 0 || nx >= w || nz >= world.sizeZ) continue;
       const from = floorOf[cur];
-      const to = step(world, from, nx, nz, maxDrop);
+      const to = stepFn(world, from, nx, nz, maxDrop);
       if (to < 0) continue;
       if (
         dx && dz &&
-        (step(world, from, nx, cz, maxDrop) < 0 || step(world, from, cx, nz, maxDrop) < 0)
+        (stepFn(world, from, nx, cz, maxDrop) < 0 || stepFn(world, from, cx, nz, maxDrop) < 0)
       ) continue;
       const next = nz * w + nx;
       if (closed[next] === generation) continue;
-      // Wading and swimming are slow, so paths prefer dry land and bridges.
-      const depth = world.waterDepth(nx, nz, world.floorBelow(nx, nz, to));
-      const wet = depth > MAX_WADE ? 4 : depth > 0 ? 2.5 : 1;
+      const wet = costFn(world, nx, nz, to);
       const g = gScore[cur] + (dx && dz ? Math.SQRT2 : 1) * wet;
       if (stamp[next] === generation && g >= gScore[next]) continue;
       stamp[next] = generation;

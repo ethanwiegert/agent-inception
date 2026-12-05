@@ -19,6 +19,7 @@ import {
   t,
 } from "./i18n.ts";
 import { Overlay, project, TAG_HEIGHT } from "./overlay.ts";
+import { createShareStudio } from "./sharestudio.ts";
 import { createFrameStats } from "./perf.ts";
 import { pref, setPref } from "./prefs.ts";
 import { newSecret, relayFor } from "../relay/core.ts";
@@ -30,6 +31,7 @@ import { SimClient } from "./simclient.ts";
 import { createSupportLinks } from "./support.ts";
 
 const canvas = document.getElementById("view") as HTMLCanvasElement;
+let shareStudio: ReturnType<typeof createShareStudio> | null = null;
 const params = new URLSearchParams(location.search);
 // Initialize localization first so `#about`, fatal WebGPU errors and corner links match the user's
 // browser language (or `?lang=` / saved preference) from the very first paint.
@@ -148,12 +150,28 @@ const slotParam = Number(params.get("slot")) - 1;
 const startSlot = Number.isInteger(slotParam) && slotParam >= 0 && slotParam < SLOTS
   ? slotParam
   : Math.max(0, Math.min(SLOTS - 1, Number(pref("slot") ?? 0) || 0));
+const sizeParam = Number(params.get("size"));
 const client = new SimClient(
   params.has("seed") ? Number(params.get("seed")) : undefined,
   startSlot,
+  sizeParam === 256 ? 256 : undefined,
 );
 if (params.has("speed")) client.send({ type: "speed", speed: Number(params.get("speed")) });
 if (params.has("time")) client.send({ type: "setTime", timeOfDay: Number(params.get("time")) });
+if (params.has("weather")) {
+  const presets: Record<string, number | null> = {
+    natural: null,
+    clear: 0.05,
+    breezy: 0.28,
+    cloudy: 0.68,
+    rain: 0.86,
+    storm: 0.97,
+  };
+  const preset = params.get("weather") ?? "natural";
+  if (preset in presets) {
+    client.send({ type: "weather", clouds: presets[preset], preset: preset as never });
+  }
+}
 if (params.has("sandbox")) {
   client.send({ type: "villageLife", on: params.get("sandbox") === "0" });
 }
@@ -230,6 +248,9 @@ client.onEvent = (event) => {
   } else if (event.type === "rule") {
     if (event.agent) overlay.say(event.agent, event.text, performance.now());
     overlay.log(`✦ ${event.rule}`, event.text);
+  } else if (event.type === "moment") {
+    overlay.log(`★ ${event.kind.replace(/_/g, " ")}`, event.text);
+    void shareStudio?.moment(event.text);
   } else if (event.type === "catalog") {
     overlay.log(event.agent ? agentName(event.agent) : t("feed.catalog"), event.text);
   } else if (event.type === "physics") {
@@ -556,10 +577,19 @@ const worldHandlers = {
 
 // ---------------------------------------------------------------- spectator UI
 
+if (!headless) shareStudio = createShareStudio(canvas, () => captureView(null, 1200, 800));
+
 const panel = createDevPanel({
   quality: (q) => {
     qualityFixed = q !== "auto";
     if (q !== "auto") setQuality(q);
+  },
+  weather: (preset) => {
+    const clouds =
+      { natural: null, clear: 0.05, breezy: 0.28, cloudy: 0.68, rain: 0.86, storm: 0.97 }[
+        preset
+      ];
+    client.send({ type: "weather", clouds, preset });
   },
   time: (t) => client.send({ type: "setTime", timeOfDay: t }),
   speed: (speed) => client.send({ type: "speed", speed }),
@@ -828,6 +858,8 @@ function draw(now: number, out: RenderTarget, capture = false) {
       agents,
       client.timeOfDay,
       client.clouds,
+      client.weather2[0],
+      client.weather2[3],
       nearestFire(),
       client.day,
       client.hasClock ? `${client.slot}:${client.seed}` : "",
@@ -840,6 +872,7 @@ function draw(now: number, out: RenderTarget, capture = false) {
     client.timeOfDay,
     now / 1000,
     {
+      seed: client.seed,
       agents,
       animals: client.animals(now),
       schools: client.schools,
@@ -853,8 +886,16 @@ function draw(now: number, out: RenderTarget, capture = false) {
       bodies: client.bodies(now),
       tick: client.tick,
       day: client.day,
-      weather: { clouds: client.clouds },
+      weather: {
+        clouds: client.clouds,
+        rain: client.weather2[0],
+        wetness: client.weather2[1],
+        windAngle: client.weather2[2],
+        windSpeed: client.weather2[3],
+        mist: client.weather2[4],
+      },
       light: client.light,
+      flow: client.flow,
       fires: client.fires,
     },
     out,
@@ -874,6 +915,8 @@ function draw(now: number, out: RenderTarget, capture = false) {
   return agents;
 }
 
+let lastChronicleDay = -1;
+
 /** Refresh the spectator panel, a few times a second. */
 function updatePanel(now: number, agents: { id: number; name: string }[]) {
   if (!renderer || !camera) return;
@@ -881,6 +924,14 @@ function updatePanel(now: number, agents: { id: number; name: string }[]) {
     lastPanel = now;
     const s = stats.summary();
     const r = renderer.stats;
+    if (client.day > 0 && lastChronicleDay === -1) {
+      lastChronicleDay = client.day;
+      void shareStudio?.moment(`Day ${client.day} on ${client.name}`);
+    }
+    if (client.day !== lastChronicleDay && client.timeOfDay > 0.3) {
+      lastChronicleDay = client.day;
+      void shareStudio?.moment(`Day ${client.day} on ${client.name}`);
+    }
     const qLabel = quality === "low" ? t("panel.qualityLow") : t("panel.qualityMedium");
     panel.update({
       timeOfDay: client.timeOfDay,
@@ -894,6 +945,7 @@ function updatePanel(now: number, agents: { id: number; name: string }[]) {
       catalog: client.catalog,
       village: client.village,
       clouds: client.clouds,
+      heldClouds: client.heldClouds,
       board: client.board,
       boardVersion: client.boardVersion,
       muted: sound.muted,

@@ -10,3 +10,6 @@ dist/
 .host-profile/
 .env
 .dev.vars
+
+# headless shotset artifacts
+shotset/

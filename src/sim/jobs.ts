@@ -1,4 +1,4 @@
-import { findPath, levelAt, MAX_HOP_DOWN, octile } from "./path.ts";
+import { findPath, levelAt, MAX_HOP_DOWN, MAX_WADE, octile } from "./path.ts";
 import { quatMatrix } from "./physics.ts";
 import { type Agent, Anim, type Job, type Sim, TICK_HZ } from "./sim.ts";
 
@@ -41,6 +41,53 @@ export function* walk(
   heuristic: (x: number, z: number) => number,
   label: string,
 ): Generator<void, void> {
+  if (agent.riding) {
+    // Ordinary work tools implicitly step off a vehicle. Without this the rider transform snaps
+    // them back to the seat every tick, so the walking loop can never make progress.
+    const vehicle = sim.objects.get(agent.riding);
+    if (vehicle) {
+      const c = sim.physics.center(vehicle);
+      let spot: [number, number, number] | null = null;
+      let best = Infinity;
+      // Pick the safest stepping height, not merely the first dry tile in spiral order: a wall or
+      // roof beside the vehicle is not a sensible place to start ground work.
+      for (let dz = -3; dz <= 3; dz++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          if (!dx && !dz) continue;
+          const x = Math.floor(c[0]) + dx, z = Math.floor(c[2]) + dz;
+          const h = sim.world.heightAt(x, z);
+          if (h < 0 || sim.world.propSolid[z * sim.world.sizeX + x]) continue;
+          if (sim.world.waterDepth(x, z, h) > 1) continue;
+          const y = h + 1;
+          // Compare pathing levels rather than raw feet: a swimmer's feet hang below the surface,
+          // so a bank less than one block above the water is still a valid step out.
+          const floorHere = sim.world.floorBelow(
+            Math.floor(c[0]),
+            Math.floor(c[2]),
+            Math.floor(agent.y + 0.5),
+          );
+          const fromLevel = sim.world.waterDepth(Math.floor(c[0]), Math.floor(c[2]), floorHere) > 1
+            ? sim.world.waterTop[Math.floor(c[2]) * sim.world.sizeX + Math.floor(c[0])]
+            : floorHere;
+          const depth = sim.world.waterDepth(x, z, h);
+          const toLevel = depth > 1 ? sim.world.waterTop[z * sim.world.sizeX + x] : h;
+          const climb = toLevel - fromLevel, drop = fromLevel - toLevel;
+          if (climb > 1 || drop > 2) continue;
+          const score = Math.abs(toLevel - fromLevel) + Math.hypot(dx, dz) * 0.01;
+          if (score < best) {
+            best = score;
+            spot = [x + 0.5, y, z + 0.5];
+          }
+        }
+      }
+      if (!spot) throw new Error("There's no safe place to step off before walking.");
+      const name = sim.catalog.get(vehicle.design)?.name ?? "vehicle";
+      delete agent.riding;
+      agent.x = spot[0], agent.y = spot[1], agent.z = spot[2];
+      agent.anim = Anim.Idle;
+      sim.fire("dismounted", agent, Math.floor(c[0]), Math.floor(c[1]), Math.floor(c[2]), name);
+    } else delete agent.riding;
+  }
   const path = route(sim, agent, goal, heuristic);
   if (!path) {
     const door = shutDoorNear(sim, agent.x, agent.z);
@@ -66,6 +113,13 @@ export function* walk(
       agent.x += (dx / d) * s;
       agent.z += (dz / d) * s;
       agent.stride += s;
+      const floor = sim.world.floorBelow(
+        Math.floor(agent.x),
+        Math.floor(agent.z),
+        Math.ceil(agent.y),
+      );
+      const depth = sim.world.waterDepth(Math.floor(agent.x), Math.floor(agent.z), floor);
+      agent.anim = depth > MAX_WADE ? Anim.Swim : depth > 0 ? Anim.Wade : Anim.Walk;
       agent.yaw = turn(agent.yaw, Math.atan2(dx, dz), 0.35);
       yield;
     }

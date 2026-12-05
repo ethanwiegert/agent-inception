@@ -26,12 +26,16 @@ export const F = {
   /** Villagers and animals nearest the camera target: xyz, radius (0 = slot unused). */
   pushers: 116,
   /** The wide shadow cascade (±260 blocks around the target), drawn at most every other frame. */
-  lightViewProj1: 180,
+  lightViewProj1: 244,
   /** Per-look post options: split-tone strength (0 keeps colors true). */
-  lookParams: 196,
-  /** x quality tier (0 low, 1 medium, 2 high), y wide shadow on, z/w unused. */
-  qualityParams: 200,
-  size: 116 + 16 * 4 + 16 + 8,
+  lookParams: 260,
+  /** x quality tier (0 low, 1 medium, 2 high), y wide shadow on, z world seed, w unused. */
+  qualityParams: 264,
+  /** Light-field window: origin x, origin z, 1/width, 1/depth. */
+  lightOrigin: 268,
+  /** Rain, wetness, mist, wind gust strength. */
+  weather2: 272,
+  size: 116 + 32 * 4 + 16 + 16,
 } as const;
 
 export const frameWgsl = /* wgsl */ `
@@ -56,10 +60,12 @@ struct Frame {
   moonDir: vec4f,
   weather: vec4f,
   depthParams: vec4f,
-  pushers: array<vec4f, 16>,
+  pushers: array<vec4f, 32>,
   lightViewProj1: mat4x4f,
   lookParams: vec4f,
   qualityParams: vec4f,
+  lightOrigin: vec4f,
+  weather2: vec4f,
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 `;
@@ -109,7 +115,14 @@ fn meadowColor(base: vec3f, xz: vec2f) -> vec3f {
   let t = valueNoise(xz * 0.045) * 0.7 + valueNoise(xz * 0.17) * 0.3;
   let dry = base * vec3f(1.3, 1.12, 0.6);
   let lush = base * vec3f(0.82, 1.04, 0.9);
-  return mix(lush, dry, smoothstep(0.35, 0.85, t));
+  var color = mix(lush, dry, smoothstep(0.35, 0.85, t));
+  // Broad seeded biome tones: glades lean warm and rosy, highlands cool and deep, wetlands teal.
+  // The scale is much lower than meadow patch noise so whole regions read differently.
+  let region = valueNoise(xz * 0.006 + vec2f(frame.qualityParams.z * 0.173, frame.qualityParams.z * 0.311));
+  let cool = base * vec3f(0.72, 0.95, 1.02);
+  let warm = base * vec3f(1.18, 1.08, 0.72);
+  color = mix(color, mix(cool, warm, smoothstep(0.62, 0.9, region)), 0.22);
+  return color;
 }
 
 /** Cloud density (0-1) of the cloud layer at a horizontal position. */
@@ -193,7 +206,7 @@ fn fieldAt(xz: vec2f) -> vec2f {
 /** Soft contact shade under a pusher (villager or animal), 0 off, 1 centred on it. */
 fn pusherShade(xz: vec2f) -> f32 {
   var dark = 0.0;
-  for (var i = 0; i < 16; i++) {
+  for (var i = 0; i < 32; i++) {
     let p = frame.pushers[i];
     if (p.w <= 0.0) { break; }
     let d = distance(xz, p.xz) / p.w;
@@ -218,8 +231,11 @@ fn selfLit(c: vec3f) -> vec3f {
 /** Lamplight reaching a surface at world with normal n: the field in the open cell in front of it. */
 fn lampLight(world: vec3f, n: vec3f) -> vec3f {
   if (frame.extra.w <= 0.0) { return vec3f(0.0); }
+  let p = world + n * 0.45;
+  let local = (p.xz - frame.lightOrigin.xy) * frame.lightOrigin.zw;
+  if (local.x < 0.0 || local.y < 0.0 || local.x >= 1.0 || local.y >= 1.0) { return vec3f(0.0); }
   let size = vec3f(textureDimensions(lightField));
-  let s = textureSampleLevel(lightField, lightSampler, (world + n * 0.45) / size, 0.0);
+  let s = textureSampleLevel(lightField, lightSampler, vec3f(local, clamp(p.y / size.y, 0.0, 1.0)), 0.0);
   let t = frame.cameraPos.w;
   let flicker = 1.0 + s.a * ((valueNoise(world.xz * 0.9 + vec2f(t * 6.0, t * 2.3)) - 0.5) * 0.7);
   // Eyes open up in the dark, but a lamp's pool of light shouldn't look like noon.

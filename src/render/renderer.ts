@@ -2,6 +2,7 @@ import { frustumPlanes, lookAt, mat4, multiply, ortho, type Vec3 } from "../math
 import type { BlockRegistry } from "../sim/blocks.ts";
 import type { Catalog } from "../sim/catalog.ts";
 import type { LightField } from "../sim/light.ts";
+import type { WaterFlow } from "../sim/waterflow.ts";
 import type { Objects } from "../sim/objects.ts";
 import type { Props } from "../sim/props.ts";
 import { World } from "../sim/world.ts";
@@ -18,13 +19,14 @@ import { FieldMap } from "./fieldmap.ts";
 import { buildAnimals, buildFish, defineFishModels, FaunaModels, type FishModel } from "./fauna.ts";
 import { anyGrowing, buildObjects, buildProps, CropLooks, FloraModels } from "./flora.ts";
 import { F } from "./frame.ts";
-import { GrassRenderer } from "./grass.ts";
+import { GrassRenderer, MAX_BLADES, MAX_BLADES_LIGHT } from "./grass.ts";
 import { applyLook, type Look, type Weather } from "./look.ts";
 import { LightTexture } from "./lighttex.ts";
 import { InstanceBatch, MeshLibrary } from "./meshes.ts";
 import { ModelBatch, ModelRenderer } from "./models.ts";
 import { LifeRenderer } from "./life.ts";
 import { ParticleRenderer } from "./particles.ts";
+import { RainRenderer } from "./rain.ts";
 import { type Bloom, PostRenderer } from "./post.ts";
 import { LightShafts, type ShaftTargets } from "./shafts.ts";
 import { SkyRenderer } from "./sky.ts";
@@ -61,6 +63,8 @@ interface DepthEffects {
 
 /** What's in the world this frame besides terrain. */
 export interface SceneState {
+  /** World seed: deterministic broad biome tinting in the terrain shaders. */
+  seed: number;
   agents: AgentView[];
   animals: AnimalView[];
   schools: Float32Array;
@@ -80,6 +84,8 @@ export interface SceneState {
   weather: Weather;
   /** Lamplight, firelight and glowing blocks (the page's copy of the sim's field). */
   light: LightField | null;
+  /** Natural river/coastal current directions for visual drift. */
+  flow: WaterFlow | null;
   /** What burns (FIRE_STRIDE each). */
   fires: Float32Array;
 }
@@ -103,6 +109,16 @@ export interface RenderStats {
   gpuMs: number;
   grassBlades: number;
   chunksRebuilt: number;
+  /** Total terrain quads currently meshed. */
+  terrainQuads: number;
+  /** Instanced flora (props and ground cover) in the last upload. */
+  floraInstances: number;
+  /** Instanced bodies (agents, animals, objects) in the last upload. */
+  bodyInstances: number;
+  /** Last FieldMap CPU rebuild, in milliseconds. */
+  fieldMapMs: number;
+  /** Rough VRAM footprint of world textures, terrain, grass and shadow maps, in MB. */
+  estVramMB: number;
 }
 
 /** Feature tier: `low` (software adapters) keeps the single forward pass; `medium` adds scene
@@ -111,9 +127,18 @@ export interface RenderStats {
 export type Quality = "low" | "medium" | "high";
 
 export class Renderer {
-  readonly stats: RenderStats = { gpuMs: 0, grassBlades: 0, chunksRebuilt: 0 };
+  readonly stats: RenderStats = {
+    gpuMs: 0,
+    grassBlades: 0,
+    chunksRebuilt: 0,
+    terrainQuads: 0,
+    floraInstances: 0,
+    bodyInstances: 0,
+    fieldMapMs: 0,
+    estVramMB: 0,
+  };
   /** Passes to skip, for profiling: "shadow", "terrain", "grass", "water", "sky", "bodies",
-   * "props", "fire", "bloom", "depthdown", "ao", "shafts", "life". */
+   * "props", "fire", "rain", "bloom", "depthdown", "ao", "shafts", "life". */
   debug = new Set<string>();
   /**
    * Share of each look's grass blades to draw (0-1]; blades widen to keep the meadow's cover.
@@ -161,7 +186,7 @@ export class Renderer {
   private faunaModels: FaunaModels;
   private fishModels: FishModel[];
   /** Culled on the GPU twice: for the view (0) and for the shadow map (1). */
-  private flora = new ModelBatch(new InstanceBatch(), 0, 2);
+  private flora = new ModelBatch(new InstanceBatch(), 0, 3);
   private groundCover = new ModelBatch(new InstanceBatch(), 70, 1);
   private floraVersion = -1;
   private floraBuiltAt = 0;
@@ -179,13 +204,17 @@ export class Renderer {
   private lightField: LightTexture;
   /** Fire, smoke, lamp halos and signal sparks. */
   readonly particles: ParticleRenderer;
+  readonly rain: RainRenderer;
   readonly life: LifeRenderer;
 
   private shadowSize: number;
+  /** Lightweight (mobile/software) tier: smaller buffers everywhere. */
+  private lightweightTier = false;
 
   constructor(private device: GPUDevice, private world: World, options: RendererOptions = {}) {
     const samples = options.lightweight ? 1 : 4;
     this.shadowSize = options.lightweight ? SHADOW_SIZE / 2 : SHADOW_SIZE;
+    this.lightweightTier = options.lightweight ?? false;
     // Grass culls in a compute pass and samples shadows there, so the frame group is visible everywhere.
     const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE;
     this.layouts = {
@@ -261,7 +290,7 @@ export class Renderer {
       magFilter: "linear",
       minFilter: "linear",
     });
-    this.lightField = new LightTexture(device, world);
+    this.lightField = new LightTexture(device, world, options.lightweight ?? false);
     this.fieldmap = new FieldMap(device, world);
     this.materialTexture = createMaterialTexture(device);
     this.frameBindGroup = device.createBindGroup({
@@ -302,7 +331,12 @@ export class Renderer {
 
     this.surface = new SurfaceTexture(device, world);
     this.terrain = new TerrainRenderer(device, world, this.surface, this.layouts);
-    this.grass = new GrassRenderer(device, this.surface, this.layouts);
+    this.grass = new GrassRenderer(
+      device,
+      this.surface,
+      this.layouts,
+      options.lightweight ?? false,
+    );
     this.water = new WaterRenderer(device, this.surface, this.layouts, world.sizeY);
     this.sky = new SkyRenderer(device, this.layouts);
     this.post = new PostRenderer(device, this.layouts);
@@ -314,6 +348,7 @@ export class Renderer {
     this.decals = new FloatseeDecals(device, this.layouts);
     this.crops = new CropRenderer(device, this.layouts);
     this.particles = new ParticleRenderer(device, this.layouts);
+    this.rain = new RainRenderer(device, this.surface, this.layouts);
     this.life = new LifeRenderer(device, this.surface, this.layouts);
     this.timer = device.features.has("timestamp-query") ? new GpuTimer(device) : null;
   }
@@ -365,10 +400,14 @@ export class Renderer {
       ? (this.shotTargets = this.sceneTargets(this.shotTargets, out, depthEffects))
       : (this.viewTargets = this.sceneTargets(this.viewTargets, out, depthEffects));
 
+    this.water.updateFlow(scene.flow);
     this.terrain.setBlocks(scene.blocks);
-    this.stats.chunksRebuilt = this.terrain.update();
+    this.stats.chunksRebuilt = this.terrain.update(camera.target[0], camera.target[2]);
+    this.stats.terrainQuads = this.terrain.totalQuads;
     this.surface.update();
+    const fieldT = performance.now();
     this.fieldmap.update(this.surface, scene.props, scene.tick);
+    this.stats.fieldMapMs = performance.now() - fieldT;
     this.cropLooks.update(scene.crops, scene.cropsVersion, scene.catalog);
     this.crops.update(this.cropLooks.blades, this.cropLooks.version);
     this.bodies.instances.clear();
@@ -380,6 +419,10 @@ export class Renderer {
       this.bodyModels,
       scene.catalog,
       this.decals,
+      scene.animals,
+      scene.weather.rain,
+      scene.fires,
+      timeOfDay,
     );
     buildAnimals(scene.animals, time, this.bodies.instances, this.faunaModels, scene.catalog);
     buildFish(scene.schools, this.world, time, this.bodies.instances, this.fishModels);
@@ -389,6 +432,9 @@ export class Renderer {
     this.models.upload(this.bodies);
     this.decals.upload();
     this.updateFlora(scene, time);
+    this.stats.bodyInstances = this.bodies.instances.count;
+    this.stats.floraInstances = this.flora.instances.count + this.groundCover.instances.count;
+    this.stats.estVramMB = this.estimateVramMB();
     this.particles.update(
       scene.objects,
       scene.bodies,
@@ -406,13 +452,22 @@ export class Renderer {
     fd[F.cameraPos + 3] = time;
     applyLook(fd, look, timeOfDay, scene.day, scene.weather);
     fd[F.extra + 2] = SEA_LEVEL;
-    this.lightField.update(scene.light);
+    this.lightField.update(scene.light, camera.target[0], camera.target[2]);
+    fd[F.lightOrigin] = this.lightField.originX;
+    fd[F.lightOrigin + 1] = this.lightField.originZ;
+    fd[F.lightOrigin + 2] = 1 / this.lightField.window;
+    fd[F.lightOrigin + 3] = 1 / this.lightField.window;
     fd[F.extra + 3] = scene.light?.lit ? 1 : 0;
     fd[F.weather + 2] = scene.tick - scene.cropsTick;
     const skipBloom = low || this.debug.has("bloom");
     if (skipBloom) fd[F.weather + 3] = 0;
     fd[F.qualityParams] = low ? 0 : this.quality === "medium" ? 1 : 2;
     fd[F.qualityParams + 1] = !low && !this.debug.has("shadow") ? 1 : 0;
+    fd[F.qualityParams + 2] = scene.seed % 1024;
+    fd[F.weather2] = scene.weather.rain ?? 0;
+    fd[F.weather2 + 1] = scene.weather.wetness ?? 0;
+    fd[F.weather2 + 2] = scene.weather.mist ?? 0;
+    fd[F.weather2 + 3] = scene.weather.windSpeed ?? 0.4;
     frustumPlanes(this.planes, camera.viewProj);
     this.updateLight(camera.target, camera.distance);
     frustumPlanes(this.lightPlanes, fd.subarray(F.lightViewProj, F.lightViewProj + 16));
@@ -449,6 +504,20 @@ export class Renderer {
     // The GPU timer's start stamp goes on the frame's first pass, whatever it turns out to be
     // (cull compute today; the cloud slab once it exists); the end stays on the post pass.
     this.stampStarted = false;
+    // Cascade 1 decision, made before the cull pass: its flora cull only runs when it repaints.
+    let farWillDraw = false;
+    if (!low) {
+      const fm0 = fd.subarray(F.lightViewProj1, F.lightViewProj1 + 16);
+      let moved = false;
+      for (let i = 0; i < 16; i++) {
+        if (Math.abs(fm0[i] - this.farDrawn[i]) > 1e-5) moved = true;
+      }
+      this.farFrames++;
+      const cadence = this.quality === "medium" ? 4 : 2;
+      // Posed captures always get a fresh cascade; with debug=shadow it still runs so the layer clears.
+      farWillDraw = capture || !this.farEverDrawn || (moved && this.farFrames % cadence === 0) ||
+        this.debug.has("shadow");
+    }
     const lodDist = LOD_DISTANCES[this.quality];
     if (!this.debug.has("props")) {
       const cull = encoder.beginComputePass({
@@ -457,6 +526,7 @@ export class Renderer {
       });
       this.models.cull(cull, this.flora, 0, this.planes, camera.eye, lodDist);
       this.models.cull(cull, this.flora, 1, this.lightPlanes, camera.eye, 0);
+      if (farWillDraw) this.models.cull(cull, this.flora, 2, this.farLightPlanes, camera.eye, 0);
       this.models.cull(cull, this.groundCover, 0, this.planes, camera.eye, lodDist);
       cull.end();
     }
@@ -479,41 +549,27 @@ export class Renderer {
     }
     shadowPass.end();
 
-    // Cascade 1 is skipped on low quality and amortized on medium/high: it redraws only when
-    // its snapped matrix actually moved (sun turning or target leaving a texel).
-    if (!low) {
+    // Cascade 1 is skipped on low quality and amortized on medium/high; it repaints exactly
+    // when the pre-pass `farWillDraw` was set, so its flora cull matches this pass.
+    if (!low && farWillDraw) {
       const fm = fd.subarray(F.lightViewProj1, F.lightViewProj1 + 16);
-      let moved = false;
-      for (let i = 0; i < 16; i++) {
-        if (Math.abs(fm[i] - this.farDrawn[i]) > 1e-5) moved = true;
+      this.farDrawn.set(fm);
+      this.farEverDrawn = true;
+      const farPass = encoder.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: {
+          view: this.shadowFarView,
+          depthClearValue: 1,
+          depthLoadOp: "clear",
+          depthStoreOp: "store",
+        },
+      });
+      farPass.setBindGroup(0, this.farFrameBindGroup);
+      if (!this.debug.has("shadow")) {
+        this.terrain.drawShadow(farPass, this.farLightPlanes);
+        if (!this.debug.has("props")) this.models.drawShadow(farPass, this.flora, 2);
       }
-      this.farFrames++;
-      const cadence = this.quality === "medium" ? 4 : 2;
-      // Posed captures always get a fresh cascade — the amortized layer could belong to the
-      // previous frame's pose. With ?debug=shadow the pass still runs so the layer is cleared.
-      if (
-        capture || !this.farEverDrawn || moved && this.farFrames % cadence === 0 ||
-        this.debug.has("shadow")
-      ) {
-        this.farDrawn.set(fm);
-        this.farEverDrawn = true;
-        const farPass = encoder.beginRenderPass({
-          colorAttachments: [],
-          depthStencilAttachment: {
-            view: this.shadowFarView,
-            depthClearValue: 1,
-            depthLoadOp: "clear",
-            depthStoreOp: "store",
-          },
-        });
-        farPass.setBindGroup(0, this.farFrameBindGroup);
-        if (!this.debug.has("shadow")) {
-          this.terrain.drawShadow(farPass, this.farLightPlanes);
-          // Flora draws uncullled at its low mesh (view 2 doesn't exist, so drawWith draws all).
-          if (!this.debug.has("props")) this.models.drawShadow(farPass, this.flora, 2);
-        }
-        farPass.end();
-      }
+      farPass.end();
     }
     if (!this.debug.has("grass")) this.grass.cull(encoder, this.frameBindGroup, blades);
 
@@ -552,6 +608,10 @@ export class Renderer {
       // Transparent last: water blends over everything opaque, including the sky at the horizon.
       main.setBindGroup(0, this.frameBindGroup);
       if (!skip.has("water")) this.water.draw(main, this.planes, null);
+      if (!skip.has("rain") && (scene.weather.rain ?? 0) >= 0.01) {
+        this.rain.drawDrops(main, this.plainFrameBindGroup, this.quality);
+        main.setBindGroup(0, this.frameBindGroup);
+      }
       if (!skip.has("fire")) this.particles.draw(main);
       if (!skip.has("life")) this.life.draw(main, this.quality);
       main.end();
@@ -649,6 +709,10 @@ export class Renderer {
       if (!skip.has("water")) {
         this.water.draw(trans, this.planes, targets.scene, this.quality === "high");
       }
+      if (!skip.has("rain") && (scene.weather.rain ?? 0) >= 0.01) {
+        this.rain.drawDrops(trans, this.plainFrameBindGroup, this.quality);
+        trans.setBindGroup(0, this.frameBindGroup);
+      }
       if (!skip.has("fire")) this.particles.draw(trans);
       if (!skip.has("life")) this.life.draw(trans, this.quality);
       trans.end();
@@ -709,8 +773,20 @@ export class Renderer {
     this.models.upload(groundCover);
   }
 
+  /** Rough VRAM footprint of the big GPU allocations (world textures, terrain, grass, shadows). */
+  private estimateVramMB(): number {
+    const w = this.world.sizeX, d = this.world.sizeZ;
+    const light = this.lightField.bytes;
+    const shadow = this.shadowSize * this.shadowSize * 2 * 4;
+    const fieldmap = w * d * 2;
+    const surface = w * d * 8;
+    const terrain = this.terrain.totalQuads * 56;
+    const grass = ((this.lightweightTier ? MAX_BLADES_LIGHT : MAX_BLADES) + 32768) * 32;
+    return (light + shadow + fieldmap + surface + terrain + grass) / (1024 * 1024);
+  }
+
   /** Scratch distances for the pusher selection (squared, sorted ascending). */
-  private pusherD2 = new Float32Array(16);
+  private pusherD2 = new Float32Array(32);
 
   private stampStarted = false;
   private pusherCount = 0;
@@ -729,9 +805,9 @@ export class Renderer {
     const fd = this.pusherFd as Float32Array;
     const d2 = this.pusherD2;
     const dd = (x - this.pusherTx) ** 2 + (z - this.pusherTz) ** 2;
-    if (this.pusherCount === 16 && dd >= d2[15]) return;
-    let i = this.pusherCount < 16 ? this.pusherCount++ : 15;
-    // Keep slots sorted by distance so the nearest pushers win the 16 slots.
+    if (this.pusherCount === 32 && dd >= d2[31]) return;
+    let i = this.pusherCount < 32 ? this.pusherCount++ : 31;
+    // Keep slots sorted by distance so the nearest pushers win the 32 slots.
     while (i > 0 && d2[i - 1] > dd) {
       d2[i] = d2[i - 1];
       fd.copyWithin(F.pushers + i * 4, F.pushers + (i - 1) * 4, F.pushers + i * 4);
@@ -745,7 +821,7 @@ export class Renderer {
     d2[i] = dd;
   }
 
-  /** Fill `Frame.pushers` with the 16 villagers/animals nearest the camera target. */
+  /** Fill `Frame.pushers` with the 32 villagers, animals and moving Objects nearest the camera target. */
   private fillPushers(fd: Float32Array, scene: SceneState, target: Vec3) {
     this.pusherCount = 0;
     this.pusherFd = fd;
@@ -753,7 +829,8 @@ export class Renderer {
     this.pusherTz = target[2];
     for (const a of scene.agents) this.putPusher(a.x, a.y, a.z, 0.9);
     for (const a of scene.animals) this.putPusher(a.x, a.y, a.z, 0.75);
-    for (let i = this.pusherCount; i < 16; i++) fd[F.pushers + i * 4 + 3] = 0;
+    for (const b of scene.bodies.values()) this.putPusher(b.pos[0], b.pos[1], b.pos[2], 0.85);
+    for (let i = this.pusherCount; i < 32; i++) fd[F.pushers + i * 4 + 3] = 0;
   }
 
   /** Orthographic sun/moon shadow volume around the view target, snapped to texels to stop shimmer. */

@@ -79,14 +79,24 @@ struct Out {
   if (baseKind == 2u && h6 < darkness * 0.8) { kind = 4u; }
   if (baseKind == 3u && h6 < darkness * 0.5) { kind = 4u; }
 
-  // A fixed territory inland from the island edge. These anchors never depend on the camera:
-  // the spectator discovers ambient life by moving through the world instead of carrying it along.
+  // Fixed world-grid territories. The shader chooses the sixteen 64-block cells nearest the
+  // spectator, but each creature is hashed from its world cell and slot: crossing the world does
+  // not drag insects along, and a 512² island keeps the same local density as a 256² one.
   let dims = vec2f(textureDimensions(surface));
   let center = dims * 0.5;
-  var anchorXZ = center + (vec2f(h1, h2) - 0.5) * dims * 0.76 + (vec2f(h3, h4) - 0.5) * 8.0;
-  // A minority of the small species live in the central meadow. That is a fixed place in the
-  // world, not a camera-following band, so they stay behind when the spectator walks away.
-  if ((kind == 0u || kind == 1u || kind == 4u || kind == 5u) && h8 < 0.35) {
+  let cellIndex = ii % 16u;
+  let cellSlot = ii / 16u;
+  let baseCell = vec2i(floor(frame.grassCenter.xy / 64.0));
+  var cellCoord = baseCell + vec2i(i32(cellIndex % 4u) - 1, i32(cellIndex / 4u) - 1);
+  let gridMax = vec2i(ceil(dims / 64.0)) - vec2i(1);
+  cellCoord = clamp(cellCoord, vec2i(0), gridMax);
+  let cellSeed = pcg(u32(cellCoord.x) * 1973u + u32(cellCoord.y) * 9277u + cellSlot * 26699u);
+  let c1 = f32(cellSeed) / 4294967296.0;
+  let c2 = f32(pcg(cellSeed)) / 4294967296.0;
+  var anchorXZ = (vec2f(cellCoord) + vec2f(c1, c2)) * 64.0 + (vec2f(h3, h4) - 0.5) * 8.0;
+  // A small minority of the small species enrich the central meadow. That is still a fixed place
+  // in the world, not a camera-following band.
+  if ((kind == 0u || kind == 1u || kind == 4u || kind == 5u) && h8 < 0.12) {
     let meadowAngle = h3 * 6.2831853;
     let meadowRadius = 7.0 + h4 * 24.0;
     anchorXZ = center + vec2f(cos(meadowAngle), sin(meadowAngle)) * meadowRadius +
@@ -203,14 +213,14 @@ struct Out {
       // An autumn leaf spirals down under a crown, drifting downwind as it falls.
       let fall = fract(t * (0.12 + h2 * 0.1) + h1);
       world += vec3f(
-        sin(t * 2.1 + h3 * 9.0) * 0.55 + fall * 2.2,
+        sin(t * 2.1 + h3 * 9.0) * 0.55 + fall * frame.wind.x * frame.wind.z * 3.2,
         3.5 * (1.0 - fall) + 0.1,
-        cos(t * 1.7 + h4 * 9.0) * 0.55 + fall * 0.8);
+        cos(t * 1.7 + h4 * 9.0) * 0.55 + fall * frame.wind.y * frame.wind.z * 3.2);
       color = vec3f(0.55, 0.4, 0.12) * (0.7 + h5 * 0.6);
       let field = fieldAt(anchor.xz);
       let fallFade = smoothstep(0.0, 0.12, fall) * (1.0 - smoothstep(0.82, 0.98, fall));
       // Crowns are where the field map is dim; leaves need both crown shade and daylight.
-      alpha = smoothstep(0.75, 0.45, field.x) * 0.85 * fallFade;
+      alpha = smoothstep(0.75, 0.45, field.x) * 0.85 * fallFade * (1.0 - frame.weather2.x * 0.75);
       size = 0.13 + h8 * 0.03;
       flap = sin(t * 5.0 + h5 * 9.0) * 0.7;
     }

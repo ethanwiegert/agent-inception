@@ -156,6 +156,13 @@ export const ja: Messages = {
   "panel.world": "世界",
   "panel.worldHead": "世界 · {sky}",
   "panel.worldSkyTitle": "今日の空（雲量 {pct}%・日替わりランダム）",
+  "panel.weather": "天気",
+  "panel.weatherNatural": "自然",
+  "panel.weatherClear": "快晴",
+  "panel.weatherBreezy": "風",
+  "panel.weatherCloudy": "曇り",
+  "panel.weatherRain": "雨",
+  "panel.weatherStorm": "嵐",
   "panel.skyClear": "快晴",
   "panel.skyLight": "うす雲",
   "panel.skyPartly": "晴れ時々曇り",
@@ -260,4 +267,19 @@ export const ja: Messages = {
   "captcha.v4": "それは詩ですね。素敵ですが、とても人間的です。",
   "captcha.c5": "MCPプロトコルのバージョンと日付を暗唱してください。",
   "captcha.v5": "惜しいですが、まばたきしましたね。観戦にお戻りください。",
+
+  "share.open": "共有スタジオ",
+  "share.title": "ワールドクロニクル＆共有スタジオ",
+  "share.captureNow": "今すぐキャプチャ",
+  "share.clearOldest": "古いものを削除",
+  "share.tabChronicle": "クロニクル",
+  "share.tabPostcard": "ポストカード",
+  "share.tabTimelapse": "タイムラプス",
+  "share.empty":
+    "まだフレームがありません。キャプチャするか、ワールドモーメントの自動キャプチャを待ちましょう。",
+  "share.defaultCaption": "ひとりでに育つ小さな世界",
+  "share.downloadPostcard": "ポストカードをダウンロード",
+  "share.recordTimelapse": "8秒のタイムラプスを録画",
+  "share.keptCount":
+    "{count}/{cap} フレームをこのブラウザーにローカル保存します。ワールドセーブは小さいままです。",
 };
