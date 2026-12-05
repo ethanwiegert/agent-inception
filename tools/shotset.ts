@@ -19,6 +19,8 @@ interface Shot {
   time: number;
   /** Held cloud cover 0-1 (the same value every run so skies compare). */
   clouds: number;
+  /** Named spectator weather preset, when the shot needs a guaranteed mood. */
+  weather?: "clear" | "breezy" | "cloudy" | "rain" | "storm";
   /** Look id; natural when unset. */
   look?: string;
   /** Camera pose: dx/dz offset from its base, distance, pitch, yaw. */
@@ -144,6 +146,39 @@ const SHOTS: Shot[] = [
     at: 15_000,
   },
   {
+    name: "rain-day",
+    time: 0.52,
+    clouds: 0.86,
+    weather: "rain",
+    pose: { distance: 38, pitch: 0.28, yaw: 2.4 },
+    at: 15_500,
+  },
+  {
+    name: "rain-night-lamps",
+    time: 0.96,
+    clouds: 0.86,
+    weather: "rain",
+    pose: { distance: 15, pitch: 0.24, yaw: 0.8 },
+    poseBase: "village",
+    at: 15_700,
+  },
+  {
+    name: "post-rain-clearing",
+    time: 0.58,
+    clouds: 0.86,
+    weather: "cloudy",
+    pose: { dx: 6, dz: -34, distance: 34, pitch: 0.18, yaw: 0.4 },
+    at: 15_900,
+  },
+  {
+    name: "breezy-meadow",
+    time: 0.48,
+    clouds: 0.28,
+    weather: "breezy",
+    pose: { distance: 26, pitch: 0.25, yaw: 4.0 },
+    at: 16_100,
+  },
+  {
     name: "village",
     time: 0.38,
     clouds: 0.35,
@@ -256,7 +291,9 @@ try {
     // c.target is a Vec3 [x, y, z]: poses anchor at its x/z.
     const data = await browser.evaluate<string>(`(async () => {
       __game.setLook(${JSON.stringify(shot.look ?? "natural")});
-      __game.client.send({ type: "weather", clouds: ${shot.clouds} });
+      __game.client.send({ type: "weather", clouds: ${shot.clouds}, preset: ${
+      JSON.stringify(shot.weather ?? null)
+    } });
       __game.client.send({ type: "setTime", timeOfDay: ${shot.time} });
       await new Promise(r => setTimeout(r, 600));
       const c = __game.camera();

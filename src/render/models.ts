@@ -127,15 +127,20 @@ fn place(v: VIn, ii: u32) -> vec3f {
   var c = shadeWith(albedo, n, light, 1.0, 0.25) +
     albedo * (lampLight(in.world, n) + groundBounce(n)) +
     selfLit(albedo * in.glow * EMISSIVE);
+  // Rain-wet object tops darken slightly and turn glossy. Cheap sheltering comes from the
+  // upward-normal term: undersides and vertical faces stay mostly dry.
+  let wetTop = frame.weather2.y * smoothstep(0.3, 0.85, n.y) * (1.0 - in.leaf);
+  c *= 1.0 - wetTop * 0.13;
   // Plants sit in the meadow's pooled shade like the grass does; bodies and props keep theirs.
   if (in.leaf > 0.3) { c *= mix(1.0, fieldAt(in.world.xz).x, 0.5); }
   // The same specular term the terrain's pattern surfaces get: smooth Materials catch the sun,
   // wood and cloth stay matte. Off for leaves, whose sheen is the translucency below.
-  if (gloss > 0.02) {
+  let wetGloss = max(gloss, wetTop * 0.55);
+  if (wetGloss > 0.02) {
     let hdir = normalize(view + frame.sunDir.xyz);
     c += frame.sunColor.rgb * frame.sunDir.w * light *
-      pow(max(dot(n, hdir), 0.0), mix(12.0, 180.0, gloss * gloss)) * gloss * gloss * 0.6;
-    c += skyColor(reflect(-view, n)) * pow(1.0 - max(dot(n, view), 0.0), 5.0) * gloss * 0.5;
+      pow(max(dot(n, hdir), 0.0), mix(12.0, 180.0, wetGloss * wetGloss)) * wetGloss * wetGloss * 0.6;
+    c += skyColor(reflect(-view, n)) * pow(1.0 - max(dot(n, view), 0.0), 5.0) * wetGloss * 0.5;
   }
   // Sky light grazing the silhouette rounds off low-poly shapes and lifts them off the ground.
   let painterly = frame.lookParams.y;

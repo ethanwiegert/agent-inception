@@ -308,7 +308,9 @@ fn wetnessFrom(world: vec3f, shore: f32) -> f32 {
   // surfaces: stone and tiles get a soft sheen, the wet band goes glossy.
   let view = normalize(frame.cameraPos.xyz - in.world);
   var rough = patternRough(pattern);
-  let rainWet = select(0.0, frame.weather2.y, in.face == 2u && natural(block));
+  // Only the column's top surface is rain-wet: floors inside a roofed build stay dry.
+  let exposedTop = in.face == 2u && in.world.y > f32(s.r) + 0.55;
+  let rainWet = select(0.0, frame.weather2.y, exposedTop);
   if (rainWet > 0.0) { color *= 1.0 - rainWet * 0.16; }
   if (in.face == 2u) { rough = mix(rough, 0.2, max(wet, rainWet * 0.8)); }
   let gloss = 1.0 - rough;
@@ -342,6 +344,23 @@ fn wetnessFrom(world: vec3f, shore: f32) -> f32 {
     let bevel = smoothstep(0.0, 0.08, edge);
     let topEdge = smoothstep(0.86, 0.96, fuv.y) * select(0.0, 1.0, in.face != 2u && in.face != 3u);
     color *= mix(1.0, 0.86 + 0.14 * bevel + topEdge * 0.08, painterly * 0.85);
+  }
+
+  // Thin rain puddles in flat open pockets: a cool sky reflection and a crisp sun glint,
+  // noise-broken so they read as shallow water rather than a second terrain material.
+  if (exposedTop && !underWater && frame.weather2.y > 0.45) {
+    let puddlePatch = smoothstep(0.64, 0.82, valueNoise(in.world.xz * 2.4 + vec2f(4.2, 8.1))) *
+      smoothstep(0.3, 0.68, valueNoise(in.world.xz * 7.5 + vec2f(1.7, 5.3)));
+    let flat = smoothstep(0.82, 0.96, n.y);
+    let puddle = puddlePatch * flat * smoothstep(0.45, 0.78, frame.weather2.y);
+    if (puddle > 0.01) {
+      let r = reflect(-view, n2);
+      let skyRef = skyColor(r) * (0.45 + 0.55 * frame.sunColor.w);
+      color = mix(color, skyRef, puddle * 0.28);
+      let hp = normalize(view + frame.sunDir.xyz);
+      color += frame.sunColor.rgb * frame.sunDir.w * light *
+        pow(max(dot(n2, hp), 0.0), 260.0) * puddle * 1.6;
+    }
   }
 
   // Under water: light is absorbed with depth (red first) and dances in caustics.

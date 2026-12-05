@@ -60,8 +60,8 @@ flowchart LR
 | #  | Feature                                             | Spec                                                                   | Est. Effort | Depends On | Save Bump                     | Status     |
 | -- | --------------------------------------------------- | ---------------------------------------------------------------------- | ----------- | ---------- | ----------------------------- | ---------- |
 | 01 | Performance & Scaling Foundation (GPU + Sim)        | [`01-performance-scaling.md`](01-performance-scaling.md)               | ~14 h       | —          | None                          | `[x]` Done |
-| 02 | Expanded 512×512×64 World, Biomes & Visual Detail   | [`02-world-expansion-biomes.md`](02-world-expansion-biomes.md)         | ~14 h       | 01         | v4 → v5                       | `[ ]` Todo |
-| 03 | Living Weather, Directional Wind & Atmosphere       | [`03-living-weather-atmosphere.md`](03-living-weather-atmosphere.md)   | ~12 h       | 01, 02     | v5 → v6 (optional fields)     | `[ ]` Todo |
+| 02 | Expanded 512×512×64 World, Biomes & Visual Detail   | [`02-world-expansion-biomes.md`](02-world-expansion-biomes.md)         | ~14 h       | 01         | v4 → v5                       | `[x]` Done |
+| 03 | Living Weather, Directional Wind & Atmosphere       | [`03-living-weather-atmosphere.md`](03-living-weather-atmosphere.md)   | ~12 h       | 01, 02     | v5 → v6 (optional fields)     | `[x]` Done |
 | 04 | Living Ecosystems — Fauna Detail & Curated Critters | [`04-wildlife-detail-ecosystems.md`](04-wildlife-detail-ecosystems.md) | ~14 h       | 02, 03     | Compatible (defaulted)        | `[ ]` Todo |
 | 05 | Tactile World Physics — Swimming, Currents & Wind   | [`05-alive-physics-swimming.md`](05-alive-physics-swimming.md)         | ~14 h       | 01, 03, 04 | v6 → v7 (if Part/state added) | `[x]` Done |
 | 06 | Boats, Carts & Riding Across the Island             | [`06-boats-carts-riding.md`](06-boats-carts-riding.md)                 | ~12 h       | 05         | Compatible (defaulted)        | `[x]` Done |
