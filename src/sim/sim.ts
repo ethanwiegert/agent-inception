@@ -153,6 +153,8 @@ export interface Crop {
   planted: number;
   /** Ticks to ripen, fixed when planted. */
   grow: number;
+  /** Integrated growth, 0-1. Boosts apply forward only, so ripeness never regresses. */
+  progress?: number;
 }
 
 export type SimEvent =
@@ -195,8 +197,8 @@ export interface SaveData {
   dayOffset: number;
   savedAt: number;
   edits: number[];
-  /** [tile key, design, planted, grow] */
-  crops: [number, number, number, number][];
+  /** [tile key, design, planted, grow, scaled progress] */
+  crops: number[][];
   agents: Omit<Agent, "queue" | "anim" | "stride" | "notes" | "pace" | "sleeping">[];
   /** Trees, rocks, flowers etc. that differ from generation. */
   props?: PropDiff;
@@ -466,18 +468,33 @@ export class Sim {
     this.physics.wakeNear(this.objects.list, x + 0.5, y + 0.5, z + 0.5, 1.5);
   }
 
-  cropGrowth(crop: Crop, key?: number): number {
+  private cropBoost(key: number): number {
     let boost = this.weather().rain > 0.2 ? 1.35 : 1;
-    if (key !== undefined) {
-      const x = key % this.world.sizeX, z = Math.floor(key / this.world.sizeX);
-      if (
-        this.animals.some((a) =>
-          SPECIES[a.species]?.name === "bee" && a.mode !== AnimalMode.Sleep &&
-          Math.hypot(a.x - x, a.z - z) <= 6
-        )
-      ) boost *= 1.2;
+    const x = key % this.world.sizeX, z = Math.floor(key / this.world.sizeX);
+    if (
+      this.animals.some((a) =>
+        SPECIES[a.species]?.name === "bee" && a.mode !== AnimalMode.Sleep &&
+        Math.hypot(a.x - x, a.z - z) <= 6
+      )
+    ) boost *= 1.2;
+    return boost;
+  }
+
+  cropGrowth(crop: Crop, key?: number): number {
+    if (!crop.grow) return 1;
+    if (crop.progress !== undefined) return crop.progress;
+    const boost = key === undefined ? 1 : this.cropBoost(key);
+    return Math.min(1, ((this.tick - crop.planted) * boost) / crop.grow);
+  }
+
+  /** Grow crops a fixed tick at a time. Weather and bees boost forward progress only. */
+  private stepCrops() {
+    for (const [key, crop] of this.crops) {
+      if (!crop.grow || crop.progress === 1) continue;
+      const boost = this.cropBoost(key);
+      const base = crop.progress ?? Math.min(1, ((this.tick - crop.planted) * boost) / crop.grow);
+      crop.progress = Math.min(1, base + boost / crop.grow);
     }
-    return crop.grow ? Math.min(1, ((this.tick - crop.planted) * boost) / crop.grow) : 1;
   }
 
   addAgent(name: string): Agent {
@@ -710,6 +727,7 @@ export class Sim {
     this.tick++;
     this.rules.beginTick();
     this.stepAnimals();
+    this.stepCrops();
     for (const agent of this.agents) {
       // Bodies follow the ground: slopes while walking, edits while standing still. A sleeper
       // lies where their bed holds them.
@@ -1091,7 +1109,13 @@ export class Sim {
       dayOffset: this.dayOffset,
       savedAt,
       edits: [...this.edits].flat(),
-      crops: [...this.crops].map(([key, c]) => [key, c.design, c.planted, c.grow]),
+      crops: [...this.crops].map(([key, c]) => [
+        key,
+        c.design,
+        c.planted,
+        c.grow,
+        Math.round((c.progress ?? 0) * 1_000_000),
+      ]),
       props: this.props.diff(),
       objects: structuredClone(this.objects.list),
       animals: structuredClone(this.animals),
@@ -1151,8 +1175,13 @@ export class Sim {
     if (data.schools?.every((f) => schoolFits(sim.world, f))) {
       sim.schools = structuredClone(data.schools);
     }
-    for (const [key, design, planted, grow] of data.crops) {
-      sim.crops.set(key, { design, planted, grow });
+    for (const [key, design, planted, grow, progress] of data.crops) {
+      sim.crops.set(key, {
+        design,
+        planted,
+        grow,
+        ...(progress > 0 ? { progress: Math.min(1, progress / 1_000_000) } : {}),
+      });
     }
     for (const a of data.agents) {
       const agent = structuredClone(a);

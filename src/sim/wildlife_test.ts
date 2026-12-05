@@ -101,3 +101,33 @@ Deno.test("wildlife: frog, songbird and bee habitats populate 512² deterministi
   for (let i = 0; i < 300; i++) a.step(), b.step();
   assertEquals(a.save(0), b.save(0));
 });
+
+Deno.test("wildlife: ripened crops stay ripe when bees rest", async () => {
+  const { AnimalMode } = await import("./animals.ts");
+  const sim = new Sim(7);
+  sim.tick = 100;
+  const key = 20 + 20 * sim.world.sizeX;
+  sim.crops.set(key, { design: 1, planted: 0, grow: 400, progress: 0.997 });
+  const species = SPECIES.findIndex((s) => s.name === "bee");
+  const bee = {
+    id: 1001,
+    species,
+    herd: 1001,
+    x: 20.5,
+    y: 20,
+    z: 20.5,
+    yaw: 0,
+    anim: 0,
+    stride: 0,
+    mode: AnimalMode.Idle as number,
+    timer: 0,
+    tx: 20.5,
+    tz: 20.5,
+    readyAt: 0,
+  };
+  sim.animals.push(bee);
+  sim.step();
+  assert(sim.cropGrowth(sim.crops.get(key)!, key) === 1, "bee boost finishes ripening");
+  bee.mode = AnimalMode.Sleep;
+  assert(sim.cropGrowth(sim.crops.get(key)!, key) === 1, "ripe never regresses");
+});
