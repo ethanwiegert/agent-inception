@@ -837,6 +837,45 @@ export class Sim {
     }
   }
 
+  /** Soft deck constraint: light cargo visibly resting in a seat vehicle moves with the hull. */
+  private updateCargo() {
+    const R = new Float64Array(9);
+    for (const vehicle of this.objects.list) {
+      if (vehicle.held) continue;
+      const design = this.catalog.get(vehicle.design)?.content as DesignContent | undefined;
+      if (!design?.parts?.some((p) => p.part === "seat")) continue;
+      const hull = this.physics.shape(vehicle.design);
+      if (!hull || hull.fixed) continue;
+      const vc = this.physics.center(vehicle);
+      quatMatrix(vehicle.rot, R);
+      for (const cargo of this.objects.list) {
+        if (cargo === vehicle || cargo.held) continue;
+        const load = this.physics.shape(cargo.design);
+        if (!load || load.fixed || load.mass > hull.mass * 0.75) continue;
+        const cc = this.physics.center(cargo);
+        const rx = cc[0] - vc[0], ry = cc[1] - vc[1], rz = cc[2] - vc[2];
+        // Transpose(R) × relative center: is the load inside the hull's top footprint?
+        const lx = R[0] * rx + R[3] * ry + R[6] * rz;
+        const ly = R[1] * rx + R[4] * ry + R[7] * rz;
+        const lz = R[2] * rx + R[5] * ry + R[8] * rz;
+        const insetX = hull.box[0] + Math.min(0.35, load.box[0] * 0.4);
+        const insetZ = hull.box[2] + Math.min(0.35, load.box[2] * 0.4);
+        if (Math.abs(lx) > insetX || Math.abs(lz) > insetZ) continue;
+        if (ly < 0.05 || ly > hull.box[1] + load.box[1] + 0.7) continue;
+        // Contacts still resolve collision and friction; this only removes the unrealistic
+        // relative sliding a flat deck would otherwise allow during gentle vehicle motion.
+        const grip = 0.42;
+        cargo.vel[0] += (vehicle.vel[0] - cargo.vel[0]) * grip;
+        cargo.vel[2] += (vehicle.vel[2] - cargo.vel[2]) * grip;
+        cargo.vel[1] += (vehicle.vel[1] - cargo.vel[1]) * grip * 0.35;
+        if ((Math.abs(vehicle.vel[0]) + Math.abs(vehicle.vel[2])) > 0.05 && cargo.asleep) {
+          cargo.asleep = false;
+          this.physics.wake(cargo);
+        }
+      }
+    }
+  }
+
   /** Hold a carried Object over its villager's head, turning with them. */
   private holdUp(agent: Agent, o: WorldObject) {
     const rot = yawQuatOf(agent.yaw);
@@ -922,6 +961,7 @@ export class Sim {
     physics.wind[1] = Math.sin(weather.windAngle);
     physics.wind[2] = weather.windSpeed;
     physics.step(list, movers, 1 / TICK_HZ);
+    this.updateCargo();
     this.updateRiders();
     if (physics.moved.length) this.posesVersion++;
     for (const o of physics.moved) {

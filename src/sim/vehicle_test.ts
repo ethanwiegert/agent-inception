@@ -114,3 +114,33 @@ Deno.test("vehicles: adversary occupancy and non-seat rejection", () => {
   err(run(sim, "b", "ride", { x: site.x + 2, z: site.z + 2 }), "already rides");
   err(run(sim, "b", "ride", { x: site.x + 7, z: site.z + 7 }), "no rideable vehicle");
 });
+
+Deno.test("vehicles: light cargo stays with a wagon bed while steering", () => {
+  const sim = new Sim(1337, { sizeX: 256, sizeZ: 256, genVersion: 1 });
+  ok(run(sim, "a", "join", { name: "Fern" }));
+  const site = flatSite(sim);
+  const wagon = sim.catalog.byName("village wagon")!;
+  const crate = sim.catalog.add(
+    {
+      kind: "design",
+      name: "test cargo crate",
+      description: "test",
+      content: {
+        parts: [{ part: "box", material: "planks", at: [0.5, 0.5, 0.5], size: [0.7, 0.7, 0.7] }],
+      },
+    },
+    "test",
+    0,
+  ).id;
+  const vehicle = spawn(sim, wagon.id, [site.x + 2, site.g + 0.05, site.z + 2]);
+  const cargo = spawn(sim, crate, [site.x + 2.65, site.g + 0.72, site.z + 3.25]);
+  for (let i = 0; i < 50; i++) sim.step();
+  ok(run(sim, "a", "ride", { x: site.x + 2, z: site.z + 2 }));
+  const beforeV = sim.physics.center(vehicle), beforeC = sim.physics.center(cargo);
+  ok(run(sim, "a", "steer", { x: site.x + 7, z: site.z + 3 }));
+  const afterV = sim.physics.center(vehicle), afterC = sim.physics.center(cargo);
+  const vehicleMove = Math.hypot(afterV[0] - beforeV[0], afterV[2] - beforeV[2]);
+  const cargoMove = Math.hypot(afterC[0] - beforeC[0], afterC[2] - beforeC[2]);
+  assert(vehicleMove > 0.4, `wagon moved ${vehicleMove}`);
+  assert(cargoMove > vehicleMove * 0.45, `cargo followed ${cargoMove} of ${vehicleMove}`);
+});
