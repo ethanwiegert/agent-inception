@@ -861,7 +861,9 @@ export class Sim {
         const insetX = hull.box[0] + Math.min(0.35, load.box[0] * 0.4);
         const insetZ = hull.box[2] + Math.min(0.35, load.box[2] * 0.4);
         if (Math.abs(lx) > insetX || Math.abs(lz) > insetZ) continue;
-        if (ly < 0.05 || ly > hull.box[1] + load.box[1] + 0.7) continue;
+        // Deck contact, not the whole rigging volume: masts and sails otherwise catch
+        // objects merely thrown overhead.
+        if (ly < 0.05 || ly > Math.min(hull.box[1] + load.box[1] + 0.7, 1.45)) continue;
         // Contacts still resolve collision and friction; this only removes the unrealistic
         // relative sliding a flat deck would otherwise allow during gentle vehicle motion.
         const grip = 0.42;
