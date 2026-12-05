@@ -235,7 +235,7 @@ Deno.test("vehicles: a wagon on a raised deck routes across the level deck", () 
     for (let z = site.z + 1; z <= site.z + 3; z++) sim.setBlock(x, site.g + 1, z, 3);
   }
   const wagon = sim.catalog.byName("village wagon")!;
-  const vehicle = spawn(sim, wagon.id, [site.x + 2, site.g + 2.05, site.z + 2]);
+  spawn(sim, wagon.id, [site.x + 2, site.g + 2.05, site.z + 2]);
   for (let i = 0; i < 30; i++) sim.step();
   ok(run(sim, "a", "ride", { x: site.x + 2, z: site.z + 2 }));
   const text = ok(run(sim, "a", "steer", { x: site.x + 7, z: site.z + 2 }));
