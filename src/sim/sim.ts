@@ -419,12 +419,15 @@ export class Sim {
     clouds: number | null,
     preset: "natural" | "clear" | "breezy" | "cloudy" | "rain" | "storm" | null = null,
   ) {
+    const samePreset = this.spectatorPreset === preset;
     this.spectatorPreset = preset;
     const held = clouds === null || !Number.isFinite(clouds)
       ? null
       : Math.min(1, Math.max(0, clouds));
-    if (held === this.spectatorClouds) return;
+    if (samePreset && held === this.spectatorClouds) return;
     this.spectatorClouds = held;
+    // Presets override rain/wind directly, so even a paused clock must recompute immediately.
+    this.weatherCacheTick = -1;
     this.events.push({
       type: "village",
       agent: 0,
