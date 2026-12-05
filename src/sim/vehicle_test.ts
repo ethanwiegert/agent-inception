@@ -241,3 +241,31 @@ Deno.test("vehicles: a wagon on a raised deck routes across the level deck", () 
   const text = ok(run(sim, "a", "steer", { x: site.x + 7, z: site.z + 2 }));
   assert(!text.includes("can't reach"), text);
 });
+
+Deno.test("vehicles: dismantled cargo is forgotten by vehicle cargo coupling", () => {
+  const sim = new Sim(1337, { sizeX: 256, sizeZ: 256, genVersion: 1 });
+  ok(run(sim, "a", "join", { name: "Fern" }));
+  const site = flatSite(sim);
+  const wagon = sim.catalog.byName("village wagon")!;
+  const crate = sim.catalog.add(
+    {
+      kind: "design",
+      name: "test removable cargo crate",
+      description: "test",
+      content: {
+        parts: [{ part: "box", material: "planks", at: [0.5, 0.5, 0.5], size: [0.7, 0.7, 0.7] }],
+      },
+    },
+    "test",
+    0,
+  ).id;
+  const vehicle = spawn(sim, wagon.id, [site.x + 2, site.g + 0.05, site.z + 2]);
+  const cargo = spawn(sim, crate, [site.x + 2.65, site.g + 0.72, site.z + 3.25]);
+  for (let i = 0; i < 20; i++) sim.step();
+  sim.objects.remove(cargo);
+  for (let i = 0; i < 2; i++) sim.step();
+  const links = (sim as unknown as {
+    cargoLinks: WeakMap<WorldObject, Set<WorldObject>>;
+  }).cargoLinks.get(vehicle);
+  assert(!links?.size, `dismantled cargo was forgotten: ${links?.size ?? 0}`);
+});

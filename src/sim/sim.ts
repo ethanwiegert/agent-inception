@@ -875,6 +875,10 @@ export class Sim {
       if (!seat) continue;
       const hull = this.physics.shape(vehicle.design);
       if (!hull || hull.fixed) continue;
+      const remembered = this.cargoLinks.get(vehicle);
+      if (remembered) {
+        for (const cargo of remembered) if (!this.objects.get(cargo.id)) remembered.delete(cargo);
+      }
       const vc = this.physics.center(vehicle);
       const lastPose = this.cargoPose.get(vehicle);
       const moveX = lastPose ? vehicle.pos[0] - lastPose[0] : 0;
