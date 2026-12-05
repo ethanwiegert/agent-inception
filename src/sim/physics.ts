@@ -552,12 +552,15 @@ function surfacePoints(kind: number, hx: number, hy: number, hz: number): [
       for (let j = 0; j <= ny; j++) {
         for (let k = 0; k <= nz; k++) {
           const edges = +(i === 0 || i === nx) + +(j === 0 || j === ny) + +(k === 0 || k === nz);
-          if (!edges || edges === 1) continue; // inside, or a redundant face-center point
+          const horizontalFace = j === 0 || j === ny;
+          // Vertical face interiors are redundant, but horizontal face interiors are not: a wide
+          // slab can be held by a pillar entirely under its middle, away from every edge.
+          if (!edges || (edges === 1 && !horizontalFace)) continue;
           out.push([
             -hx + 2 * hx * i / nx,
             -hy + 2 * hy * j / ny,
             -hz + 2 * hz * k / nz,
-            edges === 3,
+            edges === 3 || (edges === 1 && horizontalFace),
           ]);
         }
       }

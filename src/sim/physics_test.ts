@@ -103,6 +103,25 @@ Deno.test("a dropped crate falls, lands on the ground and falls asleep there", (
   assert(sim.world.objectAt[key] === o.id);
 });
 
+Deno.test("a wide slab lands on a support under its center", () => {
+  const { sim, x, z, h, g } = site(10, 10);
+  // Dig a pit under the whole slab footprint except one central pillar.
+  for (let zz = z + 2; zz <= z + 7; zz++) {
+    for (let xx = x + 2; xx <= x + 7; xx++) {
+      if ((xx === x + 4 || xx === x + 5) && (zz === z + 4 || zz === z + 5)) continue;
+      for (let y = h; y >= h - 2; y--) sim.setBlock(xx, y, zz, Block.Air);
+    }
+  }
+  const slab = design(sim, "wide slab", [box("stone", [5, 0.3, 5])]);
+  const o = spawn(sim, slab, [x + 2, g + 0.6, z + 2]);
+  steps(sim, 160);
+  const expected = g; // origin at a bottom corner; the central pillar top is g.
+  assert(
+    Math.abs(o.pos[1] - expected) < 0.08,
+    `rests on central pillar: ${o.pos[1]} vs ${expected}, lean ${lean(o.rot)}`,
+  );
+});
+
 Deno.test("crates stack, and a tall plank pushed over at the top topples", () => {
   const { sim, x, z, g } = site();
   const crate = design(sim, "crate", [box("planks", [1, 1, 1])]);
