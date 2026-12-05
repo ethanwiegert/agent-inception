@@ -437,10 +437,8 @@ export function stepAnimals(
         a.anim = AnimalAnim.Walk;
       }
     }
-    // Height following is cheap when standing still and matters most while crossing tiles;
-    // stagger static corrections so dozens of animals don't rescan the column every tick.
-    if (a.anim === AnimalAnim.Walk || ((a.id + a.timer) % 5) === 0) {
-      a.y += (animalY(world, a) - a.y) * 0.35;
-    }
+    // Sleeping animals must settle with excavations and placed blocks too: height follows
+    // the column every tick, whether the animal is moving or not.
+    a.y += (animalY(world, a) - a.y) * 0.35;
   }
 }
