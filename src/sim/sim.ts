@@ -153,8 +153,8 @@ export interface Crop {
   planted: number;
   /** Ticks to ripen, fixed when planted. */
   grow: number;
-  /** Integrated growth, 0-1. Boosts apply forward only, so ripeness never regresses. */
-  progress?: number;
+  /** Once ripe, a crop stays ripe even if a passing boost later goes away. */
+  ripe?: true;
 }
 
 export type SimEvent =
@@ -481,19 +481,15 @@ export class Sim {
   }
 
   cropGrowth(crop: Crop, key?: number): number {
-    if (!crop.grow) return 1;
-    if (crop.progress !== undefined) return crop.progress;
+    if (!crop.grow || crop.ripe) return 1;
     const boost = key === undefined ? 1 : this.cropBoost(key);
     return Math.min(1, ((this.tick - crop.planted) * boost) / crop.grow);
   }
 
-  /** Grow crops a fixed tick at a time. Weather and bees boost forward progress only. */
+  /** Latch ripeness once a crop reaches it. Boosts are clock-based, but never taken away. */
   private stepCrops() {
     for (const [key, crop] of this.crops) {
-      if (!crop.grow || crop.progress === 1) continue;
-      const boost = this.cropBoost(key);
-      const base = crop.progress ?? Math.min(1, ((this.tick - crop.planted) * boost) / crop.grow);
-      crop.progress = Math.min(1, base + boost / crop.grow);
+      if (!crop.ripe && this.cropGrowth(crop, key) >= 1) crop.ripe = true;
     }
   }
 
@@ -1114,7 +1110,7 @@ export class Sim {
         c.design,
         c.planted,
         c.grow,
-        Math.round((c.progress ?? 0) * 1_000_000),
+        c.ripe ? 1 : 0,
       ]),
       props: this.props.diff(),
       objects: structuredClone(this.objects.list),
@@ -1180,7 +1176,7 @@ export class Sim {
         design,
         planted,
         grow,
-        ...(progress > 0 ? { progress: Math.min(1, progress / 1_000_000) } : {}),
+        ...(progress ? { ripe: true as const } : {}),
       });
     }
     for (const a of data.agents) {

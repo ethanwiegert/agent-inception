@@ -107,7 +107,7 @@ Deno.test("wildlife: ripened crops stay ripe when bees rest", async () => {
   const sim = new Sim(7);
   sim.tick = 100;
   const key = 20 + 20 * sim.world.sizeX;
-  sim.crops.set(key, { design: 1, planted: 0, grow: 400, progress: 0.997 });
+  sim.crops.set(key, { design: 1, planted: 0, grow: 60 });
   const species = SPECIES.findIndex((s) => s.name === "bee");
   const bee = {
     id: 1001,

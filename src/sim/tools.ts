@@ -687,7 +687,7 @@ const HANDLERS: Record<string, Handler> = {
         agent.inventory[seed]--;
         const plant = { design: design.id, planted: sim.tick, grow };
         if (sim.world.get(x, y, z) === Block.Farmland) {
-          sim.crops.set(z * sizeX + x, { ...plant, progress: 0 });
+          sim.crops.set(z * sizeX + x, plant);
           sim.cropsVersion++;
         } else sim.props.set(x, z, plant);
         sim.fire("planted", agent, x, y, z, design.name);
