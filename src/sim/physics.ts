@@ -49,10 +49,8 @@ const RESTITUTION = 0.2;
 const BOUNCE_SPEED = 1.5;
 const MAX_SPEED = 25;
 const MAX_SPIN = 20;
-/** A body this still for this many ticks falls asleep. */
-const SLEEP_SPEED = 0.07;
-const SLEEP_SPIN = 0.12;
-const SLEEP_TICKS = 15;
+/** A body visibly still for this many ticks falls asleep. */
+const SLEEP_TICKS = 4;
 /** An awake body moving faster than this wakes the sleeping bodies it touches. */
 const WAKE_SPEED = 0.25;
 /** Per-second damping in air, and extra in water per submerged share. */
@@ -62,6 +60,10 @@ const WATER_DRAG = 1.6;
 const WATER_SPIN_DRAG = 2;
 /** Per-second spin lost to the grass while touching the ground: a pushed ball rolls a few tiles. */
 const ROLL_DRAG = 1.2;
+const GROUND_DRAG = 1.0;
+const REST_DAMP_SPEED = 0.35;
+const REST_DAMP = 12;
+const SLEEP_POS = 0.005;
 /** Water surfaces sit this far below the top of their water block (as drawn). */
 const SURFACE_DROP = 0.12;
 /** Trees and rocks stop bodies like a post this wide (half) and tall. */
@@ -532,7 +534,7 @@ function surfacePoints(kind: number, hx: number, hy: number, hz: number): [
       for (let j = 0; j <= ny; j++) {
         for (let k = 0; k <= nz; k++) {
           const edges = +(i === 0 || i === nx) + +(j === 0 || j === ny) + +(k === 0 || k === nz);
-          if (!edges) continue; // inside
+          if (!edges || edges === 1) continue; // inside, or a redundant face-center point
           out.push([
             -hx + 2 * hx * i / nx,
             -hy + 2 * hy * j / ny,
@@ -643,6 +645,15 @@ class Rt {
   index = 0;
   /** The last step its group was settled in. */
   stamp = 0;
+  /** Touched anything in the current substep. */
+  contact = false;
+  /** Pose at the start of the tick, for sleep stillness measured as visible motion. */
+  startP = new Float64Array(3);
+  startQ = new Float64Array(4);
+  /** Smoothed visible pose motion of this root body, blocks per tick. */
+  motion = -1;
+  /** Its index in the step's all-bodies array. */
+  allIndex = 0;
   constructor(public o: BodyState, readonly piece: number) {
     this.s = o;
   }
@@ -802,14 +813,23 @@ export class Physics {
   }
 
   /** Broadphase cell size in blocks: bodies are binned into every cell their bounds reach. */
-  private static readonly CELL = 4;
-  private gridHead = new Int32Array(1 << 13);
-  private entBody = new Int32Array(1 << 13);
-  private entNext = new Int32Array(1 << 13);
+  private static readonly CELL = 1;
+  private gridHead = new Int32Array(1 << 15);
+  private entBody = new Int32Array(1 << 15);
+  private entNext = new Int32Array(1 << 15);
   private entCount = 0;
   /** Candidate pairs, packed i * 2^24 + j, each emitted once by the canonical-cell rule. */
   private pairs = new Float64Array(1 << 13);
   private pairCount = 0;
+
+  /** Movers binned over the horizontal plane, so bodies don't scan every animal every substep. */
+  private static readonly MOVER_CELL = 4;
+  private moverHead = new Int32Array(0);
+  private moverNext = new Int32Array(0);
+  private moverSeen = new Uint32Array(0);
+  private moverList = new Int32Array(0);
+  private moverStamp = 0;
+  private moverRadius = 0;
   /** Union-find scratch for the sleep islands, rebuilt each tick. */
   private islandParent = new Int32Array(0);
   private islandBins = new Map<number, BodyState[]>();
@@ -915,8 +935,8 @@ export class Physics {
     for (let i = 1; i < n; i++) if (all[i].o === all[i - 1].o) this.unionIsland(p, i - 1, i);
     const c = this.contacts;
     for (let k = 0; k < c.n; k++) {
-      const a = this.ia[k], b = this.ib[k];
-      if (a >= 0 && b >= 0) this.unionIsland(p, a, b);
+      const a = c.a[k], b = c.b[k];
+      if (a && b) this.unionIsland(p, a.allIndex, b.allIndex);
     }
     const bins = this.islandBins;
     for (const arr of bins.values()) arr.length = 0;
@@ -1014,6 +1034,8 @@ export class Physics {
     if (!a?.movable || o.held) return;
     if (o.asleep) o.asleep = false;
     o.still = 0;
+    const seed = this.rts.get(o.id * 16);
+    if (seed) seed.motion = -1;
     for (let k = 0; k < a.shapes.length; k++) {
       const rt = this.rts.get(o.id * 16 + k);
       if (rt) rt.posed = false;
@@ -1140,6 +1162,7 @@ export class Physics {
         if (k === 0) group = rt.group;
         else if (rt.group !== group) rt.group = group!;
         group![k] = rt;
+        rt.allIndex = all.length;
         all.push(rt);
         rt.queued = rt.dynamic;
         if (rt.dynamic) awake.push(rt);
@@ -1154,9 +1177,14 @@ export class Physics {
         }
       }
     }
+    this.binMovers();
     this.wakeByMovers();
     if (!awake.length) return;
-    for (const rt of awake) rt.impact = 0;
+    for (const rt of awake) {
+      rt.impact = 0;
+      rt.startP.set(rt.p);
+      rt.startQ.set(rt.q);
+    }
     const h = dt / SUBSTEPS;
     for (let s = 0; s < SUBSTEPS; s++) this.substep(h);
     this.computeIslands();
@@ -1169,6 +1197,29 @@ export class Physics {
     }
     for (const o of list) delete o.force;
     this.sleepIslands(dt);
+  }
+
+  private binMovers() {
+    const movers = this.movers, w = this.world, cell = Physics.MOVER_CELL;
+    const nx = Math.max(1, Math.ceil(w.sizeX / cell)), nz = Math.max(1, Math.ceil(w.sizeZ / cell));
+    if (this.moverHead.length !== nx * nz) this.moverHead = new Int32Array(nx * nz);
+    if (this.moverNext.length < movers.length) {
+      this.moverNext = new Int32Array(Math.max(64, movers.length * 2));
+      this.moverSeen = new Uint32Array(this.moverNext.length);
+      this.moverList = new Int32Array(this.moverNext.length);
+    }
+    this.moverHead.fill(-1);
+    let radius = 0;
+    for (let m = 0; m < movers.length; m++) {
+      const mv = movers[m];
+      radius = Math.max(radius, mv.radius);
+      const cx = Math.max(0, Math.min(nx - 1, Math.floor(mv.x / cell)));
+      const cz = Math.max(0, Math.min(nz - 1, Math.floor(mv.z / cell)));
+      const key = cz * nx + cx;
+      this.moverNext[m] = this.moverHead[key];
+      this.moverHead[key] = m;
+    }
+    this.moverRadius = radius;
   }
 
   /** A villager or animal walking into a sleeping body wakes it, so they can shove it. */
@@ -1268,6 +1319,7 @@ export class Physics {
     const c = this.contacts;
     c.n = 0;
     for (const rt of this.awake) {
+      rt.contact = false;
       this.collideWorld(rt);
       this.collideMovers(rt);
     }
@@ -1290,8 +1342,8 @@ export class Physics {
       }
       this.collidePair(a, b);
     }
-    this.prepare(h);
-    for (let it = 0; it < ITERATIONS; it++) this.solve();
+    const iterations = this.prepare(h) ? ITERATIONS : 4;
+    for (let it = 0; it < iterations; it++) this.solve();
     this.unload();
     this.report();
     for (const rt of this.awake) this.integrate(rt, h);
@@ -1337,8 +1389,12 @@ export class Physics {
       w[0] += I[0] * tx + I[2] * tz, w[1] += I[3] * tx + I[5] * tz, w[2] += I[6] * tx + I[8] * tz;
     }
     const share = total ? wet / total : 0;
-    const lin = Math.max(0, 1 - (AIR_DRAG + WATER_DRAG * share) * h);
     const grounded = (rt.o.air ?? 0) === 0 ? ROLL_DRAG : 0;
+    // Sliding resistance on the ground, but not for a clearly rolling or tumbling body.
+    const sliding = grounded && rt.group.length === 1 && Math.hypot(w[0], w[1], w[2]) < 1
+      ? GROUND_DRAG
+      : 0;
+    const lin = Math.max(0, 1 - (AIR_DRAG + WATER_DRAG * share + sliding) * h);
     const ang = Math.max(0, 1 - (AIR_SPIN_DRAG + WATER_SPIN_DRAG * share + grounded) * h);
     for (let k = 0; k < 3; k++) v[k] *= lin, w[k] *= ang;
   }
@@ -1406,13 +1462,14 @@ export class Physics {
         count++;
         if (deep < 0 || f[i * 7 + 6] > f[deep * 7 + 6]) deep = i;
       }
-      if (count <= 4) {
+      const keep = b ? 4 : 3;
+      if (count <= keep) {
         for (let i = 0; i < n; i++) if (bk[i] === q) this.emit(a, b, i, mover, kvx, kvy, kvz, cap);
         continue;
       }
       const pick = this.pick;
       pick[0] = deep, pick[1] = pick[2] = pick[3] = -1;
-      for (let slot = 1; slot < 4; slot++) {
+      for (let slot = 1; slot < keep; slot++) {
         let best = -1, bestScore = -1;
         for (let i = 0; i < n; i++) {
           if (bk[i] !== q || i === pick[0] || i === pick[1] || i === pick[2]) continue;
@@ -1434,7 +1491,7 @@ export class Physics {
         if (best < 0) break;
         pick[slot] = best;
       }
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < keep; i++) {
         if (pick[i] >= 0) this.emit(a, b, pick[i], mover, kvx, kvy, kvz, cap);
       }
     }
@@ -1710,6 +1767,13 @@ export class Physics {
     const pts = rt.pts;
     for (let i = 0; i < pts.length; i += 3) {
       const px = pts[i], py = pts[i + 1], pz = pts[i + 2];
+      const ix = Math.floor(px), iz = Math.floor(pz);
+      if (ix >= 0 && iz >= 0 && ix < w.sizeX && iz < w.sizeZ) {
+        const key = iz * w.sizeX + ix;
+        // Most surface points are in open air over their column: reject them from the cheap
+        // column-height arrays before the voxel scan in pointInWorld.
+        if (py > w.top[key] + 1.01 + (w.propSolid[key] ? PROP_HEIGHT : 0)) continue;
+      }
       if (this.pointInWorld(px, py, pz)) {
         const n = this.hn;
         this.candidate(px, py, pz, n[0], n[1], n[2], n[3]);
@@ -1725,8 +1789,32 @@ export class Physics {
 
   /** Villagers and animals are moving capsules: they shove light bodies and stop at heavy ones. */
   private collideMovers(rt: Rt) {
-    const movers = this.movers;
-    for (let m = 0; m < movers.length; m++) {
+    const movers = this.movers, cell = Physics.MOVER_CELL, w = this.world;
+    const nx = Math.max(1, Math.ceil(w.sizeX / cell)), nz = Math.max(1, Math.ceil(w.sizeZ / cell));
+    const reachMax = rt.shape.radius + this.moverRadius;
+    const x0 = Math.max(0, Math.floor((rt.p[0] - reachMax) / cell));
+    const x1 = Math.min(nx - 1, Math.floor((rt.p[0] + reachMax) / cell));
+    const z0 = Math.max(0, Math.floor((rt.p[2] - reachMax) / cell));
+    const z1 = Math.min(nz - 1, Math.floor((rt.p[2] + reachMax) / cell));
+    const stamp = ++this.moverStamp, seen = this.moverSeen, list = this.moverList;
+    let found = 0;
+    for (let cz = z0; cz <= z1; cz++) {
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let m = this.moverHead[cz * nx + cx]; m >= 0; m = this.moverNext[m]) {
+          if (seen[m] === stamp) continue;
+          seen[m] = stamp;
+          list[found++] = m;
+        }
+      }
+    }
+    for (let i = 1; i < found; i++) {
+      const m = list[i];
+      let j = i - 1;
+      while (j >= 0 && list[j] > m) list[j + 1] = list[j--];
+      list[j + 1] = m;
+    }
+    for (let mi = 0; mi < found; mi++) {
+      const m = list[mi];
       const mv = movers[m];
       if (mv.ignore === rt.o.id) continue;
       const ya = mv.y + mv.bottom + mv.radius, yb = mv.y + mv.top - mv.radius;
@@ -2002,7 +2090,8 @@ export class Physics {
    * Per contact and direction (normal, two tangents): the jacobian rows (rA × d, rB × d) and the
    * angular responses I⁻¹(r × d), so solving is a few dot products on flat arrays.
    */
-  private prepare(h: number) {
+  /** Whether any contact is between two dynamic bodies (the expensive stacked case). */
+  private prepare(h: number): boolean {
     const c = this.contacts, f = c.f, awake = this.awake, n = awake.length;
     if (this.sm.length < n) {
       this.sv = new Float64Array(n * 6),
@@ -2017,10 +2106,13 @@ export class Physics {
       this.si.set(rt.invIw, i * 9);
     }
     if (this.ia.length < c.n) this.ia = new Int32Array(c.cap), this.ib = new Int32Array(c.cap);
+    let pairs = false;
     for (let k = 0; k < c.n; k++) {
       const o = k * Contacts.F, a = c.a[k], b = c.b[k];
       this.ia[k] = a.index;
       this.ib[k] = b?.dynamic ? b.index : -1;
+      a.contact = true;
+      if (b?.dynamic) b.contact = true, pairs = true;
       const nx = f[o + NX], ny = f[o + NX + 1], nz = f[o + NX + 2];
       const rax = f[o + PX] - a.p[0], ray = f[o + PX + 1] - a.p[1], raz = f[o + PX + 2] - a.p[2];
       const rbx = b ? f[o + PX] - b.p[0] : 0, rby = b ? f[o + PX + 1] - b.p[1] : 0;
@@ -2074,6 +2166,7 @@ export class Physics {
       if (c.mover[k] < 0) a.impact = Math.max(a.impact, -vn);
     }
     this.prepareJoints(h);
+    return pairs || this.rows.n > 0;
   }
 
   // ---------------------------------------------------------------- joints
@@ -2445,6 +2538,10 @@ export class Physics {
     if (sp > MAX_SPEED) { for (let k = 0; k < 3; k++) v[k] *= MAX_SPEED / sp; }
     const sw = Math.hypot(w[0], w[1], w[2]);
     if (sw > MAX_SPIN) { for (let k = 0; k < 3; k++) w[k] *= MAX_SPIN / sw; }
+    if (rt.contact && sp < REST_DAMP_SPEED) {
+      const d = Math.max(0, 1 - REST_DAMP * h);
+      for (let k = 0; k < 3; k++) v[k] *= d, w[k] *= d;
+    }
     p[0] += v[0] * h, p[1] += v[1] * h, p[2] += v[2] * h;
     // q += ½ (ω, 0) q h
     const qx = q[0], qy = q[1], qz = q[2], qw = q[3], k = 0.5 * h;
@@ -2476,20 +2573,24 @@ export class Physics {
   private settle(group: Rt[]) {
     const o = group[0].o;
     this.moved.push(o);
-    let impact = 0, still = true;
+    let impact = 0, motion = 0;
     for (const rt of group) {
       if (!rt.dynamic) continue;
       impact = Math.max(impact, rt.impact);
-      const v = rt.v, w = rt.w;
-      if (
-        Math.hypot(v[0], v[1], v[2]) >= SLEEP_SPEED || Math.hypot(w[0], w[1], w[2]) >= SLEEP_SPIN
-      ) {
-        still = false;
-      }
+      const dx = rt.p[0] - rt.startP[0], dy = rt.p[1] - rt.startP[1], dz = rt.p[2] - rt.startP[2];
+      const move = Math.hypot(dx, dy, dz);
+      const dot = Math.abs(
+        rt.q[0] * rt.startQ[0] + rt.q[1] * rt.startQ[1] + rt.q[2] * rt.startQ[2] +
+          rt.q[3] * rt.startQ[3],
+      );
+      const turn = 2 * Math.acos(Math.min(1, dot)) * rt.shape.radius;
+      motion = Math.max(motion, move, turn);
     }
+    const root = group[0];
+    root.motion = root.motion < 0 ? motion : root.motion * 0.25 + motion * 0.75;
     const air = o.air ?? 0;
     if (impact > LAND_SPEED && air > 2) this.landings.push({ body: o, speed: impact });
     o.air = impact > 0 ? 0 : air + 1;
-    o.still = still ? (o.still ?? 0) + 1 : 0;
+    o.still = root.motion < SLEEP_POS ? (o.still ?? 0) + 1 : 0;
   }
 }

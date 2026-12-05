@@ -154,6 +154,13 @@ function spawnCratesPiled(sim: Sim, n: number) {
   }
 }
 
+function warmPhysicsBench() {
+  // Let the JIT see the collision and solver paths once; compilation is not per-tick physics cost.
+  const sim = new Sim(SEED + 1);
+  spawnCratesSpread(sim, 40);
+  for (let i = 0; i < 30; i++) sim.step();
+}
+
 function physicsBench(kind: "spread" | "piled" | "carts"): Stats {
   const sim = new Sim(SEED);
   if (kind === "carts") {
@@ -225,6 +232,7 @@ err("bench: sim_empty_200ticks…");
 }
 
 err("bench: physics_500_spread…");
+warmPhysicsBench();
 results["physics_500_spread"] = physicsBench("spread");
 err("bench: physics_500_piled…");
 results["physics_500_piled"] = physicsBench("piled");
