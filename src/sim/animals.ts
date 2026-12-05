@@ -386,7 +386,7 @@ export function stepAnimals(
               const x = Math.floor(ox + (arng.next() * 2 - 1) * r);
               const z = Math.floor(oz + (arng.next() * 2 - 1) * r);
               if (x < 1 || z < 1 || x >= world.sizeX - 1 || z >= world.sizeZ - 1) continue;
-              const floor = world.floorBelow(x, z, Math.floor(a.y + 2));
+              const floor = world.floorBelow(x, z, Math.floor(a.y));
               if (floor >= 0 && sheltered(world, x, z, floor) && canEnter(world, a, x, z)) {
                 a.tx = x + 0.5, a.tz = z + 0.5;
                 break;
