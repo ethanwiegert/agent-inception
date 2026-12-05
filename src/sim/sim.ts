@@ -53,6 +53,8 @@ export const Anim = {
   /** Asleep, lying down. */
   Sleep: 8,
   Eat: 9,
+  Wade: 10,
+  Swim: 11,
 } as const;
 
 /** A blow this fast (blocks/s) with this much momentum (tonne · blocks/s) knocks a villager over. */

@@ -500,7 +500,7 @@ export function buildBodies(
     };
     const t = time + a.id * 1.7;
     const phase = a.stride * 2.4;
-    const walking = a.anim === Anim.Walk;
+    const walking = a.anim === Anim.Walk || a.anim === Anim.Wade || a.anim === Anim.Swim;
 
     let legSwing = 0, armL = 0, armR = 0, bob = 0, lean = 0, headPitch = 0, headYaw = 0, crouch = 0;
     const work = 0.5 + 0.5 * Math.sin(t * 6);
@@ -512,6 +512,23 @@ export function buildBodies(
         bob = Math.abs(Math.cos(phase)) * 0.045;
         lean = 0.06;
         break;
+      case Anim.Wade:
+        legSwing = Math.sin(phase) * 0.42;
+        armL = -Math.sin(phase) * 0.28;
+        armR = Math.sin(phase) * 0.28;
+        bob = Math.abs(Math.cos(phase)) * 0.065;
+        lean = 0.1;
+        break;
+      case Anim.Swim: {
+        const stroke = Math.sin(t * 5.2);
+        legSwing = stroke * 0.28;
+        armL = -1.1 + stroke * 0.7;
+        armR = -1.1 - stroke * 0.7;
+        bob = Math.sin(t * 2.2) * 0.04;
+        lean = 0.48;
+        headPitch = -0.18;
+        break;
+      }
       case Anim.Till:
         armR = -2.0 + work * 1.4;
         armL = -0.9 + work * 0.5;

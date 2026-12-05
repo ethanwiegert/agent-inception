@@ -1,4 +1,4 @@
-import { findPath, levelAt, MAX_HOP_DOWN, octile } from "./path.ts";
+import { findPath, levelAt, MAX_HOP_DOWN, MAX_WADE, octile } from "./path.ts";
 import { quatMatrix } from "./physics.ts";
 import { type Agent, Anim, type Job, type Sim, TICK_HZ } from "./sim.ts";
 
@@ -66,6 +66,13 @@ export function* walk(
       agent.x += (dx / d) * s;
       agent.z += (dz / d) * s;
       agent.stride += s;
+      const floor = sim.world.floorBelow(
+        Math.floor(agent.x),
+        Math.floor(agent.z),
+        Math.ceil(agent.y),
+      );
+      const depth = sim.world.waterDepth(Math.floor(agent.x), Math.floor(agent.z), floor);
+      agent.anim = depth > MAX_WADE ? Anim.Swim : depth > 0 ? Anim.Wade : Anim.Walk;
       agent.yaw = turn(agent.yaw, Math.atan2(dx, dz), 0.35);
       yield;
     }
