@@ -250,6 +250,8 @@ export interface RelationContent {
   count: number;
   /** grows_into only: game hours from planting to grown. */
   hours?: number;
+  /** made_from only: extra inputs beyond the primary `to` ingredient. */
+  ingredients?: { material: string; count: number }[];
 }
 
 export type Content =
@@ -1130,7 +1132,7 @@ function validateRelation(
   c: Catalog,
   author: string,
 ): RelationContent {
-  onlyKeys(o, ["type", "from", "to", "count", "hours"], "relation");
+  onlyKeys(o, ["type", "from", "to", "count", "hours", "ingredients"], "relation");
   const type = String(o.type ?? "").trim().toLowerCase();
   if (!(ENGINE_RELATIONS as readonly string[]).includes(type) && !FREE_RELATION_RE.test(type)) {
     throw new Error(
@@ -1180,6 +1182,26 @@ function validateRelation(
     }
     if (author !== NATURE && out.count > LIMITS.recipeCount) {
       throw new Error(`A recipe makes at most ${LIMITS.recipeCount} from each ingredient.`);
+    }
+    if (o.ingredients !== undefined) {
+      if (!Array.isArray(o.ingredients) || o.ingredients.length > 4) {
+        throw new Error("ingredients is a list of at most 4 {material, count} inputs.");
+      }
+      out.ingredients = o.ingredients.map((raw, i) => {
+        if (!isObject(raw)) throw new Error(`ingredients[${i}] is {material, count}.`);
+        onlyKeys(raw, ["material", "count"], `ingredients[${i}]`);
+        const m = c.resolve(raw.material, "material");
+        if (m.kind !== "material") {
+          throw new Error(`ingredients[${i}].material must be a Material.`);
+        }
+        if (m.retired) throw new Error(`"${m.name}" is retired.`);
+        return {
+          material: m.name,
+          count: Math.round(
+            numberIn(raw.count ?? 1, 1, LIMITS.relationCount, `ingredients[${i}].count`),
+          ),
+        };
+      });
     }
     // No loops: crafting round a cycle would make something from nothing.
     const seen = new Set<number>(), stack = [to.id];

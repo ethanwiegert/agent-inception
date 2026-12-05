@@ -42,7 +42,11 @@ export const CATALOG_TOOL_DEFS: ToolDef[] = [
       type: "object",
       properties: {
         kind: { type: "string", enum: [...KINDS] },
-        text: { type: "string", description: "Words to look for in names and descriptions." },
+        text: {
+          type: "string",
+          description:
+            "Words to look for in names, descriptions, parts/materials, and Rule trigger/effect names.",
+        },
         author: { type: "string", description: 'A villager\'s name, or "nature".' },
         property: {
           type: "string",
@@ -493,7 +497,7 @@ function find(sim: Sim, args: Args): string {
   if (typeof args.text === "string" && args.text.trim()) {
     const words = args.text.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
     filters.push((e) => {
-      const hay = `${e.name} ${e.description}`.toLowerCase();
+      const hay = `${e.name} ${e.description} ${JSON.stringify(e.content)}`.toLowerCase();
       return words.every((w) => hay.includes(w));
     });
     said.push(`text "${args.text.trim().slice(0, 40)}"`);

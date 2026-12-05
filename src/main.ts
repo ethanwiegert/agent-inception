@@ -19,6 +19,7 @@ import {
   t,
 } from "./i18n.ts";
 import { Overlay, project, TAG_HEIGHT } from "./overlay.ts";
+import { createShareStudio } from "./sharestudio.ts";
 import { createFrameStats } from "./perf.ts";
 import { pref, setPref } from "./prefs.ts";
 import { newSecret, relayFor } from "../relay/core.ts";
@@ -30,6 +31,7 @@ import { SimClient } from "./simclient.ts";
 import { createSupportLinks } from "./support.ts";
 
 const canvas = document.getElementById("view") as HTMLCanvasElement;
+let shareStudio: ReturnType<typeof createShareStudio> | null = null;
 const params = new URLSearchParams(location.search);
 // Initialize localization first so `#about`, fatal WebGPU errors and corner links match the user's
 // browser language (or `?lang=` / saved preference) from the very first paint.
@@ -244,6 +246,9 @@ client.onEvent = (event) => {
   } else if (event.type === "rule") {
     if (event.agent) overlay.say(event.agent, event.text, performance.now());
     overlay.log(`✦ ${event.rule}`, event.text);
+  } else if (event.type === "moment") {
+    overlay.log(`★ ${event.kind.replace(/_/g, " ")}`, event.text);
+    void shareStudio?.moment(event.text);
   } else if (event.type === "catalog") {
     overlay.log(event.agent ? agentName(event.agent) : t("feed.catalog"), event.text);
   } else if (event.type === "physics") {
@@ -569,6 +574,8 @@ const worldHandlers = {
 };
 
 // ---------------------------------------------------------------- spectator UI
+
+if (!headless) shareStudio = createShareStudio(canvas, () => captureView(null, 1200, 800));
 
 const panel = createDevPanel({
   quality: (q) => {

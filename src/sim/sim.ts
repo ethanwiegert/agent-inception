@@ -158,6 +158,7 @@ export interface Crop {
 export type SimEvent =
   | { type: "say"; agent: number; text: string }
   | { type: "joined"; agent: number }
+  | { type: "moment"; kind: string; text: string; x: number; y: number; z: number }
   | { type: "catch"; agent: number; fish: string }
   /** A Rule's `say` effect; agent is 0 for timer Rules. */
   | { type: "rule"; agent: number; rule: string; text: string }
@@ -620,7 +621,7 @@ export class Sim {
     agents: number[],
     label: string,
   ) {
-    return addMoment(this.moments, {
+    const m = addMoment(this.moments, {
       tick: this.tick,
       day: Math.floor((this.tick + this.dayOffset) / TICKS_PER_DAY) + 1,
       kind,
@@ -630,6 +631,8 @@ export class Sim {
       agents,
       label,
     });
+    this.events.push({ type: "moment", kind: m.kind, text: m.label, x: m.x, y: m.y, z: m.z });
+    return m;
   }
 
   fire(event: RuleEvent, agent: Agent | null, x: number, y: number, z: number, what: string) {
