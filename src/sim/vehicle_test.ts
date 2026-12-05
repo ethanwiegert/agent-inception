@@ -226,3 +226,18 @@ Deno.test("vehicles: steering fits beneath a high roof", () => {
     `passed beneath roof at ${sim.physics.center(vehicle)}`,
   );
 });
+
+Deno.test("vehicles: a wagon on a raised deck routes across the level deck", () => {
+  const sim = new Sim(1337, { sizeX: 256, sizeZ: 256, genVersion: 1 });
+  ok(run(sim, "a", "join", { name: "Fern" }));
+  const site = flatSite(sim);
+  for (let x = site.x + 2; x <= site.x + 7; x++) {
+    for (let z = site.z + 1; z <= site.z + 3; z++) sim.setBlock(x, site.g + 1, z, 3);
+  }
+  const wagon = sim.catalog.byName("village wagon")!;
+  const vehicle = spawn(sim, wagon.id, [site.x + 2, site.g + 2.05, site.z + 2]);
+  for (let i = 0; i < 30; i++) sim.step();
+  ok(run(sim, "a", "ride", { x: site.x + 2, z: site.z + 2 }));
+  const text = ok(run(sim, "a", "steer", { x: site.x + 7, z: site.z + 2 }));
+  assert(!text.includes("can't reach"), text);
+});
