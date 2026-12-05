@@ -1400,20 +1400,6 @@ export class Physics {
       const water = world.waterTop[iz * world.sizeX + ix];
       const vol = volume(part.kind, part.h[0], part.h[1], part.h[2]);
       total += vol;
-      // Sails catch gusts at their own centers, not at the object's center of mass: off-center
-      // cloth on a free axle therefore spins a mill or vane instead of only translating it.
-      if (windSpeed > 1.0 && part.sail) {
-        const force = windSpeed * windSpeed * 0.028 * Math.cbrt(vol * vol) * h;
-        const fx = windX * force, fz = windZ * force;
-        v[0] += fx * rt.invMass, v[2] += fz * rt.invMass;
-        const rx = cx - rt.p[0], ry = cy - rt.p[1], rz = cz - rt.p[2];
-        // r × (fx, 0, fz)
-        const tx = ry * fz, ty = rz * fx - rx * fz, tz = -ry * fx;
-        const I = rt.invIw;
-        w[0] += I[0] * tx + I[1] * ty + I[2] * tz;
-        w[1] += I[3] * tx + I[4] * ty + I[5] * tz;
-        w[2] += I[6] * tx + I[7] * ty + I[8] * tz;
-      }
       if (water < 0) continue;
       // How deep the part sits in the water, by its vertical extent.
       const M = rt.partR, o = j * 9, hh = part.h;
@@ -1431,6 +1417,27 @@ export class Physics {
       const tx = -rz * lift, tz = rx * lift;
       const I = rt.invIw;
       w[0] += I[0] * tx + I[2] * tz, w[1] += I[3] * tx + I[5] * tz, w[2] += I[6] * tx + I[8] * tz;
+    }
+    // Sails catch gusts at their own centers, not at the object's center of mass: off-center
+    // cloth on a free axle therefore spins a mill or vane instead of only translating it.
+    // This is a separate pass so the common no-wind hot loop stays small enough to inline well.
+    if (windSpeed > 1.0) {
+      for (let j = 0; j < s.parts.length; j++) {
+        const part = s.parts[j];
+        if (!part.sail) continue;
+        const cx = rt.partC[j * 3], cy = rt.partC[j * 3 + 1], cz = rt.partC[j * 3 + 2];
+        const vol = volume(part.kind, part.h[0], part.h[1], part.h[2]);
+        const force = windSpeed * windSpeed * 0.028 * Math.cbrt(vol * vol) * h;
+        const fx = windX * force, fz = windZ * force;
+        v[0] += fx * rt.invMass, v[2] += fz * rt.invMass;
+        const rx = cx - rt.p[0], ry = cy - rt.p[1], rz = cz - rt.p[2];
+        // r × (fx, 0, fz)
+        const tx = ry * fz, ty = rz * fx - rx * fz, tz = -ry * fx;
+        const I = rt.invIw;
+        w[0] += I[0] * tx + I[1] * ty + I[2] * tz;
+        w[1] += I[3] * tx + I[4] * ty + I[5] * tz;
+        w[2] += I[6] * tx + I[7] * ty + I[8] * tz;
+      }
     }
     const share = total ? wet / total : 0;
     if (share > 0) {

@@ -249,6 +249,9 @@ function suits(world: World, def: SpeciesDef, x: number, z: number): boolean {
   return world.waterTop[key] < 0 && !world.propSolid[key] && world.get(x, h, z) === Block.Grass;
 }
 
+// Reused herd-center scratch: animal stepping is a hot path shared by every physics bench.
+let herdX = new Float64Array(128), herdZ = new Float64Array(128), herdN = new Float64Array(128);
+
 const angleDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 
 /** Whether a tile has a roof or a close trunk/canopy proxy overhead, for rain sheltering. */
@@ -301,12 +304,17 @@ export function stepAnimals(
   extraRng?: Rng,
   rain = 0,
 ) {
-  // Herd centers, so members drift back together.
-  const sums = new Map<number, [number, number, number]>();
+  // Herd centers, so members drift back together. Herd ids are assigned densely at spawn;
+  // scratch arrays avoid one Map and several tuple allocations on every tick.
+  let maxHerd = 0;
+  for (const a of animals) if (a.herd > maxHerd) maxHerd = a.herd;
+  if (maxHerd >= herdX.length) {
+    const n = herdX.length * 2;
+    herdX = new Float64Array(n), herdZ = new Float64Array(n), herdN = new Float64Array(n);
+  }
+  herdX.fill(0, 0, maxHerd + 1), herdZ.fill(0, 0, maxHerd + 1), herdN.fill(0, 0, maxHerd + 1);
   for (const a of animals) {
-    const s = sums.get(a.herd) ?? [0, 0, 0];
-    s[0] += a.x, s[1] += a.z, s[2]++;
-    sums.set(a.herd, s);
+    herdX[a.herd] += a.x, herdZ[a.herd] += a.z, herdN[a.herd]++;
   }
   for (const a of animals) {
     const arng = a.species >= 4 && extraRng ? extraRng : rng;
@@ -352,16 +360,15 @@ export function stepAnimals(
           a.timer = 60 + Math.floor(arng.next() * 160);
         } else {
           // Wander somewhere near the herd (or yourself, if the herd is far).
-          const s = sums.get(a.herd)!;
-          const hx = s[0] / s[2], hz = s[1] / s[2];
+          const hx = herdX[a.herd] / herdN[a.herd], hz = herdZ[a.herd] / herdN[a.herd];
           const away = Math.hypot(hx - a.x, hz - a.z) > def.roam;
           const ox = away ? hx : a.x, oz = away ? hz : a.z;
           const r = def.roam * 0.6;
           a.tx = ox + (arng.next() * 2 - 1) * r;
           a.tz = oz + (arng.next() * 2 - 1) * r;
           // Land herds sometimes wander to a bank for a drink; ducks already live on the water.
-          if (def.habitat === "land" && def.name !== "bee" && arng.next() < 0.14) {
-            const spot = drinkSpot(world, a, 9);
+          if (def.habitat === "land" && def.name !== "bee" && arng.next() < 0.07) {
+            const spot = drinkSpot(world, a, 6);
             if (spot) a.tx = spot[0], a.tz = spot[1];
           }
           // In rain most land animals favor cover: a roof overhead or the canopy near a trunk.
@@ -376,7 +383,7 @@ export function stepAnimals(
                 break;
               }
             }
-          } else if (arng.next() < 0.12) {
+          } else if (arng.next() < 0.06) {
             // Social rhythm: pause near another member of the herd and face it for a while.
             let count = 0;
             for (const o of animals) if (o.herd === a.herd && o !== a) count++;
@@ -421,6 +428,10 @@ export function stepAnimals(
         a.anim = AnimalAnim.Walk;
       }
     }
-    a.y += (animalY(world, a) - a.y) * 0.35;
+    // Height following is cheap when standing still and matters most while crossing tiles;
+    // stagger static corrections so dozens of animals don't rescan the column every tick.
+    if (a.anim === AnimalAnim.Walk || ((a.id + a.timer) % 5) === 0) {
+      a.y += (animalY(world, a) - a.y) * 0.35;
+    }
   }
 }
