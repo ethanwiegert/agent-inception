@@ -93,7 +93,7 @@ async function handle(msg: ToWorker) {
       sim?.village.setLife(msg.on);
       break;
     case "weather":
-      sim?.setWeather(msg.clouds);
+      sim?.setWeather(msg.clouds, msg.preset ?? null);
       break;
     case "wish":
       if (!sim) break;

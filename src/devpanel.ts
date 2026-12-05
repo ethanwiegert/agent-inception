@@ -42,6 +42,8 @@ export interface DevHandlers {
   hideReply: (wish: number, index: number, hidden: boolean) => void;
   /** Feature tier: a tier locks it (the governor holds its hands off), "auto" frees it. */
   quality: (q: "auto" | "low" | "medium" | "high") => void;
+  /** Hold a named weather mood; natural lets the island weather drift again. */
+  weather: (preset: "natural" | "clear" | "breezy" | "cloudy" | "rain" | "storm") => void;
   sound: (muted: boolean) => void;
 }
 
@@ -57,6 +59,7 @@ export interface DevStatus {
   catalog: Catalog;
   village: VillageStatus | null;
   clouds: number;
+  heldClouds: number | null;
   board: Wish[];
   boardVersion: number;
   muted: boolean;
@@ -240,6 +243,25 @@ export function createDevPanel(on: DevHandlers) {
     curTimeIdx = (curTimeIdx + 1) % MOOD_TIMES.length;
     on.time(MOOD_TIMES[curTimeIdx][1]);
   };
+  const weatherQuick = document.createElement("button");
+  weatherQuick.type = "button";
+  weatherQuick.title = t("panel.weather");
+  weatherQuick.setAttribute("aria-label", t("panel.weather"));
+  weatherQuick.append(svgIcon([
+    "M7 18h10a4 4 0 0 0 .8-7.9A6 6 0 0 0 6.2 8.6 4.5 4.5 0 0 0 7 18Z",
+    "M9 21l1-2M13 21l1-2M17 21l1-2",
+  ]));
+  const QUICK_WEATHER: ("natural" | "clear" | "rain" | "storm")[] = [
+    "natural",
+    "clear",
+    "rain",
+    "storm",
+  ];
+  let curWeatherIdx = 0;
+  weatherQuick.onclick = () => {
+    curWeatherIdx = (curWeatherIdx + 1) % QUICK_WEATHER.length;
+    on.weather(QUICK_WEATHER[curWeatherIdx]);
+  };
   const heartQuick = document.createElement("button");
   heartQuick.type = "button";
   heartQuick.append(
@@ -248,7 +270,7 @@ export function createDevPanel(on: DevHandlers) {
     ]),
   );
   heartQuick.onclick = () => on.villageLife(!curLife);
-  dock.append(timeQuick, heartQuick);
+  dock.append(timeQuick, weatherQuick, heartQuick);
   document.body.append(dock);
 
   // Open on a laptop, tucked away on a phone, unless the spectator chose otherwise here before.
@@ -323,7 +345,20 @@ export function createDevPanel(on: DevHandlers) {
   const world = section(t("panel.world"));
   let muted = false;
   const soundButton = button("", () => on.sound(!muted));
-  world.body.append(soundButton);
+  const WEATHER: [
+    "natural" | "clear" | "breezy" | "cloudy" | "rain" | "storm",
+    MessageKey,
+    number | null,
+  ][] = [
+    ["natural", "panel.weatherNatural", null],
+    ["clear", "panel.weatherClear", 0.05],
+    ["breezy", "panel.weatherBreezy", 0.28],
+    ["cloudy", "panel.weatherCloudy", 0.68],
+    ["rain", "panel.weatherRain", 0.86],
+    ["storm", "panel.weatherStorm", 0.97],
+  ];
+  const weatherButtons = WEATHER.map(([preset, key]) => button(t(key), () => on.weather(preset)));
+  world.body.append(soundButton, ...weatherButtons);
 
   const language = section(t("panel.language"));
   const langSelect = document.createElement("select");
@@ -453,6 +488,14 @@ export function createDevPanel(on: DevHandlers) {
     qualityButtons.forEach((b, i) => {
       const id = QUALITY_BUTTONS[i];
       mark(b, id === "auto" ? s.qualityAuto : id === s.quality && !s.qualityAuto);
+    });
+    const held = s.heldClouds;
+    weatherButtons.forEach((b, i) => {
+      const clouds = WEATHER[i][2];
+      mark(
+        b,
+        clouds === held || (clouds !== null && held !== null && Math.abs(clouds - held) < 0.001),
+      );
     });
     const qLabel = t(QUALITY_KEY[s.quality]);
     quality.head.textContent = s.qualityAuto

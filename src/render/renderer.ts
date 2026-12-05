@@ -25,6 +25,7 @@ import { InstanceBatch, MeshLibrary } from "./meshes.ts";
 import { ModelBatch, ModelRenderer } from "./models.ts";
 import { LifeRenderer } from "./life.ts";
 import { ParticleRenderer } from "./particles.ts";
+import { RainRenderer } from "./rain.ts";
 import { type Bloom, PostRenderer } from "./post.ts";
 import { LightShafts, type ShaftTargets } from "./shafts.ts";
 import { SkyRenderer } from "./sky.ts";
@@ -134,7 +135,7 @@ export class Renderer {
     estVramMB: 0,
   };
   /** Passes to skip, for profiling: "shadow", "terrain", "grass", "water", "sky", "bodies",
-   * "props", "fire", "bloom", "depthdown", "ao", "shafts", "life". */
+   * "props", "fire", "rain", "bloom", "depthdown", "ao", "shafts", "life". */
   debug = new Set<string>();
   /**
    * Share of each look's grass blades to draw (0-1]; blades widen to keep the meadow's cover.
@@ -200,6 +201,7 @@ export class Renderer {
   private lightField: LightTexture;
   /** Fire, smoke, lamp halos and signal sparks. */
   readonly particles: ParticleRenderer;
+  readonly rain: RainRenderer;
   readonly life: LifeRenderer;
 
   private shadowSize: number;
@@ -343,6 +345,7 @@ export class Renderer {
     this.decals = new FloatseeDecals(device, this.layouts);
     this.crops = new CropRenderer(device, this.layouts);
     this.particles = new ParticleRenderer(device, this.layouts);
+    this.rain = new RainRenderer(device, this.surface, this.layouts);
     this.life = new LifeRenderer(device, this.surface, this.layouts);
     this.timer = device.features.has("timestamp-query") ? new GpuTimer(device) : null;
   }
@@ -597,6 +600,9 @@ export class Renderer {
       // Transparent last: water blends over everything opaque, including the sky at the horizon.
       main.setBindGroup(0, this.frameBindGroup);
       if (!skip.has("water")) this.water.draw(main, this.planes, null);
+      if (!skip.has("rain") && (scene.weather.rain ?? 0) >= 0.01) {
+        this.rain.drawDrops(main, this.plainFrameBindGroup, this.quality);
+      }
       if (!skip.has("fire")) this.particles.draw(main);
       if (!skip.has("life")) this.life.draw(main, this.quality);
       main.end();
@@ -693,6 +699,9 @@ export class Renderer {
       trans.setBindGroup(0, this.frameBindGroup);
       if (!skip.has("water")) {
         this.water.draw(trans, this.planes, targets.scene, this.quality === "high");
+      }
+      if (!skip.has("rain") && (scene.weather.rain ?? 0) >= 0.01) {
+        this.rain.drawDrops(trans, this.plainFrameBindGroup, this.quality);
       }
       if (!skip.has("fire")) this.particles.draw(trans);
       if (!skip.has("life")) this.life.draw(trans, this.quality);

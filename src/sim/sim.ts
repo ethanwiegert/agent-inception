@@ -284,6 +284,8 @@ export class Sim {
   readonly board: Board = new Board(this);
   /** Cloud cover a spectator holds the weather at (it wins over Rules), or null: natural. */
   spectatorClouds: number | null = null;
+  /** Session-only named spectator preset; spectatorClouds remains the saved compatible hold. */
+  spectatorPreset: "natural" | "clear" | "breezy" | "cloudy" | "rain" | "storm" | null = null;
   /** What the world is called in its slot and on exported files. */
   name: string;
 
@@ -378,9 +380,33 @@ export class Sim {
         this.tick = saveTick;
       }
     };
-    this.weatherCache = weatherAt(this.seed, this.tick, this.clouds(), cloudAt);
+    const base = weatherAt(this.seed, this.tick, this.clouds(), cloudAt);
+    let w = base;
+    switch (this.spectatorPreset) {
+      case "clear":
+        w = { ...base, rain: 0, wetness: Math.min(base.wetness, 0.15), windSpeed: 0.3, mist: 0 };
+        break;
+      case "breezy":
+        w = { ...base, rain: 0, windSpeed: Math.max(1.25, base.windSpeed), mist: base.mist * 0.4 };
+        break;
+      case "cloudy":
+        w = { ...base, rain: 0, windSpeed: Math.max(0.75, base.windSpeed) };
+        break;
+      case "rain":
+        w = { ...base, rain: Math.max(0.48, base.rain), wetness: Math.max(0.42, base.wetness) };
+        break;
+      case "storm":
+        w = {
+          ...base,
+          rain: Math.max(0.86, base.rain),
+          wetness: Math.max(0.72, base.wetness),
+          windSpeed: Math.max(1.55, base.windSpeed),
+        };
+        break;
+    }
+    this.weatherCache = w;
     this.weatherCacheTick = this.tick;
-    return this.weatherCache;
+    return w;
   }
 
   /** Concise weather words for look. */
@@ -389,7 +415,11 @@ export class Sim {
   }
 
   /** A spectator holds the sky at `clouds` (0-1), or lets the weather drift again (null). */
-  setWeather(clouds: number | null) {
+  setWeather(
+    clouds: number | null,
+    preset: "natural" | "clear" | "breezy" | "cloudy" | "rain" | "storm" | null = null,
+  ) {
+    this.spectatorPreset = preset;
     const held = clouds === null || !Number.isFinite(clouds)
       ? null
       : Math.min(1, Math.max(0, clouds));

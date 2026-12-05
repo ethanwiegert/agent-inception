@@ -60,7 +60,7 @@ saved with the world), `time` (0-1, 0.5 = noon), `speed` (0, 1, 10, 60), `look` 
 `crisp`, `lush`, `storybook`), `quality` (fixed feature tier `low|medium|high`; otherwise the
 frame-rate governor moves it — the spectator panel's quality buttons do the same), `bridge`
 (WebSocket URL override, dev server only), `debug` (comma list of passes to skip for profiling:
-`shadow,terrain,grass,water,sky,bodies,props,fire,bloom,depthdown,ao,shafts,life`), `headless`
+`shadow,terrain,grass,water,sky,bodies,props,fire,rain,bloom,depthdown,ao,shafts,life`), `headless`
 (never touch the canvas; frames render only when `__game.capture()` asks; for software WebGPU, which
 can't back a canvas).
 

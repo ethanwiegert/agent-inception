@@ -104,7 +104,11 @@ export type ToWorker =
   /** The spectator's switch: Village Life on, or the world a Sandbox. */
   | { type: "villageLife"; on: boolean }
   /** The spectator holds the sky at this cloud cover (0-1), or null lets it drift. */
-  | { type: "weather"; clouds: number | null }
+  | {
+    type: "weather";
+    clouds: number | null;
+    preset?: "natural" | "clear" | "breezy" | "cloudy" | "rain" | "storm";
+  }
   /** The spectator pins a Wish on the Notice Board, for anyone (null) or one villager by name. */
   | { type: "wish"; text: string; for: string | null }
   | { type: "unpin"; id: number }

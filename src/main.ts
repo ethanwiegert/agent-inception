@@ -168,7 +168,9 @@ if (params.has("weather")) {
     storm: 0.97,
   };
   const preset = params.get("weather") ?? "natural";
-  if (preset in presets) client.send({ type: "weather", clouds: presets[preset] });
+  if (preset in presets) {
+    client.send({ type: "weather", clouds: presets[preset], preset: preset as never });
+  }
 }
 if (params.has("sandbox")) {
   client.send({ type: "villageLife", on: params.get("sandbox") === "0" });
@@ -582,6 +584,13 @@ const panel = createDevPanel({
     qualityFixed = q !== "auto";
     if (q !== "auto") setQuality(q);
   },
+  weather: (preset) => {
+    const clouds =
+      { natural: null, clear: 0.05, breezy: 0.28, cloudy: 0.68, rain: 0.86, storm: 0.97 }[
+        preset
+      ];
+    client.send({ type: "weather", clouds, preset });
+  },
   time: (t) => client.send({ type: "setTime", timeOfDay: t }),
   speed: (speed) => client.send({ type: "speed", speed }),
   worlds: worldHandlers,
@@ -925,6 +934,7 @@ function updatePanel(now: number, agents: { id: number; name: string }[]) {
       catalog: client.catalog,
       village: client.village,
       clouds: client.clouds,
+      heldClouds: client.heldClouds,
       board: client.board,
       boardVersion: client.boardVersion,
       muted: sound.muted,
