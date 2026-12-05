@@ -41,7 +41,10 @@ Deno.test("wildlife: young animals are present, smaller-flagged, and productless
   const sim = new Sim(7);
   const young = sim.animals.filter((a) => a.young);
   assert(young.length > 0, "select herds include a youngling");
-  assert(young.every((a) => a.readyAt > sim.tick + 1_000_000), "younglings give no product yet");
+  assert(young.every((a) => a.readyAt > sim.tick), "younglings give no product yet");
+  sim.tick = Math.max(...young.map((a) => a.readyAt));
+  for (let i = 0; i < 3; i++) sim.step();
+  assert(sim.animals.every((a) => !a.young), "younglings mature");
 });
 
 Deno.test("wildlife: bees rest in rain and fish scatter from swimmers", async () => {

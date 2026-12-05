@@ -1048,6 +1048,7 @@ export class Sim {
       TICK_HZ,
       this.extraAnimalRng,
       this.weather().rain,
+      this.tick,
     );
     stepSchools(this.schools, this.world, this.rng, this.tick, TICK_HZ, f);
   }

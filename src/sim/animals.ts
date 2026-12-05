@@ -218,7 +218,7 @@ export function spawnAnimals(world: World, seed: number): Animal[] {
             };
             a.young = def.productEvery > 0 && i === def.herdSize - 1 &&
               hash2(herd, species, seed + 1207) < 0.55;
-            if (a.young) a.readyAt = DAY * 365 * 20;
+            if (a.young) a.readyAt = DAY;
             a.y = animalY(world, a);
             animals.push(a);
             break;
@@ -303,6 +303,7 @@ export function stepAnimals(
   tickHz: number,
   extraRng?: Rng,
   rain = 0,
+  now = 0,
 ) {
   // Herd centers, so members drift back together. Herd ids are assigned densely at spawn;
   // scratch arrays avoid one Map and several tuple allocations on every tick.
@@ -317,6 +318,14 @@ export function stepAnimals(
     herdX[a.herd] += a.x, herdZ[a.herd] += a.z, herdN[a.herd]++;
   }
   for (const a of animals) {
+    const def0 = SPECIES[a.species];
+    // Worlds generated before younglings could mature carried a sentinel far-future date.
+    // Bring those forward once, then grow the animal up before its first product collection.
+    if (a.young && a.readyAt - now > DAY * 365 * 10) a.readyAt = now + DAY;
+    if (a.young && now >= a.readyAt) {
+      delete a.young;
+      a.readyAt = now + def0.productEvery;
+    }
     const arng = a.species >= 4 && extraRng ? extraRng : rng;
     const def = SPECIES[a.species];
     let near: Farmer | null = null, nearD = Infinity, lure: Farmer | null = null, lureD = Infinity;
