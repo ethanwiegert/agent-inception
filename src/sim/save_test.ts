@@ -21,7 +21,7 @@ Deno.test("saves: a version 2 save gains its world's name and loads the same wor
   assertEquals(migrated.name, worldName(7));
   const loaded = Sim.load(migrated);
   assertEquals(loaded.name, worldName(7));
-  assertEquals(loaded.save(0), sim.save(0));
+  assertEquals(loaded.save(0), { ...sim.save(0), moments: [] });
 });
 
 Deno.test("saves: a v4 256² world migrates to v5 with its exact terrain and state", () => {
@@ -57,7 +57,7 @@ Deno.test("saves: a v4 256² world migrates to v5 with its exact terrain and sta
     1,
   ]);
   const loaded = Sim.load(migrated);
-  assertEquals(loaded.save(0), sim.save(0));
+  assertEquals(loaded.save(0), { ...sim.save(0), moments: [] });
 });
 
 Deno.test("saves: a new 512² genVersion-2 world round-trips exactly", () => {

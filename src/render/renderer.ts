@@ -767,7 +767,7 @@ export class Renderer {
   }
 
   /** Scratch distances for the pusher selection (squared, sorted ascending). */
-  private pusherD2 = new Float32Array(16);
+  private pusherD2 = new Float32Array(32);
 
   private stampStarted = false;
   private pusherCount = 0;
@@ -786,9 +786,9 @@ export class Renderer {
     const fd = this.pusherFd as Float32Array;
     const d2 = this.pusherD2;
     const dd = (x - this.pusherTx) ** 2 + (z - this.pusherTz) ** 2;
-    if (this.pusherCount === 16 && dd >= d2[15]) return;
-    let i = this.pusherCount < 16 ? this.pusherCount++ : 15;
-    // Keep slots sorted by distance so the nearest pushers win the 16 slots.
+    if (this.pusherCount === 32 && dd >= d2[31]) return;
+    let i = this.pusherCount < 32 ? this.pusherCount++ : 31;
+    // Keep slots sorted by distance so the nearest pushers win the 32 slots.
     while (i > 0 && d2[i - 1] > dd) {
       d2[i] = d2[i - 1];
       fd.copyWithin(F.pushers + i * 4, F.pushers + (i - 1) * 4, F.pushers + i * 4);
@@ -802,7 +802,7 @@ export class Renderer {
     d2[i] = dd;
   }
 
-  /** Fill `Frame.pushers` with the 16 villagers/animals nearest the camera target. */
+  /** Fill `Frame.pushers` with the 32 villagers, animals and moving Objects nearest the camera target. */
   private fillPushers(fd: Float32Array, scene: SceneState, target: Vec3) {
     this.pusherCount = 0;
     this.pusherFd = fd;
@@ -810,7 +810,8 @@ export class Renderer {
     this.pusherTz = target[2];
     for (const a of scene.agents) this.putPusher(a.x, a.y, a.z, 0.9);
     for (const a of scene.animals) this.putPusher(a.x, a.y, a.z, 0.75);
-    for (let i = this.pusherCount; i < 16; i++) fd[F.pushers + i * 4 + 3] = 0;
+    for (const b of scene.bodies.values()) this.putPusher(b.pos[0], b.pos[1], b.pos[2], 0.85);
+    for (let i = this.pusherCount; i < 32; i++) fd[F.pushers + i * 4 + 3] = 0;
   }
 
   /** Orthographic sun/moon shadow volume around the view target, snapped to texels to stop shimmer. */

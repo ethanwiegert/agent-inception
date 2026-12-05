@@ -153,7 +153,7 @@ fn rand(seed: ptr<function, u32>) -> f32 {
   // The field map: crowns pool shade, villagers press a parting through the blades.
   let field = fieldAt(base.xz);
   var press = 0.0;
-  for (var i = 0; i < 16; i++) {
+  for (var i = 0; i < 32; i++) {
     let pu = frame.pushers[i];
     if (pu.w <= 0.0) { break; }
     let dvec = base.xz - pu.xz;

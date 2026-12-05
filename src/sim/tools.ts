@@ -21,6 +21,7 @@ import {
 import { BUILD_HANDLERS, BUILD_TOOL_DEFS } from "./buildtools.ts";
 import { MAKE_HANDLERS, MAKE_TOOL_DEFS } from "./maketools.ts";
 import { BODY_HANDLERS, BODY_TOOL_DEFS, CARRY_MAX, kg, PUSH_MAX } from "./bodytools.ts";
+import { steerJob, VEHICLE_HANDLERS, VEHICLE_TOOL_DEFS } from "./vehicletools.ts";
 import { CATALOG_HANDLERS, CATALOG_TOOL_DEFS, catalogSummary } from "./catalogtools.ts";
 import { JOINT_HANDLERS, JOINT_TOOL_DEFS, mechanismsText } from "./jointtools.ts";
 import { FIRE_HANDLERS, FIRE_TOOL_DEFS, fireText } from "./firetools.ts";
@@ -226,6 +227,7 @@ export const TOOL_DEFS: ToolDef[] = [
   ...BUILD_TOOL_DEFS,
   ...MAKE_TOOL_DEFS,
   ...BODY_TOOL_DEFS,
+  ...VEHICLE_TOOL_DEFS,
   ...JOINT_TOOL_DEFS,
   ...FIRE_TOOL_DEFS,
   ...VILLAGE_TOOL_DEFS,
@@ -613,6 +615,7 @@ const HANDLERS: Record<string, Handler> = {
   ...BUILD_HANDLERS,
   ...MAKE_HANDLERS,
   ...BODY_HANDLERS,
+  ...VEHICLE_HANDLERS,
   ...JOINT_HANDLERS,
   ...FIRE_HANDLERS,
   ...VILLAGE_HANDLERS,
@@ -624,6 +627,7 @@ const HANDLERS: Record<string, Handler> = {
   },
 
   walk_to(sim, agent, args) {
+    if (agent.riding) return steerJob(sim, agent, args);
     const x = num(args.x, "x"), z = num(args.z, "z");
     if (sim.world.heightAt(x, z) < 0) throw new Error(`(${x}, ${z}) is outside the world.`);
     const inWay = solidProp(sim, x, z) ??
@@ -1186,7 +1190,13 @@ function describe(sim: Sim, agent: Agent, r: number): string {
     `${agent.name} — Day ${sim.day()}, ${clock(t)} (${partOfDay(t)}). Light here: ${
       light.toFixed(2)
     } (${how}).`,
-    `Weather: ${sim.weatherText()}. You stand at x=${ax} z=${az}, ground level ${ah}. Biome: ${
+    `${
+      agent.riding
+        ? `Riding: ${
+          sim.catalog.get(sim.objects.get(agent.riding)?.design ?? 0)?.name ?? "vehicle"
+        } (#${agent.riding}). `
+        : ""
+    }Weather: ${sim.weatherText()}. You stand at x=${ax} z=${az}, ground level ${ah}. Biome: ${
       BIOME_NAMES[biomeAt(ax, az, sim.seed, w.sizeX, w.sizeZ)]
     }. ${inventoryText(agent)}`,
     villageText(sim, agent),

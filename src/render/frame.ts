@@ -26,16 +26,16 @@ export const F = {
   /** Villagers and animals nearest the camera target: xyz, radius (0 = slot unused). */
   pushers: 116,
   /** The wide shadow cascade (±260 blocks around the target), drawn at most every other frame. */
-  lightViewProj1: 180,
+  lightViewProj1: 244,
   /** Per-look post options: split-tone strength (0 keeps colors true). */
-  lookParams: 196,
+  lookParams: 260,
   /** x quality tier (0 low, 1 medium, 2 high), y wide shadow on, z world seed, w unused. */
-  qualityParams: 200,
+  qualityParams: 264,
   /** Light-field window: origin x, origin z, 1/width, 1/depth. */
-  lightOrigin: 204,
+  lightOrigin: 268,
   /** Rain, wetness, mist, wind gust strength. */
-  weather2: 208,
-  size: 116 + 16 * 4 + 16 + 16,
+  weather2: 272,
+  size: 116 + 32 * 4 + 16 + 16,
 } as const;
 
 export const frameWgsl = /* wgsl */ `
@@ -60,7 +60,7 @@ struct Frame {
   moonDir: vec4f,
   weather: vec4f,
   depthParams: vec4f,
-  pushers: array<vec4f, 16>,
+  pushers: array<vec4f, 32>,
   lightViewProj1: mat4x4f,
   lookParams: vec4f,
   qualityParams: vec4f,
@@ -206,7 +206,7 @@ fn fieldAt(xz: vec2f) -> vec2f {
 /** Soft contact shade under a pusher (villager or animal), 0 off, 1 centred on it. */
 fn pusherShade(xz: vec2f) -> f32 {
   var dark = 0.0;
-  for (var i = 0; i < 16; i++) {
+  for (var i = 0; i < 32; i++) {
     let p = frame.pushers[i];
     if (p.w <= 0.0) { break; }
     let d = distance(xz, p.xz) / p.w;

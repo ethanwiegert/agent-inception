@@ -316,7 +316,11 @@ export class SoundScape {
         this.play(work[0], at, 0.7);
         s.next = secs + work[1] * (0.85 + Math.random() * 0.3);
       }
-      if (a.anim === Anim.Fish && s.anim !== Anim.Fish) this.play("splash", at, 0.5);
+      if (
+        (a.anim === Anim.Fish && s.anim !== Anim.Fish) ||
+        ((a.anim === Anim.Wade || a.anim === Anim.Swim) && s.anim !== Anim.Wade &&
+          s.anim !== Anim.Swim)
+      ) this.play("splash", at, 0.5);
       s.anim = a.anim, s.stride = a.stride;
     }
 

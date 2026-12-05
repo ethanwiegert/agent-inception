@@ -34,6 +34,8 @@ export const RULE_EVENTS = [
   "built",
   "pushed",
   "carried",
+  "mounted",
+  "dismounted",
   "landed",
   "used",
   "ignited",

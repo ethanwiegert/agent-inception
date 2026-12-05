@@ -71,7 +71,7 @@ struct Out {
   // Like the grass: crowns pool shade over the rows, villagers press stalks aside.
   let field = fieldAt(base.xz);
   var press = 0.0;
-  for (var i = 0; i < 16; i++) {
+  for (var i = 0; i < 32; i++) {
     let pu = frame.pushers[i];
     if (pu.w <= 0.0) { break; }
     let d = base.xz - pu.xz;

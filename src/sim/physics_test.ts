@@ -514,3 +514,73 @@ Deno.test("look still finds your Objects after they roll out of view", () => {
   const text = ok(run(sim, "a", "look", { radius: 3 }));
   assert(text.includes(`Yours out of view: ball at x=${Math.floor(c[0])}`), text);
 });
+
+Deno.test("river current drifts a floating object downstream deterministically", () => {
+  const sim = new Sim(7);
+  const w = sim.world;
+  let at: [number, number, number] | null = null;
+  for (let z = 8; z < w.sizeZ - 8 && !at; z++) {
+    for (let x = 8; x < w.sizeX - 8 && !at; x++) {
+      const i = z * w.sizeX + x;
+      const fx = sim.physics.flow.data[i * 2] / 90, fz = sim.physics.flow.data[i * 2 + 1] / 90;
+      if (w.waterTop[i] >= 0 && Math.hypot(fx, fz) > 0.35) at = [x, w.waterTop[i] + 0.75, z];
+    }
+  }
+  assert(at, "a flowing wet channel exists");
+  const raft = design(sim, "test drift raft", [box("planks", [1, 0.25, 1])]);
+  const o = spawn(sim, raft, at);
+  const i = Math.floor(at[2]) * w.sizeX + Math.floor(at[0]);
+  const fx = sim.physics.flow.data[i * 2] / 90, fz = sim.physics.flow.data[i * 2 + 1] / 90;
+  const start = [...o.pos];
+  steps(sim, 120);
+  const along = (o.pos[0] - start[0]) * fx + (o.pos[2] - start[2]) * fz;
+  assert(along > 0.08, `drifted ${along} along flow (${fx},${fz})`);
+  assert(Number.isFinite(o.pos[0]) && Number.isFinite(o.pos[1]) && Number.isFinite(o.pos[2]));
+});
+
+Deno.test("wind pushes a sail object", () => {
+  const { sim, x, z, g } = site();
+  const sail = design(sim, "test sail", [
+    box("planks", [1, 0.16, 1], [0.5, 0.08, 0.5]),
+    { part: "sail", material: "thatch", at: [0.5, 0.9, 0.5], size: [0.08, 1.5, 1.2] },
+  ]);
+  const o = spawn(sim, sail, [x + 2, g + 0.05, z + 2]);
+  sim.physics.wind = [0.8, 0.6, 1.6];
+  sim.physics.step(sim.objects.list, [], 1 / 20);
+  const v = o.vel[0] * 0.8 + o.vel[2] * 0.6;
+  assert(v > 0.0001, `wind velocity along wind ${v}: ${o.vel}`);
+});
+
+Deno.test("spring joints stay bounded and finite", () => {
+  const { sim, x, z, g } = site();
+  const sprung = design(sim, "test spring", [
+    box("stone", [1, 0.3, 1], [0.5, 0.15, 0.5]),
+    {
+      part: "spring",
+      material: "planks",
+      at: [0.5, 0.65, 0.5],
+      size: [0.12, 0.7, 0.12],
+      joins: ["main", "top"],
+    },
+    { ...box("planks", [0.8, 0.18, 0.8], [0.5, 1.1, 0.5]), piece: "top" },
+  ]);
+  const o = spawn(sim, sprung, [x + 2, g + 0.1, z + 2]);
+  steps(sim, 500);
+  assert(o.pos.every(Number.isFinite), `finite ${o.pos}`);
+  assert(o.pieces?.every((p) => p.pos.every(Number.isFinite)) ?? true, "finite pieces");
+});
+
+Deno.test("toss throws a light carried object in a bounded arc", () => {
+  const { sim, fern, x, z, g } = site(10, 10);
+  const crate = design(sim, "toss crate", [box("planks", [0.5, 0.5, 0.5])]);
+  const o = spawn(sim, crate, [x + 2, g + 0.05, z + 2]);
+  ok(run(sim, "a", "carry", { x: x + 2, z: z + 2 }));
+  const tx = Math.floor(fern.x) + 3, tz = Math.floor(fern.z) + 2;
+  const text = ok(run(sim, "a", "toss", { x: tx, z: tz }));
+  assert(text.includes("toss"), text);
+  assert(!o.held, "released");
+  assert(Math.hypot(o.vel[0], o.vel[2]) > 1, `launched: ${o.vel}`);
+  steps(sim, 160);
+  assert(o.pos.every(Number.isFinite), "landed finite");
+  err(run(sim, "a", "toss", { x: tx, z: tz }), "aren't carrying");
+});

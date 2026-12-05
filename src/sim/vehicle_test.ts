@@ -1,0 +1,98 @@
+import { ok as assert } from "node:assert/strict";
+import type { WorldObject } from "./objects.ts";
+import { yawQuat } from "./physics.ts";
+import { type CallResult, Sim } from "./sim.ts";
+import { callTool } from "./tools.ts";
+import { Block } from "./world.ts";
+
+let nextCall = 1;
+function run(sim: Sim, session: string, tool: string, args: Record<string, unknown> = {}) {
+  const callId = nextCall++;
+  callTool(sim, session, tool, args, callId);
+  for (let i = 0; i < 30_000; i++) {
+    const r = sim.results.find((r) => r.callId === callId);
+    if (r) return r;
+    sim.step();
+  }
+  throw new Error(`${tool} never finished`);
+}
+const ok = (r: CallResult) => {
+  assert(!r.isError, r.text);
+  return r.text;
+};
+const err = (r: CallResult, includes: string) => {
+  assert(r.isError, `expected an error: ${r.text}`);
+  assert(r.text.includes(includes), r.text);
+};
+
+function spawn(sim: Sim, design: number, pos: [number, number, number]): WorldObject {
+  const o: WorldObject = {
+    id: sim.objects.nextId(),
+    design,
+    x: Math.floor(pos[0]),
+    y: Math.floor(pos[1]),
+    z: Math.floor(pos[2]),
+    turn: 0,
+    by: "test",
+    pos: [...pos],
+    rot: [...yawQuat(0)],
+    vel: [0, 0, 0],
+    spin: [0, 0, 0],
+    asleep: false,
+  };
+  sim.objects.add(o);
+  return o;
+}
+
+function flatSite(sim: Sim) {
+  const a = sim.agents[0];
+  const w = sim.world;
+  for (let r = 3; r < 70; r++) {
+    const x = Math.floor(a.x), z = Math.floor(a.z) + r;
+    const h = w.heightAt(x, z);
+    if (h <= 0) continue;
+    let clear = true;
+    for (let dz = 0; dz < 8 && clear; dz++) {
+      for (let dx = 0; dx < 8 && clear; dx++) {
+        clear = w.heightAt(x + dx, z + dz) === h && w.get(x + dx, h, z + dz) === Block.Grass &&
+          w.waterTop[(z + dz) * w.sizeX + x + dx] < 0 && !sim.props.at(x + dx, z + dz);
+      }
+    }
+    if (clear) return { x, z, h, g: h + 1 };
+  }
+  throw new Error("no flat site");
+}
+
+Deno.test("vehicles: board, steer, walk_to delegates, and dismount safely", () => {
+  const sim = new Sim(1337, { sizeX: 256, sizeZ: 256, genVersion: 1 });
+  ok(run(sim, "a", "join", { name: "Fern" }));
+  const agent = sim.agents[0];
+  const site = flatSite(sim);
+  const wagon = sim.catalog.byName("village wagon")!;
+  const o = spawn(sim, wagon.id, [site.x + 2, site.g + 0.05, site.z + 2]);
+  // A wagon is heavy; settle it before boarding.
+  for (let i = 0; i < 40; i++) sim.step();
+  const text = ok(run(sim, "a", "ride", { x: site.x + 2, z: site.z + 2 }));
+  assert(text.includes("climb"), text);
+  assert(agent.riding === o.id, "riding id");
+  const x0 = sim.physics.center(o)[0];
+  const targetX = Math.floor(agent.x) + 4, targetZ = Math.floor(agent.z);
+  const steered = ok(run(sim, "a", "walk_to", { x: targetX, z: targetZ }));
+  assert(steered.includes("wagon"), steered);
+  assert(sim.physics.center(o)[0] > x0 + 0.2, `moved from ${x0}`);
+  const off = ok(run(sim, "a", "dismount"));
+  assert(off.includes("step off"), off);
+  assert(!agent.riding, "off");
+});
+
+Deno.test("vehicles: adversary occupancy and non-seat rejection", () => {
+  const sim = new Sim(1337, { sizeX: 256, sizeZ: 256, genVersion: 1 });
+  ok(run(sim, "a", "join", { name: "Fern" }));
+  ok(run(sim, "b", "join", { name: "Birch" }));
+  const site = flatSite(sim);
+  const boat = sim.catalog.byName("rowboat")!;
+  spawn(sim, boat.id, [site.x + 2, site.g + 0.05, site.z + 2]);
+  ok(run(sim, "a", "ride", { x: site.x + 2, z: site.z + 2 }));
+  err(run(sim, "b", "ride", { x: site.x + 2, z: site.z + 2 }), "already rides");
+  err(run(sim, "b", "ride", { x: site.x + 7, z: site.z + 7 }), "no rideable vehicle");
+});

@@ -44,7 +44,7 @@ export type LevelName = (typeof LEVELS)[number];
 export const PART_SHAPES = ["box", "sphere", "cylinder", "cone"] as const;
 export type PartShapeName = (typeof PART_SHAPES)[number];
 /** Mechanisms: a joint part joins two pieces of a Design and lets them move about its axis. */
-export const JOINTS = ["hinge", "axle", "slider", "motor"] as const;
+export const JOINTS = ["hinge", "axle", "slider", "motor", "spring"] as const;
 export type JointKind = (typeof JOINTS)[number];
 /** The shape each joint is drawn and collides as: a pin, or a slider's rail. */
 export const JOINT_SHAPES: Record<JointKind, PartShapeName> = {
@@ -52,6 +52,7 @@ export const JOINT_SHAPES: Record<JointKind, PartShapeName> = {
   axle: "cylinder",
   slider: "box",
   motor: "cylinder",
+  spring: "cylinder",
 };
 /**
  * Fields (physics phase 4): a lamp shines, a flame is tame fire, a lever is flipped by `use` and
@@ -68,9 +69,12 @@ export const DEVICE_SHAPES: Record<DeviceKind, PartShapeName> = {
   plate: "box",
 };
 /** Furniture: a mattress is where a villager sleeps best (a bed is a Design with one). */
-export const FURNITURE = ["mattress"] as const;
+export const FURNITURE = ["mattress", "seat"] as const;
 export type FurnitureKind = (typeof FURNITURE)[number];
-export const FURNITURE_SHAPES: Record<FurnitureKind, PartShapeName> = { mattress: "box" };
+export const FURNITURE_SHAPES: Record<FurnitureKind, PartShapeName> = {
+  mattress: "box",
+  seat: "box",
+};
 /** The piece of a Design its parts belong to unless they name another (and its blocks always). */
 export const MAIN_PIECE = "main";
 export interface PartContent {

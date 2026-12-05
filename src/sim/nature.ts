@@ -137,6 +137,8 @@ material("horn", "item", "#d2cab7", "plain", 1.3, 4, false, "Pale curved horn.")
 material("amber", "item", "#bab17b", "plain", 1, 0.5, false, "Golden sheep eyes.");
 material("feathers", "item", "#edeae4", "plain", 0.1, 0.2, true, "White plumage.");
 material("comb", "item", "#ca3b34", "plain", 1.1, 0.3, false, "A chicken's red comb.");
+material("rope", "item", "#9b7a4c", "plain", 0.55, 0.3, true, "Twisted grass rope for tethers.");
+material("cork", "item", "#c99d62", "plain", 0.24, 0.4, true, "Light cork that floats high.");
 material("beak", "item", "#e0ac41", "plain", 1.2, 2, false, "Orange beaks and feet.");
 material("duck feathers", "item", "#947b61", "plain", 0.1, 0.2, true, "Mottled brown.");
 material("green feathers", "item", "#347b51", "plain", 0.1, 0.2, true, "A drake's green head.");
@@ -163,6 +165,22 @@ add("part", "slider", "A rail a piece slides along, between limits: drawers, sli
 add("part", "motor", "An axle that turns itself while it's switched on: sails, mills, carts.", {
   shape: "cylinder",
   joint: "motor",
+});
+add("part", "spring", "A coiled elastic joint: slides along its axis and pulls back to rest.", {
+  shape: "cylinder",
+  joint: "spring",
+  unlock: "hamlet",
+});
+add("part", "sail", "A broad cloth face that catches the wind: boats, mills and vanes.", {
+  shape: "box",
+  unlock: "hamlet",
+});
+add("part", "tether", "A rope length for mooring and hanging things, drawn with a gentle sag.", {
+  shape: "cylinder",
+  unlock: "hamlet",
+});
+add("part", "seat", "Furniture: a place one villager can sit to ride a vehicle.", {
+  shape: "box",
 });
 
 // ---------------------------------------------------------------- designs
@@ -255,6 +273,37 @@ add("design", "hand cart", "A plank bed on four wheels: put things on it and pus
     part("box", "planks", [0.45, 0.36, 0.5], [0.08, 0.2, 0.76]),
     part("box", "planks", [1.55, 0.36, 0.5], [0.08, 0.2, 0.76]),
     ...wheels,
+  ],
+});
+
+add("design", "rowboat", "A little buoyant wooden rowboat with a seat for one.", {
+  parts: [
+    part("box", "planks", [0.5, 0.22, 1], [0.9, 0.18, 2.1]),
+    part("box", "log", [0.05, 0.38, 1], [0.14, 0.35, 1.8]),
+    part("box", "log", [0.95, 0.38, 1], [0.14, 0.35, 1.8]),
+    part("cone", "log", [0.5, 0.38, 2.1], [0.75, 0.42, 0.42], 0, 90),
+    part("cone", "log", [0.5, 0.38, -0.1], [0.75, 0.42, 0.42], 180, 90),
+    part("seat", "planks", [0.5, 0.48, 0.95], [0.7, 0.12, 0.45]),
+  ],
+});
+add("design", "sailboat", "A buoyant little sailboat whose cloth sail catches the island wind.", {
+  parts: [
+    part("box", "planks", [0.5, 0.22, 1.15], [1.0, 0.2, 2.4]),
+    part("box", "log", [0.03, 0.4, 1.15], [0.14, 0.4, 2.0]),
+    part("box", "log", [0.97, 0.4, 1.15], [0.14, 0.4, 2.0]),
+    part("cone", "log", [0.5, 0.42, 2.45], [0.8, 0.45, 0.45], 0, 90),
+    part("cylinder", "log", [0.5, 1.35, 1.15], [0.09, 1.9, 0.09]),
+    part("sail", "thatch", [0.54, 1.55, 1.15], [0.06, 1.35, 1.05]),
+    part("seat", "planks", [0.5, 0.5, 0.65], [0.7, 0.12, 0.45]),
+  ],
+});
+add("design", "village wagon", "A sturdy four-wheeled wagon with a seat and room for cargo.", {
+  parts: [
+    part("box", "planks", [1, 0.55, 1], [1.9, 0.12, 1.8]),
+    part("box", "planks", [0.45, 0.82, 1], [0.1, 0.5, 1.7]),
+    part("box", "planks", [1.55, 0.82, 1], [0.1, 0.5, 1.7]),
+    part("seat", "planks", [1, 0.86, 0.35], [0.8, 0.14, 0.45]),
+    ...wheels.map((w) => ({ ...w, at: [w.at[0], w.at[1], w.at[2] + 0.5] as Vec3 })),
   ],
 });
 const sails = [0, 90, 180, -90].map((t) =>
@@ -975,6 +1024,37 @@ add("part", "mattress", "Furniture: villagers sleep twice as well on one (a bed)
   shape: "box",
   furniture: "mattress",
 });
+
+// Tactile worked examples for Feature 05: small, buildable demonstrations of wind, rope and spring.
+add(
+  "design",
+  "wind vane",
+  "A little roof vane whose broad sail catches the breeze on a free axle.",
+  {
+    parts: [
+      part("cylinder", "bark", [0.5, 0.55, 0.5], [0.08, 1.1, 0.08]),
+      joint("axle", "bark", [0.5, 1.12, 0.5], [0.06, 0.28, 0.06], ["main", "vane"], {}, 0, 90),
+      piece(part("box", "bark", [0.5, 1.12, 0.5], [0.72, 0.05, 0.05]), "vane"),
+      piece(part("sail", "thatch", [0.78, 1.16, 0.5], [0.08, 0.32, 0.34]), "vane"),
+      piece(part("cone", "planks", [0.2, 1.12, 0.5], [0.12, 0.16, 0.12], 0, -90), "vane"),
+    ],
+  },
+);
+add("design", "mooring buoy", "A striped cork buoy with a rope tether for tying up at a pier.", {
+  parts: [
+    part("sphere", "cork", [0.5, 0.22, 0.5], [0.42, 0.34, 0.42], 0, 0),
+    part("cylinder", "comb", [0.5, 0.27, 0.5], [0.44, 0.08, 0.44]),
+    part("tether", "rope", [0.5, 0.42, 0.5], [0.05, 0.55, 0.05], 0, 25),
+  ],
+});
+add("design", "hanging lantern", "A warm lamp hanging from a short rope tether.", {
+  parts: [
+    part("tether", "rope", [0.5, 0.72, 0.5], [0.04, 0.55, 0.04]),
+    part("lamp", "amber", [0.5, 0.32, 0.5], [0.28, 0.28, 0.28]),
+    part("cylinder", "bark", [0.5, 0.51, 0.5], [0.18, 0.05, 0.18]),
+  ],
+});
+
 add("design", "bed", "A plank bed with a wool mattress: sleep on it at night.", {
   anchored: true,
   mark: "b",

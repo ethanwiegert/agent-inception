@@ -8,6 +8,7 @@ import {
   type Vec3,
 } from "./catalog.ts";
 import { slopeDrop, solid, type World } from "./world.ts";
+import { WaterFlow } from "./waterflow.ts";
 
 /**
  * Rigid bodies (physics phase 2). A built Object is one body made of its Design's parts: mass is
@@ -111,6 +112,8 @@ export interface PartShape {
   h: Float64Array;
   /** Radius when it's a true sphere (all three sizes within 5%), else 0. */
   r: number;
+  /** A broad sail face: catches much more wind than an ordinary part. */
+  sail?: boolean;
 }
 
 export interface Shape {
@@ -126,6 +129,8 @@ export interface Shape {
   points: Float64Array;
   /** Which part each point belongs to. */
   pointPart: Int16Array;
+  /** Horizontal area-ish wind exposure, precomputed from part volumes and sail boost. */
+  windArea: number;
   /** Farthest any point or sphere reaches from the center of mass. */
   radius: number;
   /** Half extents of the shape's own bounding box in the body frame. */
@@ -397,7 +402,14 @@ export function compileShape(catalog: Catalog, d: DesignContent, piece = -1): Sh
     const c = Float64Array.of(p.at[0] - com[0], p.at[1] - com[1], p.at[2] - com[2]);
     const round = p.kind === Kind.Ellipsoid && Math.max(hx, hy, hz) < Math.min(hx, hy, hz) * 1.05;
     const r = round ? (hx + hy + hz) / 3 : 0;
-    shapes.push({ kind: p.kind, c, R: p.R, h: Float64Array.of(hx, hy, hz), r });
+    shapes.push({
+      kind: p.kind,
+      c,
+      R: p.R,
+      h: Float64Array.of(hx, hy, hz),
+      r,
+      sail: d.parts[parts.indexOf(p)]?.part === "sail",
+    });
     if (r) {
       radius = Math.max(radius, Math.hypot(c[0], c[1], c[2]) + r);
       continue;
@@ -428,9 +440,15 @@ export function compileShape(catalog: Catalog, d: DesignContent, piece = -1): Sh
       if (v > box[k]) box[k] = v;
     }
   }
+  let windArea = 0;
+  for (let i = 0; i < parts.length; i++) {
+    windArea += Math.cbrt(volume(parts[i].kind, parts[i].h[0], parts[i].h[1], parts[i].h[2]) ** 2) *
+      (d.parts[i]?.part === "sail" ? 4.5 : 1);
+  }
   return {
     mass,
     invMass: 1 / mass,
+    windArea,
     com,
     invI: invert3(I, new Float64Array(9)),
     parts: shapes,
@@ -752,7 +770,15 @@ export class Physics {
   private movers: Mover[] = [];
   private moverHit = new Float64Array(0);
 
-  constructor(readonly world: World, public catalog: Catalog) {}
+  /** Downstream water velocity, regenerated deterministically from the world. */
+  readonly flow: WaterFlow;
+  /** Deterministic wind velocity in blocks/second, updated by Sim each tick. */
+  wind: [number, number, number] = [0, 0, 0];
+  private readonly flowAt: [number, number] = [0, 0];
+
+  constructor(readonly world: World, public catalog: Catalog) {
+    this.flow = new WaterFlow(world);
+  }
 
   /** A Design's pieces and joints (cached per Catalog version). */
   assembly(design: number): Assembly | null {
@@ -1389,6 +1415,23 @@ export class Physics {
       w[0] += I[0] * tx + I[2] * tz, w[1] += I[3] * tx + I[5] * tz, w[2] += I[6] * tx + I[8] * tz;
     }
     const share = total ? wet / total : 0;
+    if (share > 0) {
+      // Move with the river rather than merely damping in place: approach the local current
+      // faster the more of the body is submerged.
+      this.flow.at(rt.p[0], rt.p[2], this.flowAt);
+      const follow = Math.min(1, share * 1.8 * h);
+      v[0] += (this.flowAt[0] - v[0]) * follow;
+      v[2] += (this.flowAt[1] - v[2]) * follow;
+    }
+    // Aerodynamic drag: broad light things catch the gusts, dense and anchored builds barely
+    // notice. The inverse mass makes force a proper acceleration; drag below bounds the result.
+    const [windX, windZ, windSpeed] = this.wind;
+    if (windSpeed > 1.0 && share < 0.8) {
+      const exposure = (1 - share) * Math.min(1.2, s.windArea);
+      const force = windSpeed * windSpeed * 0.018 * exposure;
+      v[0] += windX * force * rt.invMass * h;
+      v[2] += windZ * force * rt.invMass * h;
+    }
     const grounded = (rt.o.air ?? 0) === 0 ? ROLL_DRAG : 0;
     // Sliding resistance on the ground, but not for a clearly rolling or tumbling body.
     const sliding = grounded && rt.group.length === 1 && Math.hypot(w[0], w[1], w[2]) < 1
@@ -2220,7 +2263,9 @@ export class Physics {
     const l = Math.hypot(t1x, t1y, t1z);
     t1x /= l, t1y /= l, t1z /= l;
     const t2x = uy * t1z - uz * t1y, t2y = uz * t1x - ux * t1z, t2z = ux * t1y - uy * t1x;
-    const k = JOINT_BAUMGARTE / h, inf = Infinity, slide = j.kind === "slider";
+    const k = JOINT_BAUMGARTE / h,
+      inf = Infinity,
+      slide = j.kind === "slider" || j.kind === "spring";
     let at: number;
     if (slide) {
       this.pointRow(A, B, k, t1x, t1y, t1z), this.pointRow(A, B, k, t2x, t2y, t2z);
@@ -2243,6 +2288,13 @@ export class Physics {
       if (at > Math.PI) at -= 2 * Math.PI;
     }
     st.at = at;
+    if (j.kind === "spring") {
+      // A damped Hookean pull along the rail: soft enough not to explode, strong enough to
+      // bounce light carts, buoys and platforms back through their rest point.
+      const rest = j.limits ? (j.limits[0] + j.limits[1]) / 2 : 0;
+      const v = Math.max(-2.5, Math.min(2.5, (rest - at) * 5.0));
+      this.alongRow(A, B, true, 1, v, -0.35 * h, 0.35 * h);
+    }
     const lim = j.limits;
     if (lim) {
       // Stops: past one, push back; near one, come no closer than reaching it this step.

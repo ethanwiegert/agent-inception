@@ -22,7 +22,7 @@ import type { Layouts } from "./renderer.ts";
 /** Floats per particle: position, kind, size (w, h), seed, fade, color, strength. */
 const FLOATS = 12;
 const MAX = 2048;
-const Kind = { Flame: 0, Halo: 1, Spark: 2, Smoke: 3 } as const;
+const Kind = { Flame: 0, Halo: 1, Spark: 2, Smoke: 3, Ripple: 4, Splash: 5 } as const;
 /** How long a signal's sparks take to arrive, seconds. */
 const SPARK_SECONDS = 0.8;
 
@@ -47,7 +47,10 @@ struct Out {
   let c = corners[vi];
   let toCam = frame.cameraPos.xyz - p.pos;
   var world: vec3f;
-  if (p.kind < 0.5) {
+  if (p.kind > 3.5 && p.kind < 4.5) {
+    // Wakes lie flat on the water: a soft horizontal quad rather than a camera billboard.
+    world = p.pos + vec3f(c.x * p.size.x, 0.0, (c.y - 0.5) * p.size.y);
+  } else if (p.kind < 0.5) {
     // Flames stand upright from their base, turned to face the camera.
     let right = normalize(vec3f(toCam.z, 0.0, -toCam.x) + vec3f(1e-5, 0.0, 0.0));
     world = p.pos + right * c.x * p.size.x + vec3f(0.0, c.y * p.size.y, 0.0);
@@ -105,6 +108,18 @@ fn flame(uv: vec2f, seed: f32) -> vec4f {
 
 @fragment fn fsSmoke(in: Out) -> @location(0) vec4f {
   let r = length(vec2f(in.uv.x, in.uv.y - 0.5)) * 2.0;
+  if (in.kind == 4u) {
+    // Expanding foam ring: noisy circumference, bright outer lip, transparent centre.
+    let n = valueNoise(in.uv * 7.0 + vec2f(in.seed * 3.0, frame.cameraPos.w * 0.7));
+    let ring = smoothstep(0.45, 0.78, r + (n - 0.5) * 0.18) * (1.0 - smoothstep(0.84, 1.0, r));
+    let a = ring * in.fade * 0.48 * farFade(in.world);
+    return vec4f(vec3f(0.72, 0.9, 0.95) * frame.skyZenith.w * a, a);
+  }
+  if (in.kind == 5u) {
+    let d = length((in.uv - vec2f(0.5, 0.45)) * vec2f(2.4, 3.0));
+    let a = (1.0 - smoothstep(0.25, 1.0, d)) * in.fade * farFade(in.world);
+    return vec4f(vec3f(0.68, 0.88, 0.96) * frame.skyZenith.w * a, a);
+  }
   let n = valueNoise(in.uv * 3.0 + vec2f(in.seed * 5.0, frame.cameraPos.w * 0.3));
   let a = (1.0 - smoothstep(0.35, 1.0, r + (n - 0.5) * 0.4)) * in.fade * 0.45 * farFade(in.world);
   // Grey, lit by the sky (without its blue: smoke at night isn't blue) and the key light; its
@@ -193,6 +208,8 @@ export class ParticleRenderer {
       z: number;
       yaw: number;
       body: number | null;
+      anim?: number;
+      stride?: number;
     }[],
     catalog: Catalog,
     fires: Float32Array,
@@ -313,6 +330,59 @@ export class ParticleRenderer {
       }
       shine(~a.id, des, poseBoxes(des, wornPos(a.x, a.y, a.z, a.yaw), yawQuat(a.yaw)), () => true);
     }
+    // Swimmers and waders leave flat foam rings; walkers kick up small dry dust.
+    for (const a of agents) {
+      if (a.anim === 10 || a.anim === 11) {
+        const ph = (now * (a.anim === 11 ? 0.9 : 0.55) + hash2(a.id, 1, 3)) % 1;
+        const size = (a.anim === 11 ? 1.4 : 0.8) * (0.45 + ph);
+        put(
+          a.x,
+          a.y + (a.anim === 11 ? 1.22 : 0.48),
+          a.z,
+          Kind.Ripple,
+          size,
+          size,
+          a.id,
+          1 - ph,
+          1,
+          1,
+          1,
+          1,
+        );
+        if (a.anim === 11 && ph < 0.18) {
+          put(
+            a.x + Math.sin(a.yaw) * 0.35,
+            a.y + 1.25,
+            a.z + Math.cos(a.yaw) * 0.35,
+            Kind.Splash,
+            0.16,
+            0.34,
+            a.id + ph,
+            0.45,
+            1,
+            1,
+            1,
+            1,
+          );
+        }
+      } else if (a.anim === 1 && (a.stride ?? 0) % 1.6 < 0.08) {
+        put(
+          a.x,
+          a.y + 0.08,
+          a.z,
+          Kind.Smoke,
+          0.35,
+          0.22,
+          a.id + Math.floor(a.stride ?? 0),
+          0.18,
+          0.45,
+          0.34,
+          0.2,
+          0.45,
+        );
+      }
+    }
+
     // Wild fire: flames over what burns, smoke rising from it.
     for (let i = 0; i < fires.length; i += FIRE_STRIDE) {
       const [x0, x1, y0, y1, z0, z1, kind, seed0] = fires.subarray(i, i + FIRE_STRIDE);

@@ -1,7 +1,16 @@
 import { an, type Handler, num, reach, walk, work } from "./jobs.ts";
 import type { WorldObject } from "./objects.ts";
 import { octile } from "./path.ts";
-import { foldPieces, Kind, lean, type Quat, quatConj, quatMul, yawQuat } from "./physics.ts";
+import {
+  foldPieces,
+  GRAVITY,
+  Kind,
+  lean,
+  type Quat,
+  quatConj,
+  quatMul,
+  yawQuat,
+} from "./physics.ts";
 import { COMPASS } from "./rules.ts";
 import { type Agent, Anim, type Sim, TICK_HZ } from "./sim.ts";
 import type { ToolDef } from "./tools.ts";
@@ -78,6 +87,19 @@ export const BODY_TOOL_DEFS: ToolDef[] = [
           description: "Degrees clockwise seen from above (east toward south), any angle. " +
             "Default: as you hold it.",
         },
+      },
+      required: ["x", "z"],
+    },
+  },
+  {
+    name: "toss",
+    description: "Throw what you carry toward a tile up to 8 away (things up to 150 kg). " +
+      "It follows a real physics arc, can splash into water, and lands or topples naturally.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        x: int("Tile x to throw toward."),
+        z: int("Tile z to throw toward."),
       },
       required: ["x", "z"],
     },
@@ -333,6 +355,33 @@ export const BODY_HANDLERS: Record<string, Handler> = {
       sim.posesVersion++;
       return `You set the ${name} down at x=${x} z=${z}` +
         (turn === undefined ? "." : `, turned ${Math.round(turn)}° from how it was built.`);
+    })();
+  },
+
+  toss(sim, agent, args) {
+    const x = num(args.x, "x"), z = num(args.z, "z");
+    const o = sim.carried(agent);
+    if (!o) throw new Error("You aren't carrying anything (carry lifts an Object first).");
+    const name = nameOf(sim, o), mass = sim.physics.mass(o.design);
+    if (mass > 0.15) {
+      throw new Error(`The ${name} weighs about ${kg(mass)}; you can toss up to 150 kg.`);
+    }
+    const dx = x + 0.5 - agent.x, dz = z + 0.5 - agent.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.5) throw new Error("Choose a tile at least one step away.");
+    if (dist > 8) throw new Error(`That's ${dist.toFixed(1)} tiles away; toss reaches 8.`);
+    if (sim.world.heightAt(x, z) < 0) throw new Error(`(${x}, ${z}) is outside the world.`);
+    return (function* () {
+      yield* work(agent, Anim.Build, 8);
+      if (sim.carried(agent) !== o) throw new Error(`You dropped the ${name} before throwing it.`);
+      const time = Math.max(0.55, Math.min(1.25, dist / 5.5));
+      const targetFloor = sim.world.heightAt(x, z) + 1;
+      const vy = (targetFloor - agent.y - 1.6 + 0.5 * GRAVITY * time * time) / time;
+      sim.release(agent, o);
+      o.vel = [dx / time, Math.max(1.8, vy), dz / time];
+      o.spin = [0.8 * (dz / dist), 0.4, -0.8 * (dx / dist)];
+      sim.posesVersion++;
+      return `You toss the ${name} toward x=${x} z=${z}.`;
     })();
   },
 };

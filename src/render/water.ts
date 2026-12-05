@@ -133,7 +133,7 @@ fn waveSlope(xz: vec2f, t: f32, reach: f32, fetch: f32) -> vec2f {
 /** Ripples spreading from anything wading: rings around each pusher near the surface. */
 fn rippleSlope(xz: vec2f, t: f32) -> vec2f {
   var g = vec2f(0.0);
-  for (var i = 0; i < 16; i++) {
+  for (var i = 0; i < 32; i++) {
     let p = frame.pushers[i];
     if (p.w <= 0.0) { break; }
     let d = xz - p.xz;

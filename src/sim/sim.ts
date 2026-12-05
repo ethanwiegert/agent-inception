@@ -19,9 +19,17 @@ import { type School, schoolFits, spawnSchools, stepSchools } from "./fish.ts";
 import { daylight, LightField, lightSources } from "./light.ts";
 import { Objects, type WorldObject } from "./objects.ts";
 import { levelAt, standY, step as stepTo } from "./path.ts";
-import { foldPieces, type Mover, Physics, quatMul, yawQuat as yawQuatOf } from "./physics.ts";
+import {
+  foldPieces,
+  type Mover,
+  Physics,
+  quatMatrix,
+  quatMul,
+  yawQuat as yawQuatOf,
+} from "./physics.ts";
 import { type PropDiff, Props } from "./props.ts";
 import { hash2, Rng } from "./rng.ts";
+import { addMoment, type WorldMoment } from "./moments.ts";
 import { describeWeather, weatherAt, type WeatherState } from "./weather.ts";
 import { type RuleCtx, type RuleEvent, Rules, type RuleStat } from "./rules.ts";
 import { Signals } from "./signals.ts";
@@ -55,6 +63,8 @@ export const Anim = {
   Eat: 9,
   Wade: 10,
   Swim: 11,
+  Ride: 12,
+  Row: 13,
 } as const;
 
 /** A blow this fast (blocks/s) with this much momentum (tonne · blocks/s) knocks a villager over. */
@@ -131,6 +141,8 @@ export interface Agent {
   pace?: number;
   /** Asleep: the bed Object they lie on, or 0 on the ground. Not saved. */
   sleeping?: number;
+  /** The vehicle Object they ride, or undefined on foot. */
+  riding?: number;
   queue: QueuedJob[];
 }
 
@@ -206,6 +218,8 @@ export interface SaveData {
   spectatorClouds?: number | null;
   /** MCP session → agent id, so connected agents survive a page reload. */
   sessions: [string, number][];
+  /** Compact story beats, newest last (save version 8). */
+  moments: WorldMoment[];
 }
 
 /**
@@ -232,6 +246,8 @@ export class Sim {
   /** Bumps whenever an Object moved (the page gets every pose again). */
   posesVersion = 0;
   animals: Animal[];
+  /** Deterministic story beats, newest last. */
+  moments: WorldMoment[] = [];
   /** Fish schools in rivers and the sea. */
   schools: School[];
   /** Kinds of things that can exist (ADR 0003); the World holds the things that do. */
@@ -456,6 +472,14 @@ export class Sim {
     this.agents.push(agent);
     this.agentsVersion++;
     this.events.push({ type: "joined", agent: agent.id });
+    this.moment(
+      "first_join",
+      agent.x,
+      agent.y,
+      agent.z,
+      [agent.id],
+      `${agent.name} first joined the island`,
+    );
     return agent;
   }
 
@@ -587,6 +611,27 @@ export class Sim {
   }
 
   /** A villager did something Rules can listen for, at block (x, y, z). */
+  /** Record a story beat in the bounded deterministic World Moments timeline. */
+  moment(
+    kind: WorldMoment["kind"],
+    x: number,
+    y: number,
+    z: number,
+    agents: number[],
+    label: string,
+  ) {
+    return addMoment(this.moments, {
+      tick: this.tick,
+      day: Math.floor((this.tick + this.dayOffset) / TICKS_PER_DAY) + 1,
+      kind,
+      x: Math.round(x),
+      y: Math.round(y),
+      z: Math.round(z),
+      agents,
+      label,
+    });
+  }
+
   fire(event: RuleEvent, agent: Agent | null, x: number, y: number, z: number, what: string) {
     if (agent) {
       if (event === "harvested" || event === "caught" || event === "built" || event === "ate") {
@@ -612,6 +657,9 @@ export class Sim {
         agent: 0,
         text: `Proposal #${p.id} to ${what} ${p.status} (${p.outcome}).`,
       });
+      if (p.status === "passed") {
+        this.moment("proposal_passed", this.world.sizeX / 2, 0, this.world.sizeZ / 2, [], what);
+      }
     }
   }
 
@@ -732,6 +780,28 @@ export class Sim {
     return this.objects.list.find((o) => o.held === agent.id);
   }
 
+  /** Put every rider on their vehicle's seat after the vehicle's current pose. */
+  updateRiders() {
+    const R = new Float64Array(9);
+    for (const a of this.agents) {
+      if (!a.riding) continue;
+      const o = this.objects.get(a.riding);
+      if (!o) {
+        delete a.riding;
+        if (a.anim === Anim.Ride || a.anim === Anim.Row) a.anim = Anim.Idle;
+        continue;
+      }
+      const design = this.catalog.get(o.design)?.content as DesignContent | undefined;
+      const seat = design?.parts?.find((p) => p.part === "seat");
+      quatMatrix(o.rot, R);
+      const at = seat?.at ?? [0.5, 0.5, 0.5];
+      a.x = o.pos[0] + R[0] * at[0] + R[1] * at[1] + R[2] * at[2];
+      a.y = o.pos[1] + R[3] * at[0] + R[4] * at[1] + R[5] * at[2] + 0.18;
+      a.z = o.pos[2] + R[6] * at[0] + R[7] * at[1] + R[8] * at[2];
+      a.yaw = Math.atan2(R[2], R[8]);
+    }
+  }
+
   /** Hold a carried Object over its villager's head, turning with them. */
   private holdUp(agent: Agent, o: WorldObject) {
     const rot = yawQuatOf(agent.yaw);
@@ -800,18 +870,24 @@ export class Sim {
     };
     agents.forEach((a, i) => {
       put(i, a.x, a.y, a.z, 0.3, a.anim === Anim.Fall ? 0.7 : 1.75, 4);
-      movers[i].ignore = a.pushing ?? 0;
+      movers[i].ignore = a.pushing ?? a.riding ?? 0;
     });
     animals.forEach((a, i) => {
       put(agents.length + i, a.x, a.y, a.z, 0.35, 1, 4);
       movers[agents.length + i].ignore = 0;
     });
+    this.updateRiders();
     for (const a of agents) {
       const o = this.carried(a);
       if (o) this.holdUp(a, o), this.posesVersion++;
     }
     const physics = this.physics;
+    const weather = this.weather();
+    physics.wind[0] = Math.cos(weather.windAngle);
+    physics.wind[1] = Math.sin(weather.windAngle);
+    physics.wind[2] = weather.windSpeed;
     physics.step(list, movers, 1 / TICK_HZ);
+    this.updateRiders();
     if (physics.moved.length) this.posesVersion++;
     for (const o of physics.moved) {
       // Moving bodies re-mark their tiles now and then (spread over ticks), resting ones at once.
@@ -945,6 +1021,7 @@ export class Sim {
       village: this.village.save(),
       board: this.board.save(),
       spectatorClouds: this.spectatorClouds,
+      moments: structuredClone(this.moments),
       sessions: [...this.sessions].map(([session, agent]) => [session, agent.id]),
       agents: this.agents.map((
         { queue: _q, anim: _a, stride: _s, notes: _n, pace: _p, sleeping: _z, key: _k, ...rest },
@@ -985,6 +1062,7 @@ export class Sim {
     sim.village.load(data.village);
     sim.board.load(data.board);
     sim.spectatorClouds = data.spectatorClouds ?? null;
+    sim.moments = structuredClone(data.moments ?? []);
     if (data.animals) sim.animals = structuredClone(data.animals);
     // Saves from before a placement change get fresh schools.
     if (data.schools?.every((f) => schoolFits(sim.world, f))) {
