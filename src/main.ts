@@ -895,6 +895,7 @@ function draw(now: number, out: RenderTarget, capture = false) {
         mist: client.weather2[4],
       },
       light: client.light,
+      flow: client.flow,
       fires: client.fires,
     },
     out,

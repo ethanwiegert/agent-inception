@@ -144,3 +144,23 @@ Deno.test("vehicles: light cargo stays with a wagon bed while steering", () => {
   assert(vehicleMove > 0.4, `wagon moved ${vehicleMove}`);
   assert(cargoMove > vehicleMove * 0.45, `cargo followed ${cargoMove} of ${vehicleMove}`);
 });
+
+Deno.test("vehicles: steering routes around a land barrier instead of pushing into it", () => {
+  const sim = new Sim(1337, { sizeX: 256, sizeZ: 256, genVersion: 1 });
+  ok(run(sim, "a", "join", { name: "Fern" }));
+  const site = flatSite(sim);
+  const wagon = sim.catalog.byName("village wagon")!;
+  const vehicle = spawn(sim, wagon.id, [site.x + 2, site.g + 0.05, site.z + 2]);
+  for (let i = 0; i < 40; i++) sim.step();
+  // A wall across the direct route, with a gap south of it.
+  for (let z = site.z; z <= site.z + 3; z++) {
+    for (let y = site.g; y < site.g + 4; y++) sim.setBlock(site.x + 4, y, z, 3);
+  }
+  ok(run(sim, "a", "ride", { x: site.x + 2, z: site.z + 2 }));
+  ok(run(sim, "a", "steer", { x: site.x + 7, z: site.z + 3 }));
+  const c = sim.physics.center(vehicle);
+  assert(
+    Math.hypot(c[0] - (site.x + 7.5), c[2] - (site.z + 3.5)) < 2.2,
+    `reached around the wall at ${c[0]},${c[2]}`,
+  );
+});

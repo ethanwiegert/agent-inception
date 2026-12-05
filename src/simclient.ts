@@ -25,6 +25,7 @@ import {
   type FloatseeAppearance,
 } from "./sim/floatsee.ts";
 import { World } from "./sim/world.ts";
+import { WaterFlow } from "./sim/waterflow.ts";
 
 export interface AgentView {
   id: number;
@@ -79,6 +80,8 @@ export interface ToolResult {
  */
 export class SimClient {
   world: World | null = null;
+  /** Deterministic river/current directions mirrored for the water shader. */
+  flow: WaterFlow | null = null;
   seed = 0;
   /** The world slot this world lives in, and its name. */
   slot = 0;
@@ -295,6 +298,7 @@ export class SimClient {
       this.objects = new Objects(world, this.catalog);
       this.objects.reset(msg.objects);
       this.world = world;
+      this.flow = new WaterFlow(world);
       this.light = new LightField(world);
       this.glowing = glowingBlocks(world, this.blocks);
       this.fires = new Float32Array(0);

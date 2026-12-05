@@ -2,6 +2,7 @@ import { aabbVisible } from "../math.ts";
 import { CHUNK } from "../sim/world.ts";
 import { frameWgsl, lightingWgsl } from "./frame.ts";
 import type { Layouts } from "./renderer.ts";
+import type { WaterFlow } from "../sim/waterflow.ts";
 import type { SurfaceTexture } from "./surface.ts";
 
 /**
@@ -26,6 +27,13 @@ const shader = (sceneInputs: boolean, ssr: boolean, msaa: boolean) =>
   frameWgsl + lightingWgsl + (sceneInputs ? sceneWgsl(msaa) : "") + /* wgsl */ `
 @group(1) @binding(0) var surface: texture_2d<u32>;
 @group(1) @binding(1) var<storage, read> wet: array<u32>;
+@group(1) @binding(2) var flowmap: texture_2d<f32>;
+
+fn flowAt(xz: vec2f) -> vec2f {
+  let size = vec2i(textureDimensions(flowmap));
+  let cell = clamp(vec2i(floor(xz)), vec2i(0), size - vec2i(1));
+  return textureLoad(flowmap, cell, 0).xy * 1.4;
+}
 
 const SURFACE_DROP = 0.12;
 const OCEAN_REACH = 3000.0;
@@ -97,10 +105,12 @@ fn waveSlope(xz: vec2f, t: f32, reach: f32, fetch: f32) -> vec2f {
   let amps = array<f32, 6>(
     0.05 * mix(0.3, 1.0, fetch), 0.04 * mix(0.3, 1.0, fetch), 0.03, 0.016, 0.008, 0.005);
   let windAmp = mix(0.75, 1.7, clamp((frame.weather2.w - 0.35) / 1.4, 0.0, 1.0));
+  let flow = flowAt(xz);
+  let advected = xz - flow * t;
   for (var i = 0; i < 6; i++) {
     let w = 1.0 - smoothstep(0.5, 1.6, freqs[i] * reach);
     if (w <= 0.0) { break; }
-    let phase = dot(dirs[i], xz) * freqs[i] + t * (1.2 + f32(i) * 0.4);
+    let phase = dot(dirs[i], advected) * freqs[i] + t * (1.2 + f32(i) * 0.4);
     g += dirs[i] * cos(phase) * amps[i] * freqs[i] * w * windAmp;
   }
   // Raindrop rings: procedural expanding circles on a hashed world-space grid.
@@ -261,7 +271,8 @@ fn shadeWater(world: vec3f, pos: vec4f) -> vec4f {
 
   // Foam where the water thins out against the shore. In the scene variant the soft intersection
   // also softens where anything opaque meets the surface.
-  let foamNoise = valueNoise(world.xz * 3.0 + vec2f(t * 0.3, t * 0.2)) * valueNoise(world.xz * 7.0 - t * 0.25);
+  let foamUv = world.xz - flowAt(world.xz) * t;
+  let foamNoise = valueNoise(foamUv * 3.0 + vec2f(t * 0.3, t * 0.2)) * valueNoise(foamUv * 7.0 - t * 0.25);
   // A slow swash wets and dries the sand band; lapping lines ride in on it.
   let swash = depth - sin(t * 0.5 + valueNoise(world.xz * 0.25) * 8.0) * 0.22;
   let lap = smoothstep(0.82, 1.0, sin(swash * 11.0 + t * 1.3 + valueNoise(world.xz * 0.7) * 6.0)) *
@@ -301,6 +312,9 @@ export class WaterRenderer {
   private counts: Uint32Array;
   private version = -1;
   private chunksX: number;
+  private flowTexture: GPUTexture;
+  private flowView: GPUTextureView;
+  private flowSource: WaterFlow | null = null;
 
   constructor(
     private device: GPUDevice,
@@ -316,11 +330,24 @@ export class WaterRenderer {
     this.first = new Uint32Array(chunks);
     this.counts = new Uint32Array(chunks);
     this.maxA = new Uint16Array(chunks);
+    this.flowTexture = device.createTexture({
+      size: { width, height },
+      format: "rg8snorm",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    this.flowView = this.flowTexture.createView();
+    device.queue.writeTexture(
+      { texture: this.flowTexture },
+      new Int8Array(width * height * 2),
+      { bytesPerRow: width * 2, rowsPerImage: height },
+      { width, height },
+    );
     const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
     this.layout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: VF, texture: { sampleType: "uint" } },
         { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
       ],
     });
     const variants: [boolean, boolean, string][] = [
@@ -366,6 +393,19 @@ export class WaterRenderer {
     }
   }
 
+  /** Upload the deterministic current field when a world first appears. */
+  updateFlow(flow: WaterFlow | null) {
+    if (!flow || flow === this.flowSource) return;
+    this.flowSource = flow;
+    this.device.queue.writeTexture(
+      { texture: this.flowTexture },
+      flow.data,
+      { bytesPerRow: flow.world.sizeX * 2, rowsPerImage: flow.world.sizeZ },
+      { width: flow.world.sizeX, height: flow.world.sizeZ },
+    );
+    this.version = -1;
+  }
+
   /** Relist the wet columns, chunk by chunk, after the surface changed. */
   private update() {
     const s = this.surface;
@@ -402,6 +442,7 @@ export class WaterRenderer {
         entries: [
           { binding: 0, resource: this.surface.view },
           { binding: 1, resource: { buffer: this.wet } },
+          { binding: 2, resource: this.flowView },
         ],
       });
     }
@@ -430,5 +471,6 @@ export class WaterRenderer {
 
   destroy() {
     this.wet?.destroy();
+    this.flowTexture.destroy();
   }
 }

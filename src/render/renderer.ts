@@ -2,6 +2,7 @@ import { frustumPlanes, lookAt, mat4, multiply, ortho, type Vec3 } from "../math
 import type { BlockRegistry } from "../sim/blocks.ts";
 import type { Catalog } from "../sim/catalog.ts";
 import type { LightField } from "../sim/light.ts";
+import type { WaterFlow } from "../sim/waterflow.ts";
 import type { Objects } from "../sim/objects.ts";
 import type { Props } from "../sim/props.ts";
 import { World } from "../sim/world.ts";
@@ -83,6 +84,8 @@ export interface SceneState {
   weather: Weather;
   /** Lamplight, firelight and glowing blocks (the page's copy of the sim's field). */
   light: LightField | null;
+  /** Natural river/coastal current directions for visual drift. */
+  flow: WaterFlow | null;
   /** What burns (FIRE_STRIDE each). */
   fires: Float32Array;
 }
@@ -397,6 +400,7 @@ export class Renderer {
       ? (this.shotTargets = this.sceneTargets(this.shotTargets, out, depthEffects))
       : (this.viewTargets = this.sceneTargets(this.viewTargets, out, depthEffects));
 
+    this.water.updateFlow(scene.flow);
     this.terrain.setBlocks(scene.blocks);
     this.stats.chunksRebuilt = this.terrain.update(camera.target[0], camera.target[2]);
     this.stats.terrainQuads = this.terrain.totalQuads;

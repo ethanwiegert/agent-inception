@@ -1,4 +1,5 @@
 import { type Handler, num, reach, work } from "./jobs.ts";
+import { findPath, octile } from "./path.ts";
 import type { WorldObject } from "./objects.ts";
 import { lean, quatMul, yawQuat } from "./physics.ts";
 import { type Agent, Anim, type Sim, TICK_HZ } from "./sim.ts";
@@ -63,6 +64,70 @@ function waterAt(sim: Sim, x: number, z: number): number {
   return sim.world.waterDepth(ix, iz, floor);
 }
 
+/** Vehicle pathing steps. Wagons keep to dry gentle ground; boats keep to connected water. */
+function landStep(
+  sim: Sim,
+  self: number,
+  from: number,
+  x: number,
+  z: number,
+  maxDrop: number,
+): number {
+  const world = sim.world;
+  const to = world.floorBelow(x, z, from + 1);
+  // Unlike a stepping villager, a wagon cannot enter the bottom block of a taller wall.
+  const key = z * world.sizeX + x;
+  const blocked = world.propSolid[key] || world.fire[key] ||
+    (world.objSolid[key] && world.objectAt[key] !== self);
+  if (to < 0 || world.heightAt(x, z) > from + 1 || blocked) return -1;
+  // Vehicle bodies are wider than a point: keep their centers out of cells touching a wall.
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (world.heightAt(x + dx, z + dz) > from + 1) return -1;
+    }
+  }
+  if (world.waterDepth(x, z, to) > 0.5) return -1;
+  return from - to > maxDrop ? -1 : to;
+}
+
+function boatStep(sim: Sim, self: number, _from: number, x: number, z: number): number {
+  const world = sim.world;
+  const boatKey = z * world.sizeX + x;
+  if (
+    world.propSolid[boatKey] || world.fire[boatKey] ||
+    (world.objSolid[boatKey] && world.objectAt[boatKey] !== self)
+  ) return -1;
+  const floor = world.floorBelow(x, z, world.sizeY - 1);
+  if (floor < 0) return -1;
+  return world.waterDepth(x, z, floor) >= 0.8 ? world.waterTop[z * world.sizeX + x] : -1;
+}
+
+export function vehiclePath(
+  sim: Sim,
+  o: WorldObject,
+  x: number,
+  z: number,
+  wet: boolean,
+): number[] | null {
+  const c = sim.physics.center(o);
+  const sx = Math.floor(c[0]), sz = Math.floor(c[2]);
+  const floor = sim.world.floorBelow(sx, sz, Math.floor(c[1] + 1));
+  return findPath(
+    sim.world,
+    sx,
+    sz,
+    Math.max(0, floor),
+    (px, pz) => px === x && pz === z,
+    octile(x, z),
+    20000,
+    2,
+    wet
+      ? (_w, from, px, pz) => boatStep(sim, o.id, from, px, pz)
+      : (_w, from, px, pz, drop = 2) => landStep(sim, o.id, from, px, pz, drop),
+    () => 1,
+  );
+}
+
 function turnToward(o: WorldObject, yaw: number) {
   // A small bounded yaw rotation about vertical; enough to make hulls visibly swing into a turn.
   const delta = Math.max(-0.09, Math.min(0.09, yaw));
@@ -121,21 +186,40 @@ export const VEHICLE_HANDLERS: Record<string, Handler> = {
       const sailing = !!d && typeof d === "object" && "parts" in d &&
         (d.parts as { part: string }[]).some((p) => p.part === "sail");
       let stall = 0;
+      const start = sim.physics.center(o);
+      const waterborne = waterAt(sim, start[0], start[2]) > 0.15;
+      const path = vehiclePath(sim, o, x, z, waterborne);
+      if (!path) {
+        return `The ${name} can't reach x=${x} z=${z} by ${waterborne ? "water" : "land"}.`;
+      }
+      let waypoint = 0;
       for (let t = 0; t < TICK_HZ * 42; t++) {
         if (!sim.objects.get(o.id) || agent.riding !== o.id) break;
         const c = sim.physics.center(o);
-        const dx = x + 0.5 - c[0], dz = z + 0.5 - c[2];
-        const dist = Math.hypot(dx, dz);
-        if (dist < 0.9) break;
+        let wx = x + 0.5, wz = z + 0.5;
+        if (waypoint < path.length) {
+          wx = path[waypoint] + 0.5, wz = path[waypoint + 1] + 0.5;
+          if (Math.hypot(wx - c[0], wz - c[2]) < 0.85) {
+            waypoint += 2;
+            if (waypoint < path.length) wx = path[waypoint] + 0.5, wz = path[waypoint + 1] + 0.5;
+          }
+        }
+        const tx = x + 0.5 - c[0], tz = z + 0.5 - c[2];
+        const targetDist = Math.hypot(tx, tz);
+        if (targetDist < 0.9) break;
+        const dx = wx - c[0], dz = wz - c[2];
+        const dist = Math.max(0.01, Math.hypot(dx, dz));
         const ux = dx / dist, uz = dz / dist;
         const wet = waterAt(sim, c[0], c[2]) > 0.15;
         const wind = sim.weather().windSpeed;
         const cap = wet ? sailing ? Math.min(5.5, 3.2 + wind * 1.4) : 3.4 : 3.8;
-        const along = o.vel[0] * ux + o.vel[2] * uz;
-        const desired = Math.min(cap, 1 + dist * 0.45);
-        const mass = sim.physics.mass(o.design);
-        const force = Math.max(-mass * 4, Math.min(mass * 4, mass * (desired - along) * 2.2));
-        sim.physics.applyForce(o, c[0], c[1], c[2], ux * force, 0, uz * force);
+        const desired = Math.min(cap, 1 + targetDist * 0.45);
+        // Bounded drivetrain velocity control: contacts, buoyancy, cargo and slopes still come
+        // from the rigid-body solver, while the vehicle itself never exceeds its safe speed cap.
+        const response = Math.min(1, 5 / TICK_HZ);
+        o.vel[0] += (ux * desired - o.vel[0]) * response;
+        o.vel[2] += (uz * desired - o.vel[2]) * response;
+        o.asleep = false;
         turnToward(o, Math.atan2(ux, uz) - agent.yaw);
         agent.anim = wet && !sailing ? Anim.Row : Anim.Ride;
         agent.stride += Math.hypot(o.vel[0], o.vel[2]) / TICK_HZ;

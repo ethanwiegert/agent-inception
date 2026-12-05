@@ -270,6 +270,8 @@ export class Sim {
   events: SimEvent[] = [];
   results: CallResult[] = [];
   cropsVersion = 0;
+  /** Last tick's vehicle origin for soft cargo coupling (runtime-only, not save state). */
+  private readonly cargoPose = new WeakMap<WorldObject, [number, number, number]>();
   /** An agent-set cloud cover that holds until `until` (a tick), then the weather drifts again. */
   weatherOverride: { clouds: number; until: number } | null = null;
   agentsVersion = 0;
@@ -862,6 +864,11 @@ export class Sim {
       const hull = this.physics.shape(vehicle.design);
       if (!hull || hull.fixed) continue;
       const vc = this.physics.center(vehicle);
+      const lastPose = this.cargoPose.get(vehicle);
+      const moveX = lastPose ? vehicle.pos[0] - lastPose[0] : 0;
+      const moveY = lastPose ? vehicle.pos[1] - lastPose[1] : 0;
+      const moveZ = lastPose ? vehicle.pos[2] - lastPose[2] : 0;
+      this.cargoPose.set(vehicle, [vehicle.pos[0], vehicle.pos[1], vehicle.pos[2]]);
       quatMatrix(vehicle.rot, R);
       for (const cargo of this.objects.list) {
         if (cargo === vehicle || cargo.held) continue;
@@ -881,10 +888,26 @@ export class Sim {
         if (ly < 0.05 || ly > Math.min(hull.box[1] + load.box[1] + 0.7, 1.45)) continue;
         // Contacts still resolve collision and friction; this only removes the unrealistic
         // relative sliding a flat deck would otherwise allow during gentle vehicle motion.
-        const grip = 0.42;
+        const grip = 0.72;
+        if (Math.abs(moveX) + Math.abs(moveY) + Math.abs(moveZ) < 1) {
+          cargo.pos[0] += moveX * 0.82;
+          cargo.pos[1] += moveY * 0.82;
+          cargo.pos[2] += moveZ * 0.82;
+        }
         cargo.vel[0] += (vehicle.vel[0] - cargo.vel[0]) * grip;
         cargo.vel[2] += (vehicle.vel[2] - cargo.vel[2]) * grip;
         cargo.vel[1] += (vehicle.vel[1] - cargo.vel[1]) * grip * 0.35;
+        // A velocity match alone lets a bump become permanent drift. Gently recentre cargo
+        // inside the bed, preserving its lateral placement rather than snapping it aboard.
+        const holdX = insetX * 0.68, holdZ = insetZ * 0.68;
+        if (Math.abs(lx) > holdX) {
+          const move = (Math.abs(lx) - holdX) * Math.sign(lx) * 0.22;
+          cargo.pos[0] -= R[0] * move, cargo.pos[1] -= R[3] * move, cargo.pos[2] -= R[6] * move;
+        }
+        if (Math.abs(lz) > holdZ) {
+          const move = (Math.abs(lz) - holdZ) * Math.sign(lz) * 0.22;
+          cargo.pos[0] -= R[2] * move, cargo.pos[1] -= R[5] * move, cargo.pos[2] -= R[8] * move;
+        }
         if ((Math.abs(vehicle.vel[0]) + Math.abs(vehicle.vel[2])) > 0.05 && cargo.asleep) {
           cargo.asleep = false;
           this.physics.wake(cargo);
