@@ -48,14 +48,24 @@ export function* walk(
     if (vehicle) {
       const c = sim.physics.center(vehicle);
       let spot: [number, number, number] | null = null;
-      for (let r = 1; r <= 3 && !spot; r++) {
-        for (let dz = -r; dz <= r && !spot; dz++) {
-          for (let dx = -r; dx <= r && !spot; dx++) {
-            if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
-            const x = Math.floor(c[0]) + dx, z = Math.floor(c[2]) + dz;
-            const h = sim.world.heightAt(x, z);
-            if (h < 0 || sim.world.propSolid[z * sim.world.sizeX + x]) continue;
-            if (sim.world.waterDepth(x, z, h) <= 1) spot = [x + 0.5, h + 1, z + 0.5];
+      let best = Infinity;
+      // Pick the safest stepping height, not merely the first dry tile in spiral order: a wall or
+      // roof beside the vehicle is not a sensible place to start ground work.
+      for (let dz = -3; dz <= 3; dz++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          if (!dx && !dz) continue;
+          const x = Math.floor(c[0]) + dx, z = Math.floor(c[2]) + dz;
+          const h = sim.world.heightAt(x, z);
+          if (h < 0 || sim.world.propSolid[z * sim.world.sizeX + x]) continue;
+          if (sim.world.waterDepth(x, z, h) > 1) continue;
+          const y = h + 1;
+          const climb = y - agent.y, drop = agent.y - y;
+          // A rider can step up one block or drop two. Outside that, it is a wall/roof, not a step.
+          if (climb > 1.05 || drop > 2.05) continue;
+          const score = Math.abs(y - agent.y) + Math.hypot(dx, dz) * 0.01;
+          if (score < best) {
+            best = score;
+            spot = [x + 0.5, y, z + 0.5];
           }
         }
       }

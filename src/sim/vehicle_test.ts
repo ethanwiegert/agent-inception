@@ -94,9 +94,13 @@ Deno.test("vehicles: ordinary work automatically steps off instead of deadlockin
   spawn(sim, wagon.id, [site.x + 2, site.g + 0.05, site.z + 2]);
   for (let i = 0; i < 40; i++) sim.step();
   ok(run(sim, "a", "ride", { x: site.x + 2, z: site.z + 2 }));
+  // A tall wall diagonally beside the wagon is first in the spiral search but is not a safe step.
+  const wallX = site.x + 2, wallZ = site.z + 2;
+  for (let y = site.g; y < site.g + 5; y++) sim.setBlock(wallX, y, wallZ, 3);
   const text = ok(run(sim, "a", "till", { x: site.x + 6, z: site.z + 2 }));
   assert(text.includes("farmland") || text.includes("Tilled"), text);
   assert(!agent.riding, "work stepped off the wagon");
+  assert(agent.y < site.g + 2, `stepped onto ground, not the wall top: y=${agent.y}`);
 });
 
 Deno.test("vehicles: adversary occupancy and non-seat rejection", () => {
