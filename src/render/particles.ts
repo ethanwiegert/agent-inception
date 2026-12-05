@@ -210,6 +210,7 @@ export class ParticleRenderer {
       body: number | null;
       anim?: number;
       stride?: number;
+      expression?: string;
     }[],
     catalog: Catalog,
     fires: Float32Array,
@@ -332,6 +333,33 @@ export class ParticleRenderer {
     }
     // Swimmers and waders leave flat foam rings; walkers kick up small dry dust.
     for (const a of agents) {
+      // Expression motes: sparse, warm painterly pops over the floating head. They are visual
+      // only and deterministic in phase per villager, never simulation state.
+      const ph = (now * 0.32 + hash2(a.id, 9, 3)) % 1;
+      if (a.expression && ph < 0.075) {
+        const angry = a.expression === "angry", sad = a.expression === "sad";
+        const excited = a.expression === "excited";
+        const r = angry ? 1.0 : sad ? 0.35 : 1.0;
+        const g = angry ? 0.28 : sad ? 0.55 : excited ? 0.78 : 0.58;
+        const b = angry ? 0.12 : sad ? 1.0 : excited ? 0.24 : 0.5;
+        for (let k = 0; k < 2; k++) {
+          const side = k ? -1 : 1;
+          put(
+            a.x + side * 0.13,
+            a.y + 1.72 + ph * 2.2 + k * 0.05,
+            a.z + Math.sin(ph * 20 + k) * 0.08,
+            Kind.Spark,
+            0.055,
+            0.055,
+            a.id + k * 7,
+            1 - ph / 0.075,
+            r,
+            g,
+            b,
+            excited ? 1.3 : 0.9,
+          );
+        }
+      }
       if (a.anim === 10 || a.anim === 11) {
         const ph = (now * (a.anim === 11 ? 0.9 : 0.55) + hash2(a.id, 1, 3)) % 1;
         const size = (a.anim === 11 ? 1.4 : 0.8) * (0.45 + ph);
