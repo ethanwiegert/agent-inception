@@ -36,150 +36,43 @@ import { Signals } from "./signals.ts";
 import { TICK_HZ, TICKS_PER_DAY } from "./time.ts";
 import { Village, type VillageSave } from "./village.ts";
 import { Board, type BoardSave } from "./board.ts";
-import {
-  defaultFloatsee,
-  type Expression,
-  type FloatseeAppearance,
-  sanitizeFloatsee,
-} from "./floatsee.ts";
+import { defaultFloatsee, type Expression, sanitizeFloatsee } from "./floatsee.ts";
 import { SAVE_VERSION, worldName } from "./save.ts";
 import { Block, World } from "./world.ts";
 import { generateWorld } from "./worldgen.ts";
 
+import {
+  type Agent,
+  Anim,
+  type CallResult,
+  type Crop,
+  DOWN_TICKS,
+  GRACE_TICKS,
+  inventoryOf,
+  type Job,
+  KNOCK_MOMENTUM,
+  KNOCK_SPEED,
+  type SimEvent,
+  type SimWorldOptions,
+  STEADY_MASS,
+} from "./sim_types.ts";
+
 export { gameHours, TICK_HZ, TICKS_PER_DAY } from "./time.ts";
-
-export const Anim = {
-  Idle: 0,
-  Walk: 1,
-  Till: 2,
-  Plant: 3,
-  Harvest: 4,
-  Build: 5,
-  Fish: 6,
-  /** Knocked over by something heavy, getting back up. */
-  Fall: 7,
-  /** Asleep, lying down. */
-  Sleep: 8,
-  Eat: 9,
-  Wade: 10,
-  Swim: 11,
-  Ride: 12,
-  Row: 13,
-} as const;
-
-/** A blow this fast (blocks/s) with this much momentum (tonne · blocks/s) knocks a villager over. */
-export const KNOCK_SPEED = 1.5;
-export const KNOCK_MOMENTUM = 0.12;
-/** Ticks a knocked-over villager stays down, and after that can't be knocked over again. */
-export const DOWN_TICKS = 40;
-export const GRACE_TICKS = 200;
-/** Objects at least this heavy (tonnes) stay put when stood on; lighter ones are walked around. */
-export const STEADY_MASS = 0.6;
-
-/** A queued tool call: a generator that advances one step per tick and returns its result text. */
-export type Job = Generator<void, string, void>;
-
-/**
- * A queued call; `startX/Z` remember the tile it first ran on, so a job that walked can say
- * where it ended.
- */
-interface QueuedJob {
-  callId: number;
-  job: Job;
-  startX?: number;
-  startZ?: number;
-}
-
-export interface Agent {
-  id: number;
-  name: string;
-  color: number;
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-  anim: number;
-  /** Distance walked, drives the walk cycle. */
-  stride: number;
-  inventory: Record<string, number>;
-  journal: string[];
-  /** The Design this villager looks like; null means their customizable Floatsee body. */
-  body: number | null;
-  /** Custom Floatsee look: head shape, color scheme, front/back graphic tee, custom expressions. */
-  floatsee: FloatseeAppearance;
-  /** Active expression (happy, sad, angry, excited), set manually or by gameplay reactions. */
-  expression: Expression;
-  /** Default ambient expression chosen on join (falls back to "happy"). */
-  baseExpression?: Expression;
-  /** Tick when the temporary expression override expires back to ambient/needs mood. */
-  expressionUntil?: number;
-  /** Last tick this villager called a tool; villagers active within a game day vote. */
-  lastActive: number;
-  /** Ticks of recent Catalog entries this villager added (rate limit). */
-  authored: number[];
-  /**
-   * The rejoin key the latest join handed out: a new session that shows it takes the villager
-   * straight back, held or not (hosted agents' connections reset). Not saved.
-   */
-  key?: string;
-  /** Approaching animals slowly (to shear, milk or collect), so they don't shy away. Not saved. */
-  gentle?: boolean;
-  /** Things Rules did to this villager, told with the next tool result. Not saved. */
-  notes: string[];
-  /** Knocked over until this tick (their job waits), and safe from it again until graceUntil. */
-  downUntil?: number;
-  graceUntil?: number;
-  /** What they were doing when knocked over, and which way they're sliding. */
-  resume?: number;
-  knock?: [number, number];
-  /** The Object they're pushing (it doesn't knock them over). Not saved. */
-  pushing?: number;
-  /** Needs (Village Life), 0-1: a full belly, and rest. */
-  fed: number;
-  rested: number;
-  /** Walking and working pace, 1 unless a need is low. Not saved. */
-  pace?: number;
-  /** Asleep: the bed Object they lie on, or 0 on the ground. Not saved. */
-  sleeping?: number;
-  /** The vehicle Object they ride, or undefined on foot. */
-  riding?: number;
-  queue: QueuedJob[];
-}
-
-/** A plant on farmland: drawn as a field of stalks, harvested when ripe. */
-export interface Crop {
-  /** The Design entry it grows into. */
-  design: number;
-  planted: number;
-  /** Ticks to ripen, fixed when planted. */
-  grow: number;
-  /** Once ripe, a crop stays ripe even if a passing boost later goes away. */
-  ripe?: true;
-}
-
-export type SimEvent =
-  | { type: "say"; agent: number; text: string }
-  | { type: "joined"; agent: number }
-  | { type: "moment"; kind: string; text: string; x: number; y: number; z: number }
-  | { type: "catch"; agent: number; fish: string }
-  /** A Rule's `say` effect; agent is 0 for timer Rules. */
-  | { type: "rule"; agent: number; rule: string; text: string }
-  /** Catalog news: entries added, proposals opened, votes, outcomes. */
-  | { type: "catalog"; agent: number; text: string }
-  /** Something physical happened to a villager: knocked over, dropped what they carried. */
-  | { type: "physics"; agent: number; text: string }
-  /** Village Life news: the village grew, an errand was done, the spectator switched modes. */
-  | { type: "village"; agent: number; text: string }
-  /** The Notice Board: a spectator pinned a Wish (agent 0), a villager replied or marked one done. */
-  | { type: "board"; agent: number; wish: number; text: string }
-  /** A signal ran from a sender (or a Rule's event) to receivers (flat x, y, z). */
-  | { type: "signal"; from: [number, number, number]; to: number[]; on: boolean };
-
-export interface CallResult {
-  callId: number;
-  text: string;
-  isError: boolean;
-}
+export {
+  type Agent,
+  Anim,
+  type CallResult,
+  type Crop,
+  DOWN_TICKS,
+  GRACE_TICKS,
+  inventoryOf,
+  type Job,
+  KNOCK_MOMENTUM,
+  KNOCK_SPEED,
+  type SimEvent,
+  type SimWorldOptions,
+  STEADY_MASS,
+} from "./sim_types.ts";
 
 /** Everything needed to restore a world. Generated terrain is rebuilt from the seed. */
 export interface SaveData {
@@ -223,17 +116,6 @@ export interface SaveData {
   sessions: [string, number][];
   /** Compact story beats, newest last (save version 8). */
   moments: WorldMoment[];
-}
-
-/**
- * Deterministic world state. Advances only through `step()` and inputs
- * (tool calls, time changes); never reads clocks or Math.random.
- */
-export interface SimWorldOptions {
-  sizeX?: number;
-  sizeY?: number;
-  sizeZ?: number;
-  genVersion?: number;
 }
 
 export class Sim {
@@ -1264,12 +1146,4 @@ export class Sim {
     sim.events = [];
     return sim;
   }
-}
-
-/**
- * An inventory keyed by item name, with no prototype: a Catalog name like "constructor" in an old
- * save must read as none held, not as an inherited function.
- */
-export function inventoryOf(items: Record<string, number>): Record<string, number> {
-  return Object.assign(Object.create(null), items);
 }

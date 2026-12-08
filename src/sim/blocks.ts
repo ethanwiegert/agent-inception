@@ -1,10 +1,13 @@
-import type { Catalog, MaterialContent } from "./catalog.ts";
+import {
+  type CatalogLookup,
+  type MaterialContent,
+  NATURE,
+  Pattern,
+  type PatternName,
+} from "./catalog_types.ts";
+import { parseHexColor } from "./text.ts";
 
-/**
- * Blocks are Materials laid in the world's voxel grid. The terrain generator and the engine know
- * the built-in ones by fixed id; every other Material that can be a block gets an id the first time
- * it shows up in the Catalog. Looks (color, pattern) come from the Material entry.
- */
+export { Pattern, type PatternName };
 
 export const Block = {
   Air: 0,
@@ -25,7 +28,6 @@ export const Block = {
 } as const;
 export type BlockId = number;
 
-/** Nature's block Materials by fixed id (index = id). */
 export const BUILTIN_BLOCKS = [
   "air",
   "grass",
@@ -44,34 +46,12 @@ export const BUILTIN_BLOCKS = [
   "tiles",
 ] as const;
 
-/** Procedural surface patterns the terrain shader and the part mesher know how to draw. */
-export const Pattern = {
-  plain: 0,
-  grass: 1,
-  farmland: 2,
-  stone: 3,
-  sand: 4,
-  planks: 5,
-  bricks: 6,
-  log: 7,
-  thatch: 8,
-  cobble: 9,
-  tiles: 10,
-  dirt: 11,
-  leaves: 12,
-  fleece: 13,
-} as const;
-export type PatternName = keyof typeof Pattern;
-
 export interface BlockDef {
   id: number;
   name: string;
-  /** The Material entry it was made from. */
   entry: number;
-  /** sRGB 0xRRGGBB. */
   color: number;
   pattern: PatternName;
-  /** Light it gives off, 0-1. */
   glows: number;
   burns: boolean;
 }
@@ -79,12 +59,11 @@ export interface BlockDef {
 export const FIRST_CUSTOM_BLOCK = 64;
 export const MAX_BLOCKS = 256;
 
-/** Ground that softens into slopes; worked and placed blocks keep square edges. */
-export const slopes = (b: BlockId) =>
-  b === Block.Grass || b === Block.Dirt || b === Block.Sand || b === Block.Gravel ||
-  b === Block.Clay;
-/** Everything but air and water occupies its cell. */
-export const solid = (b: BlockId) => b !== Block.Air && b !== Block.Water;
+export const slopes = (block: BlockId) =>
+  block === Block.Grass || block === Block.Dirt || block === Block.Sand ||
+  block === Block.Gravel || block === Block.Clay;
+
+export const solid = (block: BlockId) => block !== Block.Air && block !== Block.Water;
 
 const AIR: BlockDef = {
   id: 0,
@@ -96,47 +75,45 @@ const AIR: BlockDef = {
   burns: false,
 };
 
-/** Block ids for the Catalog's Materials, following the Catalog as it grows (append-only). */
 export class BlockRegistry {
   readonly defs: (BlockDef | undefined)[] = [AIR];
   version = 0;
-  private catalog: Catalog | null = null;
-  private seen = 0;
+  private catalog: CatalogLookup | null = null;
+  private syncedCount = 0;
   private names = new Map<string, BlockDef>([["air", AIR]]);
 
-  /** Give block ids to Materials added since the last sync. Cheap when nothing changed. */
-  sync(catalog: Catalog): this {
+  sync(catalog: CatalogLookup): this {
     if (catalog !== this.catalog) {
       this.catalog = catalog;
-      this.seen = 0;
+      this.syncedCount = 0;
       this.defs.length = 1;
       this.names = new Map([["air", AIR]]);
       this.version++;
     }
     const entries = catalog.entries;
-    if (this.seen === entries.length) return this;
-    for (; this.seen < entries.length; this.seen++) {
-      const e = entries[this.seen];
-      if (e.kind !== "material") continue;
-      const m = e.content as MaterialContent;
-      if (m.form === "item") continue;
-      let id = e.author === "nature" ? BUILTIN_BLOCKS.indexOf(e.name as "air") : -1;
+    if (this.syncedCount === entries.length) return this;
+    for (; this.syncedCount < entries.length; this.syncedCount++) {
+      const entry = entries[this.syncedCount];
+      if (entry.kind !== "material") continue;
+      const material = entry.content as MaterialContent;
+      if (material.form === "item") continue;
+      let id = entry.author === NATURE ? BUILTIN_BLOCKS.indexOf(entry.name as "air") : -1;
       if (id <= 0 || this.defs[id]) {
         id = FIRST_CUSTOM_BLOCK;
         while (this.defs[id]) id++;
-        if (id >= MAX_BLOCKS) continue; // no room: it stays an item-only Material
+        if (id >= MAX_BLOCKS) continue;
       }
       const def: BlockDef = {
         id,
-        name: e.name,
-        entry: e.id,
-        color: parseInt(m.color.slice(1), 16),
-        pattern: m.pattern,
-        glows: m.glows ?? 0,
-        burns: m.burns,
+        name: entry.name,
+        entry: entry.id,
+        color: parseHexColor(material.color),
+        pattern: material.pattern,
+        glows: material.glows ?? 0,
+        burns: material.burns,
       };
       this.defs[id] = def;
-      this.names.set(e.name.toLowerCase(), def);
+      this.names.set(entry.name.toLowerCase(), def);
     }
     this.version++;
     return this;

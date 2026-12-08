@@ -1,9 +1,10 @@
-import { type DesignContent, type Entry, LEVELS, NATURE } from "./catalog.ts";
+import { type DesignContent, type Entry, LEVELS, NATURE } from "./catalog_types.ts";
 import { partCost } from "./objects.ts";
 import { plantInfo } from "./props.ts";
 import { hash2 } from "./rng.ts";
-import type { RuleEvent } from "./rules.ts";
-import { type Agent, Anim, type Sim } from "./sim.ts";
+import type { RuleEvent } from "./rule_schema.ts";
+import { type Agent, Anim } from "./sim_types.ts";
+import type { Sim } from "./sim.ts";
 import { TICK_HZ, TICKS_PER_DAY } from "./time.ts";
 import { costWorth, lockedIn, unlockLevel } from "./worth.ts";
 

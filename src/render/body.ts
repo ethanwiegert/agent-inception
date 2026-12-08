@@ -2,7 +2,7 @@ import { identity, mat4, rotateX, rotateY, rotateZ, scale, translate } from "../
 import type { Catalog, DesignContent, DesignPart, Role, Vec3 } from "../sim/catalog.ts";
 import type { FloatseeAppearance, HeadShape } from "../sim/floatsee.ts";
 import { FIRE_STRIDE } from "../sim/protocol.ts";
-import { Anim, DOWN_TICKS } from "../sim/sim.ts";
+import { Anim, DOWN_TICKS } from "../sim/sim_types.ts";
 import type { AgentView, AnimalView } from "../simclient.ts";
 import { DECAL_CYL, DECAL_FLAT, DECAL_SPHERE, type FloatseeDecals } from "./decals.ts";
 import { ANCHOR, jointOf, materialRgb, meshDesign } from "./designs.ts";

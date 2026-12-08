@@ -1,5 +1,5 @@
 import {
-  type Catalog,
+  type CatalogLookup,
   type DesignContent,
   type Entry,
   type LevelName,
@@ -8,233 +8,232 @@ import {
   type MaterialContent,
   NATURE,
   type PartContent,
-} from "./catalog.ts";
+} from "./catalog_types.ts";
 
-/**
- * What the Catalog's Materials are worth, how much they feed, and which village level unlocks each
- * Element and Design (Village Life, M12). All of it is read off the Catalog: nature's entries say
- * their own; an agent's Material is worth what goes into it, feeds no more than what it's made of,
- * and is locked as long as its ingredients are.
- *
- * Worth: nature's Materials are worth 1, or what their recipe splits off (planks: a quarter of a
- * log). Each recipe makes `count` from one ingredient, so a product is worth the ingredient's
- * worth over its count, the cheapest way it's made. Nothing may be worth less than
- * `LIMITS.worthFloor`, so recipe chains can't multiply things out of nothing.
- */
-
-/** Cooking at a workbench (a recipe that `needs` a Design) makes nature's food go this much further. */
 export const BENCH_FOOD = 1.5;
 
-/** A recipe about to be added: `count` of `from` crafted out of one `to`. */
 export interface DraftRecipe {
   from: number;
   to: number;
   count: number;
 }
 
-interface Memo {
+interface CatalogWorthCache {
   version: number;
   worth: Map<number, number>;
   food: Map<number, number>;
   unlock: Map<number, number>;
 }
-const memos = new WeakMap<Catalog, Memo>();
 
-function memo(c: Catalog): Memo {
-  let m = memos.get(c);
-  if (!m || m.version !== c.version) {
-    m = { version: c.version, worth: new Map(), food: new Map(), unlock: new Map() };
-    memos.set(c, m);
+const cacheByCatalog = new WeakMap<CatalogLookup, CatalogWorthCache>();
+
+function getCache(catalog: CatalogLookup): CatalogWorthCache {
+  let cache = cacheByCatalog.get(catalog);
+  if (!cache || cache.version !== catalog.version) {
+    cache = {
+      version: catalog.version,
+      worth: new Map(),
+      food: new Map(),
+      unlock: new Map(),
+    };
+    cacheByCatalog.set(catalog, cache);
   }
-  return m;
+  return cache;
 }
 
-/** made_from recipes of Material `id`: [ingredient id, how many one craft makes]. */
 interface RecipeInput {
   input: number;
   count: number;
   extras: { material: string; count: number }[];
 }
 
-function recipes(c: Catalog, id: number, extra?: DraftRecipe): RecipeInput[] {
-  const out = c.links(id, "made_from").map(({ entry, rel }) => ({
+function recipesFor(catalog: CatalogLookup, id: number, draft?: DraftRecipe): RecipeInput[] {
+  const list = catalog.links(id, "made_from").map(({ entry, rel }) => ({
     input: entry.id,
     count: rel.count,
     extras: rel.ingredients ?? [],
   }));
-  if (extra?.from === id) out.push({ input: extra.to, count: extra.count, extras: [] });
-  return out;
+  if (draft?.from === id) list.push({ input: draft.to, count: draft.count, extras: [] });
+  return list;
 }
 
 function extrasWorth(
-  c: Catalog,
+  catalog: CatalogLookup,
   extras: { material: string; count: number }[],
   seen: Map<number, number>,
-  extra?: DraftRecipe,
-) {
+  draft?: DraftRecipe,
+): number {
   let sum = 0;
-  for (const x of extras) {
-    const e = c.byName(x.material);
-    if (e) sum += rawWorth(c, e.id, seen, extra) * x.count;
+  for (const extra of extras) {
+    const entry = catalog.byName(extra.material);
+    if (entry) sum += rawWorth(catalog, entry.id, seen, draft) * extra.count;
   }
   return sum;
 }
 
 function rawWorth(
-  c: Catalog,
+  catalog: CatalogLookup,
   id: number,
   seen: Map<number, number>,
-  extra?: DraftRecipe,
+  draft?: DraftRecipe,
 ): number {
-  const hit = seen.get(id);
-  if (hit !== undefined) return hit;
-  seen.set(id, 1); // a loop (refused when added) reads as raw
-  const list = recipes(c, id, extra);
-  let w = list.length ? Infinity : 1;
-  for (const r of list) {
-    w = Math.min(
-      w,
-      (rawWorth(c, r.input, seen, extra) + extrasWorth(c, r.extras, seen, extra)) / r.count,
-    );
+  const cached = seen.get(id);
+  if (cached !== undefined) return cached;
+  seen.set(id, 1);
+  const list = recipesFor(catalog, id, draft);
+  let value = list.length ? Infinity : 1;
+  for (const recipe of list) {
+    const totalInputWorth = rawWorth(catalog, recipe.input, seen, draft) +
+      extrasWorth(catalog, recipe.extras, seen, draft);
+    value = Math.min(value, totalInputWorth / recipe.count);
   }
-  seen.set(id, w);
-  return w;
+  seen.set(id, value);
+  return value;
 }
 
-/** What one of Material `e` is worth (a log is 1), never below the floor. */
-export function worth(c: Catalog, e: Entry): number {
-  if (e.kind !== "material") return 0;
-  const m = memo(c);
-  let w = m.worth.get(e.id);
-  if (w === undefined) {
-    w = Math.max(LIMITS.worthFloor, rawWorth(c, e.id, new Map()));
-    m.worth.set(e.id, w);
+export function worth(catalog: CatalogLookup, entry: Entry): number {
+  if (entry.kind !== "material") return 0;
+  const cache = getCache(catalog);
+  let value = cache.worth.get(entry.id);
+  if (value === undefined) {
+    value = Math.max(LIMITS.worthFloor, rawWorth(catalog, entry.id, new Map()));
+    cache.worth.set(entry.id, value);
   }
-  return w;
+  return value;
 }
 
-/** What a Design costs to build, in worth: its blocks and each part's Material by volume. */
-export function costWorth(c: Catalog, cost: Map<string, number>): number {
+export function costWorth(catalog: CatalogLookup, cost: Map<string, number>): number {
   let sum = 0;
-  for (const [m, n] of cost) {
-    const e = c.byName(m);
-    sum += (e ? worth(c, e) : 1) * n;
+  for (const [materialName, count] of cost) {
+    const entry = catalog.byName(materialName);
+    sum += (entry ? worth(catalog, entry) : 1) * count;
   }
   return sum;
 }
 
-/**
- * Why adding recipe `r` (by a villager) would split something finer than the floor: the product,
- * or anything already made from it. Nothing if it's fine.
- */
-export function recipeRefusal(c: Catalog, r: DraftRecipe): string | void {
+export function recipeRefusal(catalog: CatalogLookup, draft: DraftRecipe): string | void {
   const seen = new Map<number, number>();
-  const down = [r.from], visited = new Set<number>();
-  while (down.length) {
-    const id = down.pop()!;
+  const pending = [draft.from];
+  const visited = new Set<number>();
+  while (pending.length) {
+    const id = pending.pop()!;
     if (visited.has(id)) continue;
     visited.add(id);
-    const w = rawWorth(c, id, seen, r);
-    if (w < LIMITS.worthFloor - 1e-9) {
-      const input = c.get(r.to)!, product = c.get(r.from)!;
-      const most = Math.floor(rawWorth(c, r.to, seen, r) / LIMITS.worthFloor + 1e-9);
-      const what = id === r.from
+    const value = rawWorth(catalog, id, seen, draft);
+    if (value < LIMITS.worthFloor - 1e-9) {
+      const input = catalog.get(draft.to)!;
+      const product = catalog.get(draft.from)!;
+      const inputWorth = rawWorth(catalog, draft.to, seen, draft);
+      const maxCount = Math.floor(inputWorth / LIMITS.worthFloor + 1e-9);
+      const subject = id === draft.from
         ? `each ${product.name}`
-        : `each ${c.get(id)!.name} (made from it)`;
-      return `${what} would be worth ${fraction(w)}, and nothing is worth less than ` +
+        : `each ${catalog.get(id)!.name} (made from it)`;
+      return `${subject} would be worth ${fraction(value)}, and nothing is worth less than ` +
         `${fraction(LIMITS.worthFloor)} of a log. One ${input.name} is worth ` +
-        `${fraction(rawWorth(c, r.to, seen, r))}` +
-        (id === r.from ? `, so it makes at most ${Math.max(1, most)} ${product.name}` : "") +
+        `${fraction(inputWorth)}` +
+        (id === draft.from
+          ? `, so it makes at most ${Math.max(1, maxCount)} ${product.name}`
+          : "") +
         ". Recipes pass worth along; they don't multiply it";
     }
-    for (const { entry } of c.links(id, "made_from", true)) down.push(entry.id);
+    for (const { entry } of catalog.links(id, "made_from", true)) pending.push(entry.id);
   }
 }
 
-/** "1/4", "1/16", "2" for a worth. */
-export function fraction(w: number): string {
-  if (w >= 1 - 1e-9) return String(Math.round(w * 100) / 100);
-  const inv = 1 / w;
-  return Math.abs(inv - Math.round(inv)) < 1e-6 ? `1/${Math.round(inv)}` : w.toFixed(3);
+export function fraction(value: number): string {
+  if (value >= 1 - 1e-9) return String(Math.round(value * 100) / 100);
+  const reciprocal = 1 / value;
+  return Math.abs(reciprocal - Math.round(reciprocal)) < 1e-6
+    ? `1/${Math.round(reciprocal)}`
+    : value.toFixed(3);
 }
 
-/**
- * How much one of Material `e` fills a villager's hunger, 0-1. Nature's foods say so; an agent's
- * food (it must say `food` too) fills at most what its ingredient does over the recipe's count,
- * half again as much when it's cooked at a workbench from nature's food.
- */
-export function food(c: Catalog, e: Entry): number {
-  if (e.kind !== "material") return 0;
-  const m = memo(c);
-  let f = m.food.get(e.id);
-  if (f !== undefined) return f;
-  m.food.set(e.id, 0); // loops feed nobody
-  const declared = Math.min(1, (e.content as MaterialContent).food ?? 0);
-  if (!declared || e.author === NATURE) f = declared;
-  else {
-    const bench = c.links(e.id, "needs").length > 0;
+export function food(catalog: CatalogLookup, entry: Entry): number {
+  if (entry.kind !== "material") return 0;
+  const cache = getCache(catalog);
+  let value = cache.food.get(entry.id);
+  if (value !== undefined) return value;
+  cache.food.set(entry.id, 0);
+  const declared = Math.min(1, (entry.content as MaterialContent).food ?? 0);
+  if (!declared || entry.author === NATURE) {
+    value = declared;
+  } else {
+    const hasWorkbench = catalog.links(entry.id, "needs").length > 0;
     let derived = Infinity;
-    for (const r of recipes(c, e.id)) {
-      const ing = c.get(r.input)!;
-      const boost = bench && ing.author === NATURE ? BENCH_FOOD : 1;
-      let inFood = food(c, ing) * boost;
-      for (const x of r.extras) {
-        const xe = c.byName(x.material);
-        if (xe) inFood += food(c, xe) * x.count * boost;
+    for (const recipe of recipesFor(catalog, entry.id)) {
+      const ingredient = catalog.get(recipe.input)!;
+      const boost = hasWorkbench && ingredient.author === NATURE ? BENCH_FOOD : 1;
+      let inputFood = food(catalog, ingredient) * boost;
+      for (const extra of recipe.extras) {
+        const extraEntry = catalog.byName(extra.material);
+        if (extraEntry) inputFood += food(catalog, extraEntry) * extra.count * boost;
       }
-      derived = Math.min(derived, inFood / r.count);
+      derived = Math.min(derived, inputFood / recipe.count);
     }
-    f = Math.min(declared, derived === Infinity ? 0 : derived);
+    value = Math.min(declared, derived === Infinity ? 0 : derived);
   }
-  m.food.set(e.id, f);
-  return f;
+  cache.food.set(entry.id, value);
+  return value;
 }
 
-/** The village level (an index into LEVELS) that unlocks entry `e`: a Material, Part or Design. */
-export function unlockLevel(c: Catalog, e: Entry): number {
-  const m = memo(c);
-  let u = m.unlock.get(e.id);
-  if (u !== undefined) return u;
-  m.unlock.set(e.id, 0);
-  u = 0;
-  const declared = (v: LevelName | undefined) => Math.max(0, LEVELS.indexOf(v ?? "camp"));
-  const named = (name: string) => {
-    const x = c.byName(name);
-    return x ? unlockLevel(c, x) : 0;
+export function unlockLevel(catalog: CatalogLookup, entry: Entry): number {
+  const cache = getCache(catalog);
+  let level = cache.unlock.get(entry.id);
+  if (level !== undefined) return level;
+  cache.unlock.set(entry.id, 0);
+  level = 0;
+  const declaredLevel = (name: LevelName | undefined) =>
+    Math.max(0, LEVELS.indexOf(name ?? "camp"));
+  const levelOfName = (name: string) => {
+    const target = catalog.byName(name);
+    return target ? unlockLevel(catalog, target) : 0;
   };
-  if (e.kind === "part") u = declared((e.content as PartContent).unlock);
-  else if (e.kind === "material") {
-    const mc = e.content as MaterialContent;
-    u = declared(mc.unlock);
-    if (e.author !== NATURE) {
-      // A Material that glows lights the night like a lamp; it unlocks with lamps.
-      if (mc.glows > 0) u = Math.max(u, named("lamp"));
-      const list = recipes(c, e.id);
+  if (entry.kind === "part") {
+    level = declaredLevel((entry.content as PartContent).unlock);
+  } else if (entry.kind === "material") {
+    const material = entry.content as MaterialContent;
+    level = declaredLevel(material.unlock);
+    if (entry.author !== NATURE) {
+      if (material.glows > 0) level = Math.max(level, levelOfName("lamp"));
+      const list = recipesFor(catalog, entry.id);
       if (list.length) {
-        u = Math.max(u, Math.min(...list.map((r) => unlockLevel(c, c.get(r.input)!))));
+        level = Math.max(
+          level,
+          Math.min(...list.map((r) => unlockLevel(catalog, catalog.get(r.input)!))),
+        );
       }
     }
-    for (const { entry } of c.links(e.id, "needs")) u = Math.max(u, unlockLevel(c, entry));
-  } else if (e.kind === "design") {
-    const d = e.content as DesignContent;
-    for (const mat of Object.values(d.blocks?.palette ?? {})) u = Math.max(u, named(mat));
-    for (const p of d.parts) u = Math.max(u, named(p.part), named(p.material));
+    for (const { entry: bench } of catalog.links(entry.id, "needs")) {
+      level = Math.max(level, unlockLevel(catalog, bench));
+    }
+  } else if (entry.kind === "design") {
+    const design = entry.content as DesignContent;
+    for (const mat of Object.values(design.blocks?.palette ?? {})) {
+      level = Math.max(level, levelOfName(mat));
+    }
+    for (const part of design.parts) {
+      level = Math.max(level, levelOfName(part.part), levelOfName(part.material));
+    }
   }
-  m.unlock.set(e.id, u);
-  return u;
+  cache.unlock.set(entry.id, level);
+  return level;
 }
 
-/** What in Design `e` waits for village level `level` or later: Parts and Materials by name. */
-export function lockedIn(c: Catalog, e: Entry, level: number): string[] {
-  const out = new Set<string>();
-  const check = (name: string) => {
-    const x = c.byName(name);
-    if (x && unlockLevel(c, x) > level) out.add(x.name);
+export function lockedIn(catalog: CatalogLookup, entry: Entry, level: number): string[] {
+  const locked = new Set<string>();
+  const recordIfLocked = (name: string) => {
+    const target = catalog.byName(name);
+    if (target && unlockLevel(catalog, target) > level) locked.add(target.name);
   };
-  if (e.kind === "design") {
-    const d = e.content as DesignContent;
-    for (const mat of Object.values(d.blocks?.palette ?? {})) check(mat);
-    for (const p of d.parts) check(p.part), check(p.material);
-  } else if (unlockLevel(c, e) > level) out.add(e.name);
-  return [...out];
+  if (entry.kind === "design") {
+    const design = entry.content as DesignContent;
+    for (const mat of Object.values(design.blocks?.palette ?? {})) recordIfLocked(mat);
+    for (const part of design.parts) {
+      recordIfLocked(part.part);
+      recordIfLocked(part.material);
+    }
+  } else if (unlockLevel(catalog, entry) > level) {
+    locked.add(entry.name);
+  }
+  return [...locked];
 }

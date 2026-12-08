@@ -1,4 +1,4 @@
-import type { Catalog, Kind, Vec3 } from "./catalog.ts";
+import type { CatalogWriter, Kind, Vec3 } from "./catalog_types.ts";
 import { hash2 } from "./rng.ts";
 
 /**
@@ -1288,7 +1288,6 @@ for (const e of entries) {
   if (UNLOCK[e.name]) content.unlock = UNLOCK[e.name];
 }
 
-/** Add nature's entries to a new Catalog. */
-export function seedNature(c: Catalog) {
+export function seedNature(c: CatalogWriter) {
   for (const e of entries) c.add(e, "nature", 0);
 }
