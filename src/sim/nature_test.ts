@@ -25,7 +25,7 @@ const err = (r: CallResult, includes: string) => {
   assert(r.isError, `expected an error, got: ${r.text}`);
   assert(r.text.includes(includes), r.text);
 };
-/** Add straight to the Catalog, skipping the rate limit. */
+
 const add = (sim: Sim, kind: string, name: string, content: unknown) =>
   sim.catalog.add({ kind, name, content }, "Fern", sim.tick);
 const bad = (sim: Sim, kind: string, content: unknown, includes: string) => {
@@ -38,7 +38,6 @@ const bad = (sim: Sim, kind: string, content: unknown, includes: string) => {
   throw new Error(`expected "${includes}"`);
 };
 
-/** A joined villager on a flat 3×3 patch of grass next to them, cleared of plants. */
 function farm(seed = 7) {
   const sim = new Sim(seed, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   run(sim, "a", "join", { name: "Fern" });
@@ -57,8 +56,6 @@ function farm(seed = 7) {
   return { sim, fern, x, z };
 }
 
-// ---------------------------------------------------------------- materials and blocks
-
 Deno.test("built-in blocks, items and looks are nature's Materials", () => {
   const c = Catalog.create();
   for (const name of BUILTIN_BLOCKS.slice(1)) {
@@ -72,7 +69,7 @@ Deno.test("built-in blocks, items and looks are nature's Materials", () => {
   for (const d of ["oak", "birch", "pine", "bush", "poppies", "reeds", "rock", "farmer", "sheep"]) {
     assertEquals(c.byName(d)?.kind, "design", d);
   }
-  // Every Design names live Materials and Parts.
+
   for (const e of c.entries.filter((e) => e.kind === "design")) {
     for (const p of (e.content as DesignContent).parts) {
       assert(c.byName(p.material)?.kind === "material", `${e.name}: ${p.material}`);
@@ -89,21 +86,18 @@ Deno.test("block ids follow the Catalog: built-ins fixed, new block Materials ap
   const v = reg.version;
   add(sim, "material", "basalt", { color: "#333333", pattern: "stone", density: 3, hardness: 7 });
   add(sim, "material", "honey", { form: "item", color: "#e8a020" });
-  // Nature's own extra blocks (fieldstone, lantern glass) come first, then villagers' in Catalog
-  // order.
+
   assertEquals(sim.blocks.byName("fieldstone")?.id, FIRST_CUSTOM_BLOCK);
   assertEquals(sim.blocks.byName("lantern glass")?.id, FIRST_CUSTOM_BLOCK + 1);
   assertEquals(sim.blocks.byName("basalt")?.id, FIRST_CUSTOM_BLOCK + 2);
   assertEquals(sim.blocks.byName("honey"), undefined);
   assert(sim.blocks.version > v);
-  // A page mirroring the same Catalog gets the same ids.
+
   const page = new BlockRegistry().sync(Catalog.load(sim.catalog.save()));
   assertEquals(page.byName("basalt")?.id, FIRST_CUSTOM_BLOCK + 2);
   bad(sim, "material", { form: "liquid", color: "#336699" }, "Only nature makes liquids");
   bad(sim, "material", { form: "gas", color: "#336699" }, "form must be");
 });
-
-// ---------------------------------------------------------------- drops
 
 Deno.test("digging gives what a block drops, or the block itself, by hardness", () => {
   const { sim, fern, x, z } = farm();
@@ -123,7 +117,7 @@ Deno.test("harvests follow drops Relations and replacements", () => {
   const { sim, fern, x, z } = farm();
   ok(run(sim, "a", "till", { x, z, width: 2 }));
   ok(run(sim, "a", "plant", { x, z, width: 2, seed: "wheat" }));
-  // Golden wheat replaces wheat by a passed proposal: harvests give it instead.
+
   add(sim, "material", "golden wheat", { form: "item", color: "#ffd700", burns: true });
   ok(run(sim, "a", "propose", {
     entry: "wheat",
@@ -146,8 +140,6 @@ Deno.test("fish are Materials; a retired fish no longer bites", () => {
   assertEquals(sim.produce("trout"), null);
 });
 
-// ---------------------------------------------------------------- planting and growth
-
 Deno.test("plant takes a seed, a sapling or the plant's name", () => {
   const { sim, fern, x, z } = farm();
   ok(run(sim, "a", "till", { x, z, width: 3 }));
@@ -163,7 +155,7 @@ Deno.test("plant takes a seed, a sapling or the plant's name", () => {
   assert(ok(run(sim, "a", "plant", { x, z: z + 2, seed: "pine sapling" })).includes("pine"));
   err(run(sim, "a", "plant", { x: x + 1, z: z + 1, seed: "oak tree" }), "You can plant:");
   err(run(sim, "a", "plant", { x: x + 1, z: z + 1, seed: "mango" }), "nothing to plant");
-  // Wheat needs farmland and trees need dry ground.
+
   const wheat = ok(run(sim, "a", "plant", { x: x + 1, z: z + 1 }));
   assert(wheat.includes("grows on farmland, not grass"), wheat);
   ok(run(sim, "a", "plant", { x: x + 1, z: z + 1, seed: "oak" }));
@@ -191,13 +183,13 @@ Deno.test("an agent-made crop grows on its own schedule and drops what it says",
   ok(run(sim, "a", "plant", { x, z, seed: "radish" }));
   const crop = sim.crops.get(z * sim.world.sizeX + x)!;
   assertEquals(crop.grow, gameHours(6));
-  // A faster fork later doesn't change crops already in the ground.
+
   add(sim, "relation", "", { type: "made_from", from: "radish", to: "radish seeds" });
   for (let i = 0; i < gameHours(6); i++) sim.step();
   assert(ok(run(sim, "a", "look")).includes("1 ripe"));
   ok(run(sim, "a", "harvest", { x, z }));
   assertEquals(fern.inventory.radish, 3);
-  // Survives save and load.
+
   ok(run(sim, "a", "plant", { x, z, seed: "radish seeds" }));
   const loaded = Sim.load(sim.save(0));
   assertEquals(loaded.crops.get(z * sim.world.sizeX + x), sim.crops.get(z * sim.world.sizeX + x));
@@ -225,8 +217,6 @@ Deno.test("growth Relations and habitats are checked", () => {
   );
   bad(sim, "design", { parts: [leafy], habitat: { on: ["grass"], soil: 1 } }, "unknown field");
 });
-
-// ---------------------------------------------------------------- designs
 
 Deno.test("design parts take cones, tilt, roles, joints and a map mark", () => {
   const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
@@ -260,8 +250,6 @@ Deno.test("design parts take cones, tilt, roles, joints and a map mark", () => {
   );
 });
 
-// ---------------------------------------------------------------- the world from the Catalog
-
 Deno.test("worldgen grows only nature's Designs that have a zone", () => {
   const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   const used = new Set([...sim.props.map.values()].map((p) => sim.catalog.get(p.design)!.name));
@@ -273,7 +261,7 @@ Deno.test("worldgen grows only nature's Designs that have a zone", () => {
     assert(used.has(name), name);
   }
   assert(!used.has("wheat crop"));
-  // Flowers come in patches: neighbours usually share a kind.
+
   const flowers = new Set(["poppies", "buttercups", "daisies", "violets"]);
   let same = 0, pairs = 0;
   for (const [key, p] of sim.props.map) {
@@ -293,7 +281,7 @@ Deno.test("animals follow whoever carries their food", () => {
   const hazel = sim.agents[0];
   hazel.inventory = { trout: 3 };
   const sheep = sim.animals.find((a) => a.species === 0)!;
-  /** Stand 4 tiles off for 10 seconds: does the sheep come after her? */
+
   const follows = () => {
     hazel.x = sheep.x + 4, hazel.z = sheep.z;
     let following = false;
@@ -344,7 +332,7 @@ Deno.test("replacing a wheat design recolors the crop; a non-plant replacement s
   assertEquals(stalk1, 0x102030);
   assertEquals(ripe1, 0x010203);
   assert(stalk0 !== stalk1 && ripe0 !== ripe1);
-  // A body has no habitat. Seeds then fail with that reason, not "retired".
+
   add(sim, "design", "wheat scarecrow", {
     parts: [{ part: "box", material: "straw", at: [0.5, 0.5, 0.5], size: [0.2, 1, 0.2] }],
   });
@@ -361,9 +349,19 @@ Deno.test("look names the plants in view from their Designs", () => {
   const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   run(sim, "a", "join", { name: "Fern" });
   const fern = sim.agents[0];
-  // Walk to the nearest tree and look around.
   const [key] = [...sim.props.map].find(([, p]) => sim.catalog.get(p.design)!.name === "oak")!;
   fern.x = (key % sim.world.sizeX) + 2.5, fern.z = Math.floor(key / sim.world.sizeX) + 0.5;
   const text = ok(run(sim, "a", "look", { radius: 8 }));
   assert(/Plants: .*T [a-z/]*oak/.test(text), text);
+});
+
+Deno.test("nature Catalog entry ids remain stable across refactors for save compatibility", async () => {
+  const catalog = Catalog.create();
+  assertEquals(catalog.entries.length, 203);
+  const manifest = catalog.entries.map((entry) => `${entry.id}:${entry.kind}:${entry.name}`).join(
+    "\n",
+  );
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(manifest));
+  const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  assertEquals(hex, "16629891c464bedfef808c9eacd6f75f8888747919c180c91227383720dbb61c");
 });

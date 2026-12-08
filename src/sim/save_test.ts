@@ -5,7 +5,6 @@ import { callTool, HOLD_TICKS } from "./tools.ts";
 import { Objects } from "./objects.ts";
 import type { DesignContent } from "./catalog.ts";
 
-/** A save as version 2 wrote it: no name. */
 function v2(sim: Sim) {
   const { name: _n, ...rest } = sim.save(0);
   return { ...rest, version: 2 } as Record<string, unknown>;
@@ -85,8 +84,7 @@ Deno.test("saves: regenerated wild plants follow nature ids remapped in older ca
   const [key, prop] = [...sim.props.map][0];
   const original = sim.catalog.get(prop.design)!;
   const data = sim.save(0);
-  // Simulate a Catalog saved before this plant Design existed: the migration appends it after
-  // later villager-authored entries instead of at its pristine nature id.
+
   data.catalog!.entries = data.catalog!.entries.filter((e) => e.id !== prop.design);
   const loaded = Sim.load(data);
   const x = key % loaded.world.sizeX, z = Math.floor(key / loaded.world.sizeX);
@@ -143,8 +141,6 @@ Deno.test("saves: the same seed always gives the same name, and names vary", () 
   assert([...names].every((n) => /^[A-Z][a-z]+ [A-Z][a-z]+$/.test(n)));
 });
 
-// ---------------------------------------------------------------- held while active
-
 function results(sim: Sim) {
   return sim.results.splice(0);
 }
@@ -158,7 +154,7 @@ Deno.test("join: another session can't take a villager its agent is playing", ()
   assert(/another agent is playing them/.test(refused.text), refused.text);
   assertEquals(sim.agents.length, 1);
   assertEquals(sim.sessions.get("rook"), undefined);
-  // The holder rejoining is fine.
+
   callTool(sim, "wren", "join", { name: "Wren" }, 3);
   assert(!results(sim)[0].isError);
 });
@@ -176,7 +172,7 @@ Deno.test("join: a villager is free again a game day after its agent's last call
   callTool(sim, "new", "join", { name: "Fern" }, 3);
   const [back] = results(sim);
   assert(!back.isError && /Welcome back, Fern/.test(back.text), back.text);
-  // The old session let go: it must join again, and Fern is now held by the new one.
+
   assertEquals(sim.sessions.get("old"), undefined);
   callTool(sim, "old", "look", {}, 4);
   assert(/join/.test(results(sim)[0].text));
@@ -242,24 +238,24 @@ Deno.test("join: the rejoin key takes a held villager straight back after a conn
   const key = welcome.text.match(/Rejoin key: ([0-9A-Z]{5}-[0-9A-Z]{5})\./)?.[1];
   assert(key, welcome.text);
   const muse = sim.sessions.get("first-session")!;
-  // A hosted agent's new session without the key is refused, as before.
+
   callTool(sim, "second-session", "join", { name: "Muse" }, 2);
   assert(/rejoin key/.test(results(sim)[0].text));
-  // A wrong key is refused and says so.
+
   callTool(sim, "second-session", "join", { name: "Muse", key: "AAAAA-AAAAA" }, 3);
   const [wrong] = results(sim);
   assert(wrong.isError && /isn't Muse's latest/.test(wrong.text), wrong.text);
-  // The right key, typed any which way, steps straight back in, and the old session lets go.
+
   callTool(sim, "second-session", "join", { name: "muse", key: key.toLowerCase() }, 4);
   const [back] = results(sim);
   assert(!back.isError && /Welcome back, Muse/.test(back.text), back.text);
   assertEquals(sim.sessions.get("second-session"), muse);
   assertEquals(sim.sessions.get("first-session"), undefined);
   assertEquals(sim.agents.length, 1);
-  // Each join rotates the key: the old one is spent.
+
   callTool(sim, "third-session", "join", { name: "Muse", key }, 5);
   assert(results(sim)[0].isError);
-  // Keys never go into a save (or an exported world file).
+
   assert(!JSON.stringify(sim.save(0)).includes(muse.key!));
 });
 
@@ -281,11 +277,11 @@ Deno.test("join: a session that still has its context gets the short welcome", (
   callTool(sim, "a", "join", { name: "Birch" }, 5);
   const birch = results(sim)[0].text;
   assert(birch.length > 2000 && birch.startsWith("Welcome, Birch."), birch.slice(0, 120));
-  // A new session that shows the villager's rejoin key still has its context: short text.
+
   callTool(sim, "b", "join", { name: "Fern", key: sim.agents[0].key }, 6);
   const withKey = results(sim)[0].text;
   assert(withKey.startsWith("Welcome back, Fern.") && withKey.length < 900, withKey);
-  // A new session without the key has never read the introduction: the long text.
+
   sim.forgetSessions();
   callTool(sim, "c", "join", { name: "Fern" }, 7);
   const fresh = results(sim)[0].text;

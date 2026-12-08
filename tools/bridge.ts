@@ -6,7 +6,7 @@
  *   agent ──POST /mcp──▶ bridge ──ws /bridge──▶ game tab ──▶ sim worker
  */
 import { CODE_RE, LOCAL, originAllowed, Room, type Socket } from "../relay/core.ts";
-import { mcpTools } from "../src/sim/tools.ts";
+import { mcpTools } from "../src/sim/tooldefs.ts";
 
 /** The tools a local room lists before a tab connects (a tab sends its own when it does). */
 const LOCAL_TOOLS = mcpTools();

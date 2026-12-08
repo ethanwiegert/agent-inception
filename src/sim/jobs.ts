@@ -4,6 +4,7 @@ import type { Sim } from "./sim.ts";
 import { type Agent, Anim, type Job } from "./sim_types.ts";
 import { articleFor } from "./text.ts";
 import { TICK_HZ } from "./time.ts";
+import { MAX_AREA } from "./tooltypes.ts";
 import { dismountAgent, findDismountSpot } from "./vehicles.ts";
 
 const WALK_SPEED = 2.2 / TICK_HZ;
@@ -11,7 +12,7 @@ const CARRY_PACE = 0.75;
 const STRANDED_DISTANCE = 6;
 const DOOR_HINT_RANGE = 8;
 
-export const MAX_AREA = 16;
+export { MAX_AREA };
 export const MAX_REACH = 3;
 
 export type Args = Record<string, unknown>;

@@ -30,13 +30,12 @@ const err = (r: CallResult, includes: string) => {
 const steps = (sim: Sim, n: number) => {
   for (let i = 0; i < n; i++) sim.step();
 };
-/** Add an entry as Fern (the authoring rate limit is tested elsewhere). */
+
 function add(sim: Sim, kind: string, name: string, content: unknown) {
   sim.agents[0].authored = [];
   return run(sim, "a", "catalog_add", { kind, name, description: "", content });
 }
 
-/** A villager beside a flat, clear patch of meadow south of them. */
 function site(seed = 1337) {
   const sim = new Sim(seed, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   ok(run(sim, "a", "join", { name: "Fern" }));
@@ -59,13 +58,11 @@ function site(seed = 1337) {
   throw new Error("no flat site");
 }
 
-/** Stand `Fern` on (x, z). */
 function stand(sim: Sim, x: number, z: number) {
   const a = sim.agents[0];
   a.x = x + 0.5, a.z = z + 0.5, a.y = sim.world.heightAt(x, z) + 1;
 }
 
-/** Put a nature Design's Object down on (x, z) as if built there. */
 function put(sim: Sim, name: string, x: number, z: number): WorldObject {
   const e = sim.catalog.byName(name)!;
   const y = sim.world.heightAt(x, z) + 1;
@@ -86,7 +83,6 @@ function put(sim: Sim, name: string, x: number, z: number): WorldObject {
   return o;
 }
 
-/** An errand put on the board by hand, for tests that need a particular one. */
 function errand(sim: Sim, e: Partial<Errand>): Errand {
   const full: Errand = {
     id: 900 + sim.village.errands.length,
@@ -104,19 +100,17 @@ function errand(sim: Sim, e: Partial<Errand>): Errand {
   return full;
 }
 
-// ---------------------------------------------------------------- needs
-
 Deno.test("hunger and tiredness run down over a game day while a villager is around", () => {
   const { sim, fern } = site();
   assertEquals([fern.fed, fern.rested], [1, 1]);
-  // Busy all day: a long walk back and forth keeps the queue full.
+
   for (let i = 0; i < TICKS_PER_DAY / 2; i += 20) {
     fern.lastActive = sim.tick;
     steps(sim, 20);
   }
   assert(Math.abs(fern.fed - (1 - NEEDS.hunger / 2)) < 0.01, String(fern.fed));
   assert(fern.rested < 1 - NEEDS.tire / 2 + 0.01 && fern.rested > 0.6, String(fern.rested));
-  // Away (no call for an hour): needs hold still.
+
   const fed = fern.fed;
   steps(sim, NEEDS.away + 40);
   const held = fern.fed;
@@ -159,7 +153,7 @@ Deno.test("a hungry, tired villager walks and works slower, never stops", () => 
   assert(slow > brisk * 1.8 && slow < brisk * 2.3, `${brisk} → ${slow}`);
   const tilling = timed("till", { x: x + 1, z: z + 1 });
   assert(tilling >= 24 / (NEEDS.slow * NEEDS.slow), String(tilling));
-  // Crossing under a quarter was news.
+
   fern.fed = 0.3;
   const r = ok(run(sim, "a", "wait", { seconds: 60 }));
   assert(r.includes("getting hungry") || fern.fed > NEEDS.low, r);
@@ -176,7 +170,7 @@ Deno.test("eat fills hunger by a food's value, picks the best food, refuses what
   err(run(sim, "a", "eat", { count: 20 }), "count is 1-8");
   const r = ok(run(sim, "a", "eat"));
   assert(r.includes("You ate 1 bread: fed 50% → 85%"), r);
-  // With room for a little, the small food rather than wasting a loaf.
+
   const r2 = ok(run(sim, "a", "eat", { count: 8 }));
   assert(r2.includes("wheat") && r2.includes("You're full"), r2);
   assertEquals(fern.inventory.bread, 1);
@@ -187,7 +181,7 @@ Deno.test("Rules hear what a villager ate and how they slept", () => {
   const { sim, fern } = site();
   fern.fed = 0.2, fern.inventory.bread = 1;
   const r = ok(run(sim, "a", "eat", { item: "bread" }));
-  assert(r.includes("Warm bread"), r); // nature's "warm bread" Rule
+  assert(r.includes("Warm bread"), r);
 });
 
 Deno.test("sleep waits for night; on the ground it rests at half a bed's pace", () => {
@@ -198,7 +192,7 @@ Deno.test("sleep waits for night; on the ground it rests at half a bed's pace", 
   sim.setTimeOfDay(21 / 24);
   const r = ok(run(sim, "a", "sleep"));
   assert(r.includes("on the ground") && r.includes("2h 0m"), r);
-  // Two game hours of an eight-hour rest.
+
   assert(Math.abs(fern.rested - (0.2 + 2 / NEEDS.groundHours)) < 0.01, String(fern.rested));
   assert(r.includes("twice as fast"), r);
   fern.rested = 1;
@@ -217,7 +211,7 @@ Deno.test("sleep walks to a free bed, lies on it, and morning wakes everyone", (
     sim.step();
     if (fern.sleeping === bed.id) {
       lay = true;
-      // On the mattress, along the bed.
+
       assert(fern.y > sim.world.heightAt(x + 3, z + 2) + 1.5, String(fern.y));
       assert(Math.floor(fern.x) === x + 3, String(fern.x));
     }
@@ -225,13 +219,11 @@ Deno.test("sleep walks to a free bed, lies on it, and morning wakes everyone", (
   assert(lay, "never lay down in the bed");
   const r = sim.results.find((r) => r.callId === 77)!;
   assert(!r.isError && r.text.includes("in the bed") && r.text.includes("morning came"), r.text);
-  // An hour of a four-hour rest, then up at six.
+
   assert(Math.abs(fern.rested - (0.1 + 1 / NEEDS.bedHours)) < 0.02, String(fern.rested));
   assertEquals(fern.sleeping, undefined);
   assert(fern.y < sim.world.heightAt(x + 3, z + 2) + 1.5, "stood up beside the bed");
 });
-
-// ---------------------------------------------------------------- worth and food
 
 Deno.test("worth passes along recipes and never splits finer than 1/16 of a log", () => {
   const { sim } = site();
@@ -248,7 +240,7 @@ Deno.test("worth passes along recipes and never splits finer than 1/16 of a log"
     "makes at most 1 zang",
   );
   ok(add(sim, "relation", "", { type: "made_from", from: "zang", to: "zing", count: 1 }));
-  // A chain built while its root was raw can't be cheapened later: that would multiply it.
+
   ok(add(sim, "material", "raw", mat));
   ok(add(sim, "material", "fine", mat));
   ok(add(sim, "relation", "", { type: "made_from", from: "fine", to: "raw", count: 4 }));
@@ -278,7 +270,7 @@ Deno.test("an agent's food feeds no more than its ingredients; cooking at a benc
 
 Deno.test("bread is baked beside an oven: craft walks over to one", () => {
   const { sim, fern, x, z } = site();
-  sim.village.credit(40); // a hamlet: the oven's flame is unlocked
+  sim.village.credit(40);
   fern.inventory.wheat = 3;
   err(run(sim, "a", "craft", { item: "bread" }), 'made at an "oven"');
   put(sim, "oven", x + 6, z + 6);
@@ -287,8 +279,6 @@ Deno.test("bread is baked beside an oven: craft walks over to one", () => {
   assert(r.includes("Crafted 2 bread from 2 wheat at the oven"), r);
   assert(Math.hypot(fern.x - (x + 6.5), fern.z - (z + 6.5)) < 3.5, "walked to the oven");
 });
-
-// ---------------------------------------------------------------- the village
 
 Deno.test("a camp can't build, craft or place what a hamlet or village unlocks", () => {
   const { sim, fern, x, z } = site();
@@ -304,12 +294,12 @@ Deno.test("a camp can't build, craft or place what a hamlet or village unlocks",
   );
   err(run(sim, "a", "place_block", { block: "lantern glass", x, z }), "a village");
   ok(run(sim, "a", "build", { design: "stone bench", x, z }));
-  // An agent's glowing Material is a light: it waits for lamps.
+
   ok(add(sim, "material", "glowstone", { form: "block", color: "#ffee88", glows: 0.5 }));
   ok(add(sim, "relation", "", { type: "made_from", from: "glowstone", to: "dirt" }));
   fern.inventory.dirt = 1;
   err(run(sim, "a", "craft", { item: "glowstone" }), "a hamlet");
-  // Sandbox unlocks everything.
+
   sim.village.setLife(false);
   ok(run(sim, "a", "craft", { item: "brick" }));
 });
@@ -356,13 +346,11 @@ Deno.test("building another villager's Design credits the village and tells its 
   const before = sim.village.points;
   const r = ok(run(sim, "a", "build", { design: "wren seat", x, z }));
   assert(r.includes('You built Wren\'s "wren seat"'), r);
-  // Two planks of blocks: half a log for the first build, and the bonus for sharing.
+
   assertEquals(sim.village.points, before + VILLAGE_LIMITS.borrowed + 0.5);
   const wren = ok(run(sim, "b", "look"));
   assert(wren.includes('Fern built your "wren seat"'), wren);
 });
-
-// ---------------------------------------------------------------- errands
 
 Deno.test("the world posts three errands, the same for the same seed", () => {
   const a = site(7).sim, b = site(7).sim;
@@ -371,7 +359,7 @@ Deno.test("the world posts three errands, the same for the same seed", () => {
   assertEquals(a.village.errands, b.village.errands);
   const board = ok(run(a, "a", "errands"));
   assert(board.includes("#1 ") && board.includes("a loaf of bread (open"), board);
-  // Playtest 0011: an errand that came down says so, rather than that it never was.
+
   const gone = a.village.errands.shift()!;
   err(run(a, "a", "errands", { action: "take", id: gone.id }), "off the board: it was done");
   a.village.setLife(false);
@@ -405,7 +393,7 @@ Deno.test("errands count what their taker does, two at a time, and lapse", () =>
   ok(run(sim, "a", "errands", { action: "take", id: 950 }));
   err(run(sim, "a", "errands", { action: "take", id: 951 }), "You hold 2 errands");
   err(run(sim, "b", "errands", { action: "take", id: e.id }), "Fern took errand");
-  // Wren planting doesn't count for Fern; Fern's saplings do.
+
   stand(sim, x, z);
   ok(run(sim, "a", "plant", { x: x + 2, z: z + 2, seed: "oak sapling" }));
   assertEquals(e.done, 1);
@@ -436,8 +424,6 @@ Deno.test("a harvest errand and a build errand", () => {
   assert(r.includes(`Errand #${b.id} done`), r);
 });
 
-// ---------------------------------------------------------------- Rules
-
 Deno.test("villagers' Rules conjure from a shared daily bounty; nature's are free", () => {
   const { sim, fern } = site();
   ok(add(sim, "rule", "fountain", {
@@ -448,17 +434,15 @@ Deno.test("villagers' Rules conjure from a shared daily bounty; nature's are fre
   assertEquals(fern.inventory.log, VILLAGE_LIMITS.bounty);
   const stat = sim.rules.stat(sim.catalog.byName("fountain")!.id);
   assert(stat.skipped.includes("bounty"), stat.skipped);
-  // A new day, a new bounty.
+
   steps(sim, TICKS_PER_DAY);
   run(sim, "a", "say", { text: "more" });
   assertEquals(fern.inventory.log, VILLAGE_LIMITS.bounty + 4);
-  // Sandbox: no bounty at all.
+
   sim.village.setLife(false);
   for (let i = 0; i < 10; i++) run(sim, "a", "say", { text: "more" });
   assertEquals(fern.inventory.log, VILLAGE_LIMITS.bounty + 44);
 });
-
-// ---------------------------------------------------------------- save
 
 Deno.test("needs, the village and its errands survive a save", () => {
   const { sim, fern } = site();
@@ -472,7 +456,7 @@ Deno.test("needs, the village and its errands survive a save", () => {
   assertEquals(back.village.life, false);
   assertEquals(back.village.points, 12);
   assertEquals(back.village.errands, sim.village.errands);
-  // Saves from before Village Life: everyone starts fed and rested, nature's foods feed.
+
   const old = structuredClone(sim.save(0)) as unknown as Record<string, unknown>;
   delete old.village;
   for (const a of old.agents as Record<string, unknown>[]) delete a.fed, delete a.rested;
@@ -495,8 +479,6 @@ Deno.test("join and look tell an agent about Village Life", () => {
   const j2 = ok(run(sim, "b", "join", { name: "Wren" }));
   assert(j2.includes("This world is a Sandbox"), j2);
 });
-
-// ---------------------------------------------------------------- playtest 0009
 
 Deno.test("playtest 0009: craft says what's locked before what's missing", () => {
   const { sim } = site();

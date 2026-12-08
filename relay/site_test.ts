@@ -12,7 +12,7 @@ import {
 } from "./site.ts";
 import { RELAY_ORIGIN } from "./core.ts";
 import worker, { RoomObject } from "./worker.ts";
-import { mcpTools } from "../src/sim/tools.ts";
+import { mcpTools } from "../src/sim/tooldefs.ts";
 
 const repo = (path: string) => new URL(`../${path}`, import.meta.url);
 const read = (path: string) => Deno.readTextFileSync(repo(path));

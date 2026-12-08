@@ -9,8 +9,9 @@ import {
 import type { DeviceState, WorldObject } from "./objects.ts";
 import { poseBoxes } from "./physics_shapes.ts";
 import type { Agent, Sim } from "./sim.ts";
+import { SIGNAL_RANGE } from "./tooltypes.ts";
 
-export const SIGNAL_RANGE = 16;
+export { SIGNAL_RANGE };
 export const SIGNAL_RECEIVERS = 32;
 const PLATE_CHECK_INTERVAL = 4;
 

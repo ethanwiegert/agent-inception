@@ -26,7 +26,7 @@ import { newSecret, relayFor } from "../relay/core.ts";
 import { LOOKS } from "./render/look.ts";
 import { type Capture, type Quality, Renderer, type RenderTarget } from "./render/renderer.ts";
 import { FIRE_STRIDE, SLOTS, type SlotsReply } from "./sim/protocol.ts";
-import { mcpTools, TOOL_DEFS } from "./sim/tools.ts";
+import { mcpTools, TOOL_DEFS } from "./sim/tooldefs.ts";
 import { SimClient } from "./simclient.ts";
 import { createSupportLinks } from "./support.ts";
 

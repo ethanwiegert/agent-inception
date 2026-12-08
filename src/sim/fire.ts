@@ -6,16 +6,10 @@ import { plantInfo } from "./props.ts";
 import { hash2 } from "./rng.ts";
 import type { Agent, Sim } from "./sim.ts";
 import { TICK_HZ } from "./time.ts";
+import { FIRE_LIMITS } from "./tooltypes.ts";
 import { Block, NEIGHBOR6_OFFSETS, solid } from "./world.ts";
 
-export const FIRE_LIMITS = {
-  burning: 64,
-  perFire: 48,
-  spreadTicks: TICK_HZ,
-  spreadChance: 0.3,
-  rain: 0.85,
-  rainChance: 0.25,
-} as const;
+export { FIRE_LIMITS };
 
 export type BurnKind = "block" | "plant" | "crop" | "object";
 

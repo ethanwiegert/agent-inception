@@ -5,40 +5,8 @@ import { lean, quatMul, yawQuat } from "./physics_math.ts";
 import type { Sim } from "./sim.ts";
 import { type Agent, Anim } from "./sim_types.ts";
 import { TICK_HZ } from "./time.ts";
-import { intParam, type ToolDef } from "./tooltypes.ts";
 import { dismountAgent, findDismountSpot, hasSeatPart } from "./vehicles.ts";
 import { solid } from "./world.ts";
-
-export const VEHICLE_TOOL_DEFS: ToolDef[] = [
-  {
-    name: "ride",
-    description: "Board a nearby boat, wagon or other vehicle built with a seat part. " +
-      "One rider per vehicle; steer or walk_to drives it, dismount steps off.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        x: intParam("A tile the vehicle is on."),
-        z: intParam("A tile the vehicle is on."),
-      },
-      required: ["x", "z"],
-    },
-  },
-  {
-    name: "steer",
-    description: "Drive or sail the vehicle you ride toward a tile. Calls are bounded; call " +
-      "again with the next waypoint for long island journeys.",
-    inputSchema: {
-      type: "object",
-      properties: { x: intParam("Target x."), z: intParam("Target z.") },
-      required: ["x", "z"],
-    },
-  },
-  {
-    name: "dismount",
-    description: "Step off the vehicle you ride onto the nearest safe ground or shallow water.",
-    inputSchema: { type: "object", properties: {} },
-  },
-];
 
 function riderOf(sim: Sim, o: WorldObject): Agent | undefined {
   return sim.agents.find((a) => a.riding === o.id);

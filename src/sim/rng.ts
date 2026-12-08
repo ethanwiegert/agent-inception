@@ -1,6 +1,3 @@
-/** Deterministic hashing and PRNG. The sim never uses Math.random. */
-
-/** 32-bit integer hash (lowbias32). */
 export function hash32(x: number): number {
   x = (x ^ (x >>> 16)) >>> 0;
   x = Math.imul(x, 0x7feb352d) >>> 0;
@@ -9,12 +6,10 @@ export function hash32(x: number): number {
   return (x ^ (x >>> 16)) >>> 0;
 }
 
-/** Hash of integer lattice coordinates and a seed, as a float in [0, 1). */
 export function hash2(x: number, z: number, seed: number): number {
   return hash32(hash32(hash32(seed) ^ x) ^ Math.imul(z, 0x9e3779b9)) / 4294967296;
 }
 
-/** mulberry32: small, fast, good enough for gameplay randomness. */
 export class Rng {
   constructor(private state: number) {}
 

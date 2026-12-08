@@ -8,7 +8,7 @@ import {
 } from "./animals.ts";
 import { BlockRegistry } from "./blocks.ts";
 import { Board, type BoardSave } from "./board.ts";
-import { Catalog, type CatalogSave } from "./catalog.ts";
+import { Catalog, type CatalogSave, natureCatalog } from "./catalog.ts";
 import type { DesignContent, Entry, MaterialContent, Vec3 } from "./catalog_types.ts";
 import { Fire, type FireSave } from "./fire.ts";
 import { type School, schoolFits, spawnSchools, stepSchools } from "./fish.ts";
@@ -21,6 +21,7 @@ import { Physics } from "./physics.ts";
 import { quatMul, yawQuat as yawQuatOf } from "./physics_math.ts";
 import { type BodyState, foldPieces, type Mover } from "./physics_shapes.ts";
 import { type PropDiff, Props } from "./props.ts";
+import { generateProps } from "./props_gen.ts";
 import { Rng } from "./rng.ts";
 import { type RuleCtx, type RuleEvent, Rules, type RuleStat } from "./rules.ts";
 import { SAVE_VERSION, worldName } from "./save.ts";
@@ -196,7 +197,7 @@ export class Sim {
       sizeZ: this.sizeZ,
       genVersion: this.genVersion,
     });
-    this.props = new Props(this.world, seed, this.catalog);
+    this.props = new Props(this.world, generateProps(this.world, seed), this.catalog);
     this.objects = new Objects(this.world, this.catalog);
     this.physics = new Physics(this.world, this.catalog);
     this.objects.steady = (o) => {
@@ -1017,7 +1018,7 @@ export class Sim {
     if (data.catalog) {
       sim.catalog = Catalog.load(data.catalog);
       sim.catalog.addMissingNature(data.tick);
-      sim.props.retargetCatalog(sim.catalog);
+      sim.props.retargetCatalog(sim.catalog, natureCatalog());
     }
     sim.props.catalog = sim.catalog;
     sim.objects.catalog = sim.catalog;

@@ -2,17 +2,11 @@ import type { Agent } from "./sim_types.ts";
 import type { Sim } from "./sim.ts";
 import { plainText } from "./text.ts";
 import { TICK_HZ, TICKS_PER_DAY } from "./time.ts";
+import { BOARD_LIMITS } from "./tooltypes.ts";
+
+export { BOARD_LIMITS };
 
 const TICKS_PER_HOUR = TICKS_PER_DAY / 24;
-
-export const BOARD_LIMITS = {
-  text: 140,
-  open: 12,
-  replies: 8,
-  perVillager: 2,
-  posted: TICKS_PER_DAY * 3,
-  kept: TICKS_PER_DAY,
-} as const;
 
 export interface Reply {
   by: string;

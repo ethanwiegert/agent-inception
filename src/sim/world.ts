@@ -133,6 +133,22 @@ export class World {
     }
   }
 
+  withTemporaryBlock<T>(x: number, y: number, z: number, block: BlockId, fn: () => T): T {
+    if (!this.inBounds(x, y, z)) return fn();
+    const idx = this.index(x, y, z);
+    const previous = this.blocks[idx];
+    this.blocks[idx] = block;
+    this.updateTop(x, z);
+    this.invalidateMasksNear(x, z);
+    try {
+      return fn();
+    } finally {
+      this.blocks[idx] = previous;
+      this.updateTop(x, z);
+      this.invalidateMasksNear(x, z);
+    }
+  }
+
   set(x: number, y: number, z: number, block: BlockId): void {
     if (!this.inBounds(x, y, z)) return;
     this.blocks[this.index(x, y, z)] = block;

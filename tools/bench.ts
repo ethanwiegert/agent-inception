@@ -10,7 +10,7 @@
 import { meshChunk } from "../src/render/mesher.ts";
 import { CHUNK, World } from "../src/sim/world.ts";
 import { generateWorld } from "../src/sim/worldgen.ts";
-import { generateProps } from "../src/sim/props.ts";
+import { generateProps } from "../src/sim/props_gen.ts";
 import { LightField, type LightSource } from "../src/sim/light.ts";
 import { Sim } from "../src/sim/sim.ts";
 import type { Vec3 } from "../src/sim/catalog.ts";

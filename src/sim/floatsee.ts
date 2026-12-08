@@ -1,10 +1,3 @@
-/**
- * Floatsees: customizable floating-head island villagers. Agents choose a head shape, four
- * expressions (happy, sad, angry, excited), a color scheme, and front/back graphic tee images
- * when joining or customizing. Everything here is deterministic, DOM-free, and strictly validated
- * against untrusted agent inputs (SECURITY.md).
- */
-
 export const HEAD_SHAPES = ["sphere", "cube", "star", "teacup", "cloud", "horned"] as const;
 export type HeadShape = (typeof HEAD_SHAPES)[number];
 
@@ -28,11 +21,8 @@ export const EXPRESSION_PRESETS = ["classic", "minimal", "kawaii"] as const;
 export type ExpressionPreset = (typeof EXPRESSION_PRESETS)[number];
 
 export interface FloatseeColors {
-  /** Main body & head glaze color, "#rrggbb". */
   primary: string;
-  /** Hem trim, collar highlight & frame accent color, "#rrggbb". */
   accent: string;
-  /** Emissive face / twilight glow tint, "#rrggbb". */
   glow: string;
 }
 
@@ -46,13 +36,11 @@ export const COLOR_PRESETS: Record<string, FloatseeColors> = {
 };
 export const COLOR_PRESET_NAMES = Object.keys(COLOR_PRESETS);
 
-/** Inline agent-authored pixel art: 1-16 rows of single-character palette keys ('.' or ' ' clear). */
 export interface PixelArt {
   palette: Record<string, string>;
   pixels: string[];
 }
 
-/** A graphic tee or custom expression face: a preset name, a PixelArt grid, or a safe data URL. */
 export type FloatseeArt = string | PixelArt;
 
 export interface FloatseeAppearance {
@@ -60,19 +48,21 @@ export interface FloatseeAppearance {
   colors: FloatseeColors;
   frontTee: FloatseeArt;
   backTee: FloatseeArt;
-  /** Optional custom art or preset style per mood; omitted moods use the built-in classic face. */
   expressions: Partial<Record<Expression, FloatseeArt>>;
 }
 
 export const MAX_GRID = 16;
 export const MAX_PALETTE = 16;
-/** Max decoded byte length of a base64 PNG/SVG data URL so saves stay small and safe. */
 export const MAX_DATA_URL_BYTES = 16 * 1024;
 
-const HEX = /^#[0-9a-fA-F]{6}$/;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const PNG_PREFIX = "data:image/png;base64,";
 const SVG_PREFIX = "data:image/svg+xml;base64,";
-const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const STANDARD_SVG_XMLNS_RE =
+  /\bxmlns(?::xlink)?\s*=\s*["']https?:\/\/www\.w3\.org\/[0-9]{4}\/(?:svg|xlink)["']/gi;
+const UNSAFE_SVG_RE =
+  /<\s*(script|foreignObject|iframe|object|embed|applet|link|meta|base)\b|on[a-z]+\s*=|javascript:|vbscript:|data\s*:\s*text\/html|@import|href\s*=\s*["']\s*https?:|src\s*=\s*["']\s*https?:|url\s*\(\s*["']?\s*https?:/i;
 
 const DEFAULT_LINEUP: {
   head: HeadShape;
@@ -88,16 +78,15 @@ const DEFAULT_LINEUP: {
   { head: "horned", preset: "indigo", front: "shield", back: "stars" },
 ];
 
-export function expressionIndex(e: Expression): number {
-  const i = EXPRESSIONS.indexOf(e);
-  return i >= 0 ? i : 0;
+export function expressionIndex(expression: Expression): number {
+  const idx = EXPRESSIONS.indexOf(expression);
+  return idx >= 0 ? idx : 0;
 }
 
-export function expressionFromIndex(i: number): Expression {
-  return EXPRESSIONS[Math.max(0, Math.min(EXPRESSIONS.length - 1, Math.round(i)))] ?? "happy";
+export function expressionFromIndex(index: number): Expression {
+  return EXPRESSIONS[Math.max(0, Math.min(EXPRESSIONS.length - 1, Math.round(index)))] ?? "happy";
 }
 
-/** Deterministic starter Floatsee look for a villager slot, matching the mockup lineup. */
 export function defaultFloatsee(slot: number): FloatseeAppearance {
   const pick = DEFAULT_LINEUP[
     ((slot % DEFAULT_LINEUP.length) + DEFAULT_LINEUP.length) % DEFAULT_LINEUP.length
@@ -111,34 +100,34 @@ export function defaultFloatsee(slot: number): FloatseeAppearance {
   };
 }
 
-function normHex(v: unknown, label: string): string {
-  if (typeof v !== "string" || !HEX.test(v.trim())) {
+function normalizeHex(value: unknown, label: string): string {
+  if (typeof value !== "string" || !HEX_COLOR_RE.test(value.trim())) {
     throw new Error(`${label} must be a "#rrggbb" hex color.`);
   }
-  return v.trim().toLowerCase();
+  return value.trim().toLowerCase();
 }
 
-export function parseHeadShape(v: unknown): HeadShape {
-  if (typeof v !== "string") {
+export function parseHeadShape(value: unknown): HeadShape {
+  if (typeof value !== "string") {
     throw new Error(`head must be one of: ${HEAD_SHAPES.join(", ")}.`);
   }
-  const s = v.trim().toLowerCase();
-  if ((HEAD_SHAPES as readonly string[]).includes(s)) return s as HeadShape;
-  throw new Error(`Unknown head "${v}". Choose from: ${HEAD_SHAPES.join(", ")}.`);
+  const normalized = value.trim().toLowerCase();
+  if ((HEAD_SHAPES as readonly string[]).includes(normalized)) return normalized as HeadShape;
+  throw new Error(`Unknown head "${value}". Choose from: ${HEAD_SHAPES.join(", ")}.`);
 }
 
-export function parseExpression(v: unknown): Expression {
-  if (typeof v !== "string") {
+export function parseExpression(value: unknown): Expression {
+  if (typeof value !== "string") {
     throw new Error(`expression must be one of: ${EXPRESSIONS.join(", ")}.`);
   }
-  const s = v.trim().toLowerCase();
-  if ((EXPRESSIONS as readonly string[]).includes(s)) return s as Expression;
-  throw new Error(`Unknown expression "${v}". Choose from: ${EXPRESSIONS.join(", ")}.`);
+  const normalized = value.trim().toLowerCase();
+  if ((EXPRESSIONS as readonly string[]).includes(normalized)) return normalized as Expression;
+  throw new Error(`Unknown expression "${value}". Choose from: ${EXPRESSIONS.join(", ")}.`);
 }
 
-export function parseColorScheme(v: unknown, base: FloatseeColors): FloatseeColors {
-  if (typeof v === "string") {
-    const trimmed = v.trim();
+export function parseColorScheme(value: unknown, base: FloatseeColors): FloatseeColors {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
     if (trimmed.startsWith("{")) {
       let parsed: unknown;
       try {
@@ -151,20 +140,20 @@ export function parseColorScheme(v: unknown, base: FloatseeColors): FloatseeColo
     const key = trimmed.toLowerCase();
     const preset = COLOR_PRESETS[key];
     if (preset) return { ...preset };
-    if (HEX.test(key)) return { ...base, primary: key };
+    if (HEX_COLOR_RE.test(key)) return { ...base, primary: key };
     throw new Error(
-      `Unknown color_scheme "${v}". Use a preset (${
+      `Unknown color_scheme "${value}". Use a preset (${
         COLOR_PRESET_NAMES.join(", ")
       }) or { primary, accent, glow }.`,
     );
   }
-  if (typeof v !== "object" || v === null || Array.isArray(v)) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error("color_scheme must be a preset name or { primary, accent, glow } object.");
   }
-  const obj = v as Record<string, unknown>;
+  const obj = value as Record<string, unknown>;
   const allowed = new Set(["preset", "primary", "accent", "glow"]);
-  for (const k of Object.keys(obj)) {
-    if (!allowed.has(k)) throw new Error(`Unknown color_scheme field "${k}".`);
+  for (const key of Object.keys(obj)) {
+    if (!allowed.has(key)) throw new Error(`Unknown color_scheme field "${key}".`);
   }
   let out: FloatseeColors = { ...base };
   if (obj.preset !== undefined) {
@@ -177,65 +166,56 @@ export function parseColorScheme(v: unknown, base: FloatseeColors): FloatseeColo
     }
     out = { ...preset };
   }
-  if (obj.primary !== undefined) out.primary = normHex(obj.primary, "color_scheme.primary");
-  if (obj.accent !== undefined) out.accent = normHex(obj.accent, "color_scheme.accent");
-  if (obj.glow !== undefined) out.glow = normHex(obj.glow, "color_scheme.glow");
+  if (obj.primary !== undefined) out.primary = normalizeHex(obj.primary, "color_scheme.primary");
+  if (obj.accent !== undefined) out.accent = normalizeHex(obj.accent, "color_scheme.accent");
+  if (obj.glow !== undefined) out.glow = normalizeHex(obj.glow, "color_scheme.glow");
   return out;
 }
 
-function decodeBase64Bytes(b64: string, label: string): Uint8Array {
-  const clean = b64.replace(/\s+/g, "");
-  if (!clean.length || clean.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) {
+function decodeBase64Bytes(base64: string, label: string): Uint8Array {
+  const compact = base64.replace(/\s+/g, "");
+  if (!compact.length || compact.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(compact)) {
     throw new Error(`${label} has invalid base64 data.`);
   }
-  // Rough upper bound before decoding.
-  if (Math.ceil(clean.length * 3 / 4) > MAX_DATA_URL_BYTES + 4) {
+  if (Math.ceil((compact.length * 3) / 4) > MAX_DATA_URL_BYTES + 4) {
     throw new Error(`${label} is too large (max ${MAX_DATA_URL_BYTES} bytes).`);
   }
-  let bin: string;
+  let binary: string;
   try {
-    bin = atob(clean);
+    binary = atob(compact);
   } catch {
     throw new Error(`${label} has invalid base64 data.`);
   }
-  if (bin.length === 0 || bin.length > MAX_DATA_URL_BYTES) {
+  if (binary.length === 0 || binary.length > MAX_DATA_URL_BYTES) {
     throw new Error(`${label} must be 1-${MAX_DATA_URL_BYTES} bytes.`);
   }
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
 }
-
-const UNSAFE_SVG =
-  /<\s*(script|foreignObject|iframe|object|embed|applet|link|meta|base)\b|on[a-z]+\s*=|javascript:|vbscript:|data\s*:\s*text\/html|@import|href\s*=\s*["']\s*https?:|src\s*=\s*["']\s*https?:|url\s*\(\s*["']?\s*https?:/i;
 
 function validateDataUrl(url: string, label: string): string {
   const trimmed = url.trim();
   if (trimmed.startsWith(PNG_PREFIX)) {
-    const b64 = trimmed.slice(PNG_PREFIX.length);
-    const bytes = decodeBase64Bytes(b64, label);
-    if (bytes.length < 8 || PNG_MAGIC.some((b, i) => bytes[i] !== b)) {
+    const payload = trimmed.slice(PNG_PREFIX.length);
+    const bytes = decodeBase64Bytes(payload, label);
+    if (bytes.length < 8 || PNG_SIGNATURE.some((byte, i) => bytes[i] !== byte)) {
       throw new Error(`${label} is not a valid PNG image.`);
     }
-    return PNG_PREFIX + b64.replace(/\s+/g, "");
+    return PNG_PREFIX + payload.replace(/\s+/g, "");
   }
   if (trimmed.startsWith(SVG_PREFIX)) {
-    const b64 = trimmed.slice(SVG_PREFIX.length);
-    const bytes = decodeBase64Bytes(b64, label);
+    const payload = trimmed.slice(SVG_PREFIX.length);
+    const bytes = decodeBase64Bytes(payload, label);
     const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
     if (!/<svg[\s>]/i.test(text) || !/<\/svg\s*>/i.test(text)) {
       throw new Error(`${label} must be a complete <svg> document.`);
     }
-    // Strip standard SVG/XLink namespace declarations before checking for external URLs.
-    const stripped = text
-      .replace(
-        /\bxmlns(?::xlink)?\s*=\s*["']https?:\/\/www\.w3\.org\/[0-9]{4}\/(?:svg|xlink)["']/gi,
-        "",
-      );
-    if (UNSAFE_SVG.test(stripped) || /https?:\/\//i.test(stripped)) {
+    const withoutStandardXmlns = text.replace(STANDARD_SVG_XMLNS_RE, "");
+    if (UNSAFE_SVG_RE.test(withoutStandardXmlns) || /https?:\/\//i.test(withoutStandardXmlns)) {
       throw new Error(`${label} contains disallowed SVG scripting or external references.`);
     }
-    return SVG_PREFIX + b64.replace(/\s+/g, "");
+    return SVG_PREFIX + payload.replace(/\s+/g, "");
   }
   throw new Error(
     `${label} data URL must start with "${PNG_PREFIX}" or "${SVG_PREFIX}" (external URLs are not allowed).`,
@@ -246,41 +226,41 @@ export function isPixelArt(art: FloatseeArt | undefined): art is PixelArt {
   return typeof art === "object" && art !== null && Array.isArray(art.pixels);
 }
 
-function parsePixelArt(v: Record<string, unknown>, label: string): PixelArt {
+function parsePixelArt(raw: Record<string, unknown>, label: string): PixelArt {
   const allowed = new Set(["palette", "pixels"]);
-  for (const k of Object.keys(v)) {
-    if (!allowed.has(k)) throw new Error(`Unknown ${label} field "${k}".`);
+  for (const key of Object.keys(raw)) {
+    if (!allowed.has(key)) throw new Error(`Unknown ${label} field "${key}".`);
   }
-  if (typeof v.palette !== "object" || v.palette === null || Array.isArray(v.palette)) {
+  if (typeof raw.palette !== "object" || raw.palette === null || Array.isArray(raw.palette)) {
     throw new Error(`${label}.palette must map single characters to "#rrggbb" colors.`);
   }
-  const rawPal = v.palette as Record<string, unknown>;
-  const keys = Object.keys(rawPal);
+  const rawPalette = raw.palette as Record<string, unknown>;
+  const keys = Object.keys(rawPalette);
   if (keys.length === 0 || keys.length > MAX_PALETTE) {
     throw new Error(`${label}.palette must have 1-${MAX_PALETTE} entries.`);
   }
   const palette: Record<string, string> = {};
-  for (const k of keys) {
-    if (k.length !== 1 || k === "." || k === " ") {
+  for (const key of keys) {
+    if (key.length !== 1 || key === "." || key === " ") {
       throw new Error(`${label}.palette keys must be single characters (not "." or space).`);
     }
-    palette[k] = normHex(rawPal[k], `${label}.palette["${k}"]`);
+    palette[key] = normalizeHex(rawPalette[key], `${label}.palette["${key}"]`);
   }
-  if (!Array.isArray(v.pixels) || v.pixels.length < 1 || v.pixels.length > MAX_GRID) {
+  if (!Array.isArray(raw.pixels) || raw.pixels.length < 1 || raw.pixels.length > MAX_GRID) {
     throw new Error(`${label}.pixels must be an array of 1-${MAX_GRID} rows.`);
   }
-  const width = typeof v.pixels[0] === "string" ? v.pixels[0].length : 0;
+  const width = typeof raw.pixels[0] === "string" ? raw.pixels[0].length : 0;
   if (width < 1 || width > MAX_GRID) {
     throw new Error(`${label}.pixels rows must be 1-${MAX_GRID} characters wide.`);
   }
   const pixels: string[] = [];
-  for (let r = 0; r < v.pixels.length; r++) {
-    const row: unknown = v.pixels[r];
+  for (let rowIndex = 0; rowIndex < raw.pixels.length; rowIndex++) {
+    const row: unknown = raw.pixels[rowIndex];
     if (typeof row !== "string" || row.length !== width) {
-      throw new Error(`${label}.pixels row ${r} must be a string of length ${width}.`);
+      throw new Error(`${label}.pixels row ${rowIndex} must be a string of length ${width}.`);
     }
-    for (let c = 0; c < row.length; c++) {
-      const ch = row[c];
+    for (let col = 0; col < row.length; col++) {
+      const ch = row[col];
       if (ch !== "." && ch !== " " && !palette[ch]) {
         throw new Error(`${label}.pixels uses "${ch}" which is not in palette.`);
       }
@@ -291,12 +271,12 @@ function parsePixelArt(v: Record<string, unknown>, label: string): PixelArt {
 }
 
 export function parseArt(
-  v: unknown,
+  value: unknown,
   presets: readonly string[],
   label: string,
 ): FloatseeArt {
-  if (typeof v === "string") {
-    const trimmed = v.trim();
+  if (typeof value === "string") {
+    const trimmed = value.trim();
     if (trimmed.startsWith("data:")) return validateDataUrl(trimmed, label);
     if (trimmed.startsWith("{")) {
       let parsed: unknown;
@@ -310,26 +290,22 @@ export function parseArt(
       }
       return parsePixelArt(parsed as Record<string, unknown>, label);
     }
-    const low = trimmed.toLowerCase();
-    if (presets.includes(low)) return low;
+    const lower = trimmed.toLowerCase();
+    if (presets.includes(lower)) return lower;
     throw new Error(
-      `Invalid ${label} "${v}". Use a preset (${
+      `Invalid ${label} "${value}". Use a preset (${
         presets.join(", ")
       }), a { palette, pixels } grid, or a base64 PNG/SVG data URL.`,
     );
   }
-  if (typeof v === "object" && v !== null && !Array.isArray(v)) {
-    return parsePixelArt(v as Record<string, unknown>, label);
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    return parsePixelArt(value as Record<string, unknown>, label);
   }
   throw new Error(
     `${label} must be a preset name, a { palette, pixels } grid, or a base64 PNG/SVG data URL.`,
   );
 }
 
-/**
- * Validate and apply optional Floatsee customization fields from `join` or `customize`.
- * Returns the updated appearance and whether anything changed.
- */
 export function applyFloatseeArgs(
   args: Record<string, unknown>,
   current: FloatseeAppearance,
@@ -365,14 +341,12 @@ export function applyFloatseeArgs(
     changed = true;
   }
   if (args.expressions !== undefined && args.expressions !== null) {
-    if (
-      typeof args.expressions !== "object" || Array.isArray(args.expressions)
-    ) {
+    if (typeof args.expressions !== "object" || Array.isArray(args.expressions)) {
       throw new Error("expressions must be an object keyed by happy, sad, angry, excited.");
     }
     const raw = args.expressions as Record<string, unknown>;
-    for (const [k, val] of Object.entries(raw)) {
-      const mood = parseExpression(k);
+    for (const [key, val] of Object.entries(raw)) {
+      const mood = parseExpression(key);
       if (val === null) {
         delete next.expressions[mood];
       } else {
@@ -387,29 +361,30 @@ export function applyFloatseeArgs(
   return { appearance: next, expression, changed };
 }
 
-/** Validate a saved FloatseeAppearance or fall back cleanly to defaults. */
 export function sanitizeFloatsee(raw: unknown, slot: number): FloatseeAppearance {
   const fallback = defaultFloatsee(slot);
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return fallback;
-  const r = raw as Record<string, unknown>;
+  const record = raw as Record<string, unknown>;
   try {
-    const head = r.head !== undefined ? parseHeadShape(r.head) : fallback.head;
-    const colors = r.colors !== undefined
-      ? parseColorScheme(r.colors, fallback.colors)
+    const head = record.head !== undefined ? parseHeadShape(record.head) : fallback.head;
+    const colors = record.colors !== undefined
+      ? parseColorScheme(record.colors, fallback.colors)
       : fallback.colors;
-    const frontTee = r.frontTee !== undefined
-      ? parseArt(r.frontTee, TEE_PRESETS, "frontTee")
+    const frontTee = record.frontTee !== undefined
+      ? parseArt(record.frontTee, TEE_PRESETS, "frontTee")
       : fallback.frontTee;
-    const backTee = r.backTee !== undefined
-      ? parseArt(r.backTee, TEE_PRESETS, "backTee")
+    const backTee = record.backTee !== undefined
+      ? parseArt(record.backTee, TEE_PRESETS, "backTee")
       : fallback.backTee;
     const expressions: Partial<Record<Expression, FloatseeArt>> = {};
     if (
-      typeof r.expressions === "object" && r.expressions !== null && !Array.isArray(r.expressions)
+      typeof record.expressions === "object" &&
+      record.expressions !== null &&
+      !Array.isArray(record.expressions)
     ) {
-      for (const [k, v] of Object.entries(r.expressions as Record<string, unknown>)) {
-        if ((EXPRESSIONS as readonly string[]).includes(k) && v !== undefined && v !== null) {
-          expressions[k as Expression] = parseArt(v, EXPRESSION_PRESETS, `expressions.${k}`);
+      for (const [key, val] of Object.entries(record.expressions as Record<string, unknown>)) {
+        if ((EXPRESSIONS as readonly string[]).includes(key) && val !== undefined && val !== null) {
+          expressions[key as Expression] = parseArt(val, EXPRESSION_PRESETS, `expressions.${key}`);
         }
       }
     }

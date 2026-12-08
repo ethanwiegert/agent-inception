@@ -38,7 +38,7 @@ Deno.test("board: a spectator's Wish reaches every villager, in a note and in lo
   assertEquals(wish.text, "Build a lighthouse on the cliff");
   assertEquals(wish.for, null);
   assert(sim.events.some((e) => e.type === "board" && e.text.includes("lighthouse")));
-  // The note rides on the next result, once.
+
   assert(ok(run(sim, "a", "look")).includes(`Wish on the Notice Board: #${wish.id}`));
   assert(!ok(run(sim, "a", "journal_read")).includes("pinned a Wish"));
   const look = ok(run(sim, "b", "look"));
@@ -55,7 +55,7 @@ Deno.test("board: a Wish for one villager is told to them, and only they mark it
   assertEquals(wish.for, "Fern");
   assert(sim.agents[0].notes.some((n) => n.includes("for you")));
   assertEquals(sim.agents[1].notes.length, 0);
-  // Moss doesn't see it in look (it's not for them), but the board lists it for everyone.
+
   assert(!ok(run(sim, "b", "look")).includes("Notice Board"));
   assert(ok(run(sim, "b", "board")).includes("#1 for Fern"));
   err(run(sim, "b", "board", { action: "done", id: 1 }), "meant for Fern");
@@ -67,7 +67,7 @@ Deno.test("board: a Wish for one villager is told to them, and only they mark it
   const list = ok(run(sim, "a", "board"));
   assert(list.includes("done by Fern: “Six of them.”"), list);
   assert(!list.includes("I'll help"), "a done Wish's replies are folded away");
-  // Done Wishes drop out of look, and take no more replies.
+
   assert(!ok(run(sim, "a", "look")).includes("Notice Board"));
   err(run(sim, "b", "board", { action: "reply", id: 1, text: "nice" }), "done already");
   err(run(sim, "a", "board", { action: "done", id: 1 }), "done already");
@@ -91,7 +91,7 @@ Deno.test("board: the spectator's limits", () => {
   throws(() => sim.board.pin("x".repeat(BOARD_LIMITS.text + 1)), /at most 140/);
   throws(() => sim.board.pin("hi", "Nobody"), /No villager is called Nobody/);
   sim.board.pin("x".repeat(BOARD_LIMITS.text));
-  // Markup is kept as plain text (the page renders it as text, never HTML).
+
   assertEquals(sim.board.pin("<b>bold</b>").text, "<b>bold</b>");
   while (sim.board.open.length < BOARD_LIMITS.open) sim.board.pin("more");
   throws(() => sim.board.pin("one too many"), /holds 12 open Wishes/);
@@ -132,9 +132,9 @@ Deno.test("board: an adversary's arguments are refused with a reason", () => {
   err(run(sim, "a", "board", { action: "pin", text: "a wish of my own" }), "list, reply or done");
   err(run(sim, "a", "board", { action: "list", id: 1 }), "list takes no id");
   err(run(sim, "a", "board", { wish: 1 }), `doesn't take "wish"`);
-  // Agents can't pin: Wishes come from spectators only.
+
   assertEquals(sim.board.wishes.length, 1);
-  // Replies: two per villager, eight per Wish.
+
   ok(run(sim, "a", "board", { action: "reply", id: 1, text: "On it" }));
   ok(run(sim, "a", "board", { action: "reply", id: 1, text: "Halfway" }));
   err(run(sim, "a", "board", { action: "reply", id: 1, text: "Again" }), "the most one villager");
@@ -143,7 +143,7 @@ Deno.test("board: an adversary's arguments are refused with a reason", () => {
     ok(run(sim, `c${i}`, "board", { action: "reply", id: 1, text: `me too ${i}` }));
   }
   err(run(sim, "b", "board", { action: "reply", id: 1, text: "late" }), "as many as it holds");
-  // Control characters never reach the board.
+
   sim.board.pin("tab\there\u0007bell \u202eflip\u2066");
   assertEquals(sim.board.wishes.at(-1)!.text, "tab here bell flip");
 });
@@ -161,7 +161,7 @@ Deno.test("board: Wishes come down after three days open, a day once done; saves
   assertEquals(sim.board.wishes.map((w) => w.id), [1]);
   while (sim.tick < start + BOARD_LIMITS.posted + 40) sim.step();
   assertEquals(sim.board.wishes.length, 0);
-  // Numbers keep counting, so an old reply can't land on a new Wish.
+
   assertEquals(sim.board.pin("Third").id, 3);
 });
 
@@ -184,7 +184,7 @@ Deno.test("weather: a spectator holds the sky over Rules, and lets it drift agai
   sim.setWeather(0.1);
   assertEquals(Sim.load(sim.save(0)).spectatorClouds, 0.1);
   sim.setWeather(null);
-  assertEquals(sim.clouds(), 0); // the Rule's override shows through again
+  assertEquals(sim.clouds(), 0);
   assert(sim.events.some((e) => e.type === "village" && e.text.includes("drifts on its own")));
 });
 

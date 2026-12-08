@@ -29,17 +29,14 @@ const err = (r: CallResult, includes: string) => {
 
 function world() {
   const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
-  sim.village.life = false; // M7-M11 mechanics on their own: a Sandbox, nothing locked
+  sim.village.life = false;
   run(sim, "a", "join", { name: "Fern" });
   return { sim, fern: sim.agents[0] };
 }
 
-/** Add straight to the Catalog, skipping the per-villager rate limit. */
 function addRule(sim: Sim, name: string, content: unknown): Entry {
   return sim.catalog.add({ kind: "rule", name, content }, "Fern", sim.tick);
 }
-
-// ---------------------------------------------------------------- store
 
 Deno.test("a new world's Catalog holds nature's entries", () => {
   const c = Catalog.create();
@@ -259,7 +256,7 @@ Deno.test("authoring is rate-limited per villager per game hour", () => {
     }),
     "this game hour",
   );
-  // A second villager has their own allowance.
+
   run(sim, "b", "join", { name: "Moss" });
   ok(
     run(sim, "b", "catalog_add", {
@@ -275,8 +272,6 @@ Deno.test("authoring is rate-limited per villager per game hour", () => {
     }),
   );
 });
-
-// ---------------------------------------------------------------- rules
 
 Deno.test("rules validate their tree against the vocabulary and caps", () => {
   const { sim } = world();
@@ -352,7 +347,7 @@ Deno.test("the per-tick step budget bounds all rules together", () => {
   }
   sim.rules.beginTick();
   run(sim, "a", "say", { text: "go" });
-  // Each firing costs a step to start, three to test and one per effect.
+
   const fired = fern.inventory.dirt ?? 0;
   assert(fired > 0 && fired <= RULE_LIMITS.stepsPerTick / 5 + 1, String(fired));
   const dropped = [...sim.rules.stats.values()].reduce((n, s) => n + s.dropped, 0);
@@ -371,7 +366,7 @@ Deno.test("conditions see the villager, the place, the time and the weather", ()
   run(sim, "a", "say", { text: "toll" });
   assertEquals(fern.inventory["wheat seeds"], 6);
   assertEquals(fern.inventory.cobble, 1);
-  run(sim, "a", "say", { text: "toll" }); // too few seeds now
+  run(sim, "a", "say", { text: "toll" });
   assertEquals(fern.inventory.cobble, 1);
 
   addRule(sim, "night only", {
@@ -398,7 +393,7 @@ Deno.test("set_block acts near the event and refuses unsafe cells", () => {
   });
   run(sim, "a", "say", { text: "cairn" });
   assertEquals(sim.world.get(x + 2, h + 1, z), Block.Cobble);
-  // Fern stands on (x, z): the second block would bury her, so it's skipped.
+
   assertEquals(sim.world.get(x, h + 1, z), Block.Air);
   assert(
     sim.rules.stat(sim.catalog.byName("cairn")!.id).skipped.includes("Fern is standing there"),
@@ -407,7 +402,7 @@ Deno.test("set_block acts near the event and refuses unsafe cells", () => {
 
 Deno.test("timer rules run on the clock and can change the weather", () => {
   const sim = new Sim(3, { sizeX: 256, sizeZ: 256, genVersion: 1 });
-  sim.village.life = false; // M7-M11 mechanics on their own: a Sandbox, nothing locked
+  sim.village.life = false;
   addRule(sim, "rain dance", {
     when: { every: 60 },
     do: [{ weather: { clouds: 0.95, hours: 2 } }],
@@ -420,7 +415,6 @@ Deno.test("timer rules run on the clock and can change the weather", () => {
   assertEquals(sim.events.filter((e) => e.type === "rule" && e.text === "Dong.").length, 1);
 });
 
-/** Flatten a patch of grass and clear whatever was standing on it. */
 function meadow(sim: Sim, x: number, z: number, r: number) {
   const y = sim.world.heightAt(x, z);
   const w = sim.world.sizeX;
@@ -485,8 +479,6 @@ Deno.test("spread copies a plant onto a free neighbour and stops when crowded", 
   assertEquals(stat.fired, 1);
   assertEquals(stat.skipped, "");
 
-  // Stone the patch, then leave one grass gap beside a full ring of clover. The gap is free
-  // but three neighbours already hold clover, and stone refuses everywhere else.
   const width = sim.world.sizeX;
   for (let dz = -2; dz <= 2; dz++) {
     for (let dx = -2; dx <= 2; dx++) {
@@ -553,8 +545,6 @@ Deno.test("nature's lucky harvest rule fires on harvests", () => {
   assert(fired > 5 && fired < 40, String(fired));
 });
 
-// ---------------------------------------------------------------- proposals
-
 Deno.test("solo proposals pass at once; retired rules stop firing", () => {
   const { sim, fern } = world();
   addRule(sim, "gift", { when: { event: "said" }, do: [{ give: { item: "sand", count: 1 } }] });
@@ -567,7 +557,7 @@ Deno.test("solo proposals pass at once; retired rules stop firing", () => {
   assert(sim.catalog.byName("gift")!.retired);
   run(sim, "a", "say", { text: "hi" });
   assertEquals(fern.inventory.sand, 1);
-  // Retired entries hide from search unless asked, and can't be used in new content.
+
   assert(!ok(run(sim, "a", "catalog_find", { text: "gift" })).includes('rule "gift"'));
   assert(
     ok(run(sim, "a", "catalog_find", { text: "gift", include_retired: true })).includes(
@@ -644,7 +634,7 @@ Deno.test("replacements are checked; inactive villagers don't hold up votes", ()
     "Give a reason",
   );
   err(run(sim, "a", "propose", { entry: "stone", action: "melt", reason: "x" }), "action must be");
-  // A day later only Fern has been active, so her proposal passes immediately.
+
   for (let i = 0; i < TICKS_PER_DAY + 10; i++) sim.step();
   run(sim, "a", "look");
   const text = ok(
@@ -662,8 +652,6 @@ Deno.test("a villager holds at most three open proposals", () => {
   err(run(sim, "a", "propose", { entry: "brick", action: "retire", reason: "tidy" }), "3 open");
 });
 
-// ---------------------------------------------------------------- persistence
-
 Deno.test("the Catalog, proposals and rule stats survive save and load", () => {
   const { sim } = world();
   run(sim, "b", "join", { name: "Moss" });
@@ -674,19 +662,17 @@ Deno.test("the Catalog, proposals and rule stats survive save and load", () => {
   const loaded = Sim.load(sim.save(0));
   assertEquals(loaded.save(0), sim.save(0));
   assertEquals(loaded.catalog.byName("granite")!.forkedFrom, sim.catalog.byName("stone")!.id);
-  // The rules index follows the loaded Catalog.
+
   run(loaded, "a", "say", { text: "hi" });
   assertEquals(loaded.agents[0].inventory.dirt, 2);
 });
 
 Deno.test("join and look mention the Catalog", () => {
   const sim = new Sim(7, { sizeX: 256, sizeZ: 256, genVersion: 1 });
-  sim.village.life = false; // M7-M11 mechanics on their own: a Sandbox, nothing locked
+  sim.village.life = false;
   assert(ok(run(sim, "a", "join", { name: "Fern" })).includes("Catalog"));
   assert(ok(run(sim, "a", "look")).includes("Catalog:"));
 });
-
-// ---------------------------------------------------------------- playtest 0001 fixes
 
 Deno.test("said rules match whole words, not parts of words", () => {
   const { sim, fern } = world();
@@ -775,13 +761,13 @@ Deno.test("names that are built-in object keys can't be Catalog entries or slip 
     burns: false,
     glows: 0,
   };
-  // An inventory is a plain object: "constructor" would read as something Fern has.
+
   for (const name of ["constructor", "toString", "hasOwnProperty", "valueOf"]) {
     err(run(sim, "a", "catalog_add", { kind: "material", name, content: material }), "reserved");
   }
-  // Inventories have no inherited keys, even for a save from before names were checked.
+
   assertEquals(fern.inventory["constructor"], undefined);
   assertEquals(Sim.load(sim.save(0)).agents[0].inventory["toString"], undefined);
-  // And a tool name that's an inherited key isn't a tool.
+
   err(run(sim, "a", "constructor"), "Unknown tool");
 });
