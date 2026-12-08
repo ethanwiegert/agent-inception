@@ -1,5 +1,11 @@
 import { identity, mat4, rotateX, rotateY, scale, translate } from "../math.ts";
-import { type Catalog, type DesignContent, deviceKind, rigOf, type Vec3 } from "../sim/catalog.ts";
+import {
+  type CatalogLookup,
+  type DesignContent,
+  deviceKind,
+  rigOf,
+  type Vec3,
+} from "../sim/catalog.ts";
 import { deviceOn } from "../sim/signals.ts";
 import { CROP_STRIDE } from "../sim/protocol.ts";
 import type { Props } from "../sim/props.ts";
@@ -21,7 +27,7 @@ export class FloraModels {
   /** Levers and plates, one template per part (they move on their own), by `design:part`. */
   private loose = new Map<string, number>();
   private rope = -2;
-  private catalog: Catalog | null = null;
+  private catalog: CatalogLookup | null = null;
 
   constructor(private lib: MeshLibrary) {}
 
@@ -43,7 +49,7 @@ export class FloraModels {
   }
 
   /** Template id for Design `design` in `catalog`, or -1 if it isn't a drawable Design. */
-  template(catalog: Catalog, design: number): number {
+  template(catalog: CatalogLookup, design: number): number {
     if (catalog !== this.catalog) this.forget(catalog);
     let id = this.ids.get(design);
     if (id !== undefined) return id;
@@ -64,7 +70,7 @@ export class FloraModels {
    * The same, held still (built Objects don't sway in the wind), for one piece of a jointed
    * Design: its parts in Design space, so each piece is drawn at its own pose.
    */
-  stillTemplate(catalog: Catalog, design: number, piece = 0): number {
+  stillTemplate(catalog: CatalogLookup, design: number, piece = 0): number {
     if (catalog !== this.catalog) this.forget(catalog);
     const key = design * 16 + piece;
     let id = this.still.get(key);
@@ -93,7 +99,7 @@ export class FloraModels {
   }
 
   /** A lever's or plate's own template, around its pivot (a lever's foot, a plate's center). */
-  partTemplate(catalog: Catalog, design: number, part: number, pivot: Vec3): number {
+  partTemplate(catalog: CatalogLookup, design: number, part: number, pivot: Vec3): number {
     if (catalog !== this.catalog) this.forget(catalog);
     const key = `${design}:${part}`;
     let id = this.loose.get(key);
@@ -112,7 +118,7 @@ export class FloraModels {
     return id;
   }
 
-  private forget(catalog: Catalog) {
+  private forget(catalog: CatalogLookup) {
     this.catalog = catalog;
     this.ids.clear(), this.still.clear(), this.loose.clear();
   }
@@ -141,7 +147,7 @@ export class CropLooks {
   private seenCatalog = -1;
 
   /** Re-split when the crops or the Catalog changed; true if anything did. */
-  update(crops: Float32Array, cropsVersion: number, catalog: Catalog): boolean {
+  update(crops: Float32Array, cropsVersion: number, catalog: CatalogLookup): boolean {
     if (cropsVersion === this.seen && catalog.version === this.seenCatalog) return false;
     this.seen = cropsVersion, this.seenCatalog = catalog.version;
     const n = crops.length / CROP_STRIDE;

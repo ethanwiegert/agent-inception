@@ -94,7 +94,7 @@ export class BlockRegistry {
     if (this.syncedCount === entries.length) return this;
     for (; this.syncedCount < entries.length; this.syncedCount++) {
       const entry = entries[this.syncedCount];
-      if (entry.kind !== "material") continue;
+      if (!entry || entry.kind !== "material") continue;
       const material = entry.content as MaterialContent;
       if (material.form === "item") continue;
       let id = entry.author === NATURE ? BUILTIN_BLOCKS.indexOf(entry.name as "air") : -1;

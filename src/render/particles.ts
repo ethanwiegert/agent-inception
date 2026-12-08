@@ -6,7 +6,8 @@ import {
 } from "../sim/catalog.ts";
 import { deviceLit } from "../sim/light.ts";
 import type { Objects } from "../sim/objects.ts";
-import { poseBoxes, wornPos, yawQuat } from "../sim/physics.ts";
+import { wornPos, yawQuat } from "../sim/physics_math.ts";
+import { poseBoxes } from "../sim/physics_shapes.ts";
 import { FIRE_STRIDE } from "../sim/protocol.ts";
 import { hash2 } from "../sim/rng.ts";
 import type { BodyPose } from "../simclient.ts";

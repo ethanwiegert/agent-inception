@@ -257,7 +257,9 @@ export const BODY_HANDLERS: Record<string, Handler> = {
         : `You pushed the ${name} ${moved.toFixed(1)} tiles ${toward}`;
       if (why) text += ` (${why})`;
       const after: string[] = [];
-      const round = asm.shapes.some((s) => s.parts.some((p) => p.r || p.kind === Kind.Cylinder));
+      const round = asm.shapes.some((s) =>
+        s.parts.some((p) => p.sphereRadius || p.kind === Kind.Cylinder)
+      );
       const speed = Math.hypot(o.vel[0], o.vel[2]);
       if (round) {
         if (speed > 0.3) after.push("it rolls on");

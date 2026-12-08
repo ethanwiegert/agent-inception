@@ -65,8 +65,8 @@ export function parseHexColor(hex: string): number {
   return parseInt(hex.slice(1), 16);
 }
 
-export function articleFor(word: string): string {
-  return `${/^[aeiou]/i.test(word) ? "an" : "a"} ${word}`;
+export function articleFor(word: string): "a" | "an" {
+  return /^\W*[aeiou]/i.test(word) ? "an" : "a";
 }
 
 export function formatCountMap(counts: Map<string, number>): string {

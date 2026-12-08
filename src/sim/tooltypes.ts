@@ -1,10 +1,12 @@
 export interface ToolDef {
   name: string;
   description: string;
-  inputSchema: Record<string, unknown>;
+  inputSchema: {
+    type: "object";
+    properties: Record<string, unknown>;
+    required?: string[];
+  };
   client?: boolean;
-  readOnly?: boolean;
-  destructive?: boolean;
 }
 
 export const intParam = (description: string) => ({ type: "integer", description });
@@ -14,10 +16,10 @@ export function areaSchemaProperties(
   extra: Record<string, unknown> = {},
 ): Record<string, unknown> {
   return {
-    x: intParam("West edge tile x"),
-    z: intParam("North edge tile z"),
-    width: intParam(`Tiles east-west, 1-${maxTiles} (default 1)`),
-    depth: intParam(`Tiles north-south, 1-${maxTiles} (default 1)`),
+    x: intParam("West edge of the area (x grows east)."),
+    z: intParam("North edge of the area (z grows south)."),
+    width: { ...intParam("Tiles along x, default 1."), minimum: 1, maximum: maxTiles },
+    depth: { ...intParam("Tiles along z, default 1."), minimum: 1, maximum: maxTiles },
     ...extra,
   };
 }

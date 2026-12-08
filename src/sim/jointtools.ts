@@ -115,7 +115,11 @@ function sweep(asm: Assembly, j: JointDef): number {
   for (let i = 0; i < s.points.length; i += 3) {
     r = Math.max(r, across(s.points[i], s.points[i + 1], s.points[i + 2]));
   }
-  for (const p of s.parts) if (p.r) r = Math.max(r, across(p.c[0], p.c[1], p.c[2]) + p.r);
+  for (const p of s.parts) {
+    if (p.sphereRadius) {
+      r = Math.max(r, across(p.center[0], p.center[1], p.center[2]) + p.sphereRadius);
+    }
+  }
   return r + (slide ? Math.max(-j.limits![0], j.limits![1]) : 0);
 }
 

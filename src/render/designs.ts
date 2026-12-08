@@ -1,6 +1,6 @@
 import { identity, mat4, rotateX, rotateY, scale, translate } from "../math.ts";
 import {
-  type Catalog,
+  type CatalogLookup,
   type DesignContent,
   type DesignPart,
   deviceKind,
@@ -8,7 +8,7 @@ import {
   type Role,
   shapeOf,
   type Vec3,
-} from "../sim/catalog.ts";
+} from "../sim/catalog_types.ts";
 import { hash2 } from "../sim/rng.ts";
 import type { MeshBuilder, Rgb, Style } from "./meshes.ts";
 
@@ -83,7 +83,7 @@ const ROUGH: Record<string, number> = {
 /** Add `design`'s parts to `b`. Returns how many parts it drew. */
 export function meshDesign(
   b: MeshBuilder,
-  catalog: Catalog,
+  catalog: CatalogLookup,
   design: DesignContent,
   o: MeshOptions = {},
 ): number {

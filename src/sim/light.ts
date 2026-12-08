@@ -1,337 +1,417 @@
-import type { Catalog, DesignContent, MaterialContent } from "./catalog.ts";
-import { deviceKind } from "./catalog.ts";
-import { poseBoxes, type Quat, wornPos, yawQuat } from "./physics.ts";
 import type { BlockRegistry } from "./blocks.ts";
+import {
+  type CatalogLookup,
+  type DesignContent,
+  deviceKind,
+  type MaterialContent,
+} from "./catalog_types.ts";
+import { smoothstep } from "./noise.ts";
 import type { WorldObject } from "./objects.ts";
-import { solid, type World } from "./world.ts";
-
-/**
- * Light (physics phase 4, fields). Lamps, tame flames, wild fire and glowing Materials light the
- * cells around them: each source floods outward through open cells, so walls stop it and it bends
- * round corners, fading with the length of the way it took. Sources combine by the brightest in
- * each color. The field is kept in 16³ chunks, recomputed only where a source or a block near one
- * changed; the sim reads it for Rules and `look`, and the page uploads the same chunks to the GPU.
- */
+import { type Quat, wornPos, yawQuat } from "./physics_math.ts";
+import { poseBoxes } from "./physics_shapes.ts";
+import { NEIGHBOR6_OFFSETS, solid, type World } from "./world.ts";
 
 export const LIGHT_CHUNK = 16;
-/** How far each kind of source reaches, in blocks. */
 export const LAMP_REACH = 8;
 export const FLAME_REACH = 7;
 export const FIRE_REACH = 6;
-/** A glowing Material reaches this much per unit of `glows`, plus two. */
-const GLOW_REACH = 5;
-/** Tame and wild fire light: warm orange, linear rgb. */
 export const FIRE_COLOR: [number, number, number] = [1, 0.42, 0.12];
-/** How a source's light fades over the way it travelled: (1 - d / reach) ^ FALLOFF. */
-const FALLOFF = 1.6;
+
+const GLOW_REACH_PER_UNIT = 5;
+const DISTANCE_FALLOFF_EXPONENT = 1.6;
+const CHUNK_SHIFT = 4;
+const CHUNK_MASK = LIGHT_CHUNK - 1;
+const CHUNK_CELLS = LIGHT_CHUNK * LIGHT_CHUNK * LIGHT_CHUNK;
+const POSITION_EPSILON = 0.02;
 
 export interface LightSource {
-  /** Stable identity, so a moved or switched source is told apart from a new one. */
   key: string;
   x: number;
   y: number;
   z: number;
-  /** Linear rgb times brightness, 0-1. */
   r: number;
   g: number;
   b: number;
   reach: number;
-  /** 1 for fire (it flickers), 0 for steady light. */
   flicker: number;
 }
 
-const C = LIGHT_CHUNK, C3 = C * C * C;
+const STEP_DELTAS: [number, number, number][] = [];
+const STEP_COSTS: number[] = [];
+const STEP_VIAS: [number, number, number][][] = [];
+const COST_BY_MANHATTAN = [0, 10, 14, 17];
 
-/** The 26 neighbour steps: offsets, lengths (tenths of a block), and the cells each passes. */
-const STEP_D: [number, number, number][] = [];
-const STEP_COST: number[] = [];
-const STEP_VIA: [number, number, number][][] = [];
 for (let dz = -1; dz <= 1; dz++) {
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
-      const n = Math.abs(dx) + Math.abs(dy) + Math.abs(dz);
-      if (!n) continue;
-      // A diagonal step needs the cells it squeezes past open, so light can't leak through cracks.
-      const via: [number, number, number][] = [];
-      for (let m = 1; m < 7; m++) {
-        const v: [number, number, number] = [m & 1 ? dx : 0, m & 2 ? dy : 0, m & 4 ? dz : 0];
-        const k = Math.abs(v[0]) + Math.abs(v[1]) + Math.abs(v[2]);
-        if (k && k < n && !via.some((u) => u[0] === v[0] && u[1] === v[1] && u[2] === v[2])) {
-          via.push(v);
+      const manhattan = Math.abs(dx) + Math.abs(dy) + Math.abs(dz);
+      if (!manhattan) continue;
+      const vias: [number, number, number][] = [];
+      for (let mask = 1; mask < 7; mask++) {
+        const vx = mask & 1 ? dx : 0;
+        const vy = mask & 2 ? dy : 0;
+        const vz = mask & 4 ? dz : 0;
+        const k = Math.abs(vx) + Math.abs(vy) + Math.abs(vz);
+        if (k && k < manhattan && !vias.some((u) => u[0] === vx && u[1] === vy && u[2] === vz)) {
+          vias.push([vx, vy, vz]);
         }
       }
-      STEP_D.push([dx, dy, dz]);
-      STEP_COST.push([0, 10, 14, 17][n]);
-      STEP_VIA.push(via);
+      STEP_DELTAS.push([dx, dy, dz]);
+      STEP_COSTS.push(COST_BY_MANHATTAN[manhattan]);
+      STEP_VIAS.push(vias);
     }
   }
 }
 
-/** The steps as index offsets in a box `P` cells wide: [offset, cost, via count, ...via]. */
 interface StepTable {
   offset: Int32Array;
   cost: Int32Array;
   viaStart: Int32Array;
   via: Int32Array;
 }
+
 const stepTables = new Map<number, StepTable>();
-function stepTable(P: number): StepTable {
-  let t = stepTables.get(P);
-  if (t) return t;
-  const at = ([x, y, z]: [number, number, number]) => (z * P + y) * P + x;
-  const via: number[] = [], viaStart = new Int32Array(27);
-  STEP_VIA.forEach((vs, i) => {
-    viaStart[i] = via.length;
-    for (const v of vs) via.push(at(v));
-  });
-  viaStart[26] = via.length;
-  t = {
-    offset: Int32Array.from(STEP_D.map(at)),
-    cost: Int32Array.from(STEP_COST),
+
+function stepTable(pitch: number): StepTable {
+  let table = stepTables.get(pitch);
+  if (table) return table;
+  const at = ([x, y, z]: [number, number, number]) => (z * pitch + y) * pitch + x;
+  const viaList: number[] = [];
+  const viaStart = new Int32Array(27);
+  for (let i = 0; i < STEP_VIAS.length; i++) {
+    viaStart[i] = viaList.length;
+    for (const v of STEP_VIAS[i]) viaList.push(at(v));
+  }
+  viaStart[26] = viaList.length;
+  table = {
+    offset: Int32Array.from(STEP_DELTAS.map(at)),
+    cost: Int32Array.from(STEP_COSTS),
     viaStart,
-    via: Int32Array.from(via),
+    via: Int32Array.from(viaList),
   };
-  stepTables.set(P, t);
-  return t;
+  stepTables.set(pitch, table);
+  return table;
+}
+
+function encodeLightByte(intensity: number): number {
+  return Math.round(Math.sqrt(Math.min(1, intensity)) * 255);
+}
+
+function hasNonZeroByte(data: Uint8Array): boolean {
+  for (let i = 0; i < data.length; i++) {
+    if (data[i]) return true;
+  }
+  return false;
 }
 
 export class LightField {
-  /** Chunk index → rgb + fire share per cell (x fastest, then y, then z), as GPU bytes. */
   readonly chunks = new Map<number, Uint8Array<ArrayBuffer>>();
-  /** Chunks recomputed since the page last uploaded them. */
   readonly changed = new Set<number>();
-  /** Bumps whenever the field changed. */
   version = 0;
   readonly cx: number;
   readonly cy: number;
   readonly cz: number;
-  private sources = new Map<string, LightSource>();
+  private readonly sources = new Map<string, LightSource>();
   private dirty = new Set<number>();
-  // Flood scratch, reused.
+  private readonly seenScratch = new Set<string>();
   private dist = new Uint16Array(0);
   private stamp = new Uint32Array(0);
   private open = new Uint8Array(0);
-  private gen = 0;
-  private buckets: number[][] = [];
+  private generation = 0;
+  private readonly buckets: number[][] = [];
 
   constructor(readonly world: World) {
-    this.cx = Math.ceil(world.sizeX / C);
-    this.cy = Math.ceil(world.sizeY / C);
-    this.cz = Math.ceil(world.sizeZ / C);
+    this.cx = Math.ceil(world.sizeX / LIGHT_CHUNK);
+    this.cy = Math.ceil(world.sizeY / LIGHT_CHUNK);
+    this.cz = Math.ceil(world.sizeZ / LIGHT_CHUNK);
   }
 
-  /** Whether any source lights the world (the shaders skip the field when none does). */
   get lit(): boolean {
     return this.sources.size > 0;
   }
 
-  /** A block changed at (x, y, z): the light of every source that reaches it is redone. */
   blockChanged(x: number, y: number, z: number) {
-    for (const s of this.sources.values()) {
-      const r = s.reach + 1;
+    for (const source of this.sources.values()) {
+      const reach = source.reach + 1;
       if (
-        Math.abs(s.x - x - 0.5) <= r && Math.abs(s.y - y - 0.5) <= r && Math.abs(s.z - z - 0.5) <= r
+        Math.abs(source.x - x - 0.5) <= reach &&
+        Math.abs(source.y - y - 0.5) <= reach &&
+        Math.abs(source.z - z - 0.5) <= reach
       ) {
-        this.markSource(s);
+        this.markSource(source);
       }
     }
   }
 
-  /** Recompute where sources appeared, moved, changed or went out. True if anything changed. */
   update(sources: LightSource[]): boolean {
-    const seen = new Set<string>();
-    for (const s of sources) {
-      seen.add(s.key);
-      const old = this.sources.get(s.key);
+    const seen = this.seenScratch;
+    seen.clear();
+    for (let i = 0; i < sources.length; i++) {
+      const source = sources[i];
+      seen.add(source.key);
+      const prev = this.sources.get(source.key);
       if (
-        old && Math.abs(old.x - s.x) < 0.02 && Math.abs(old.y - s.y) < 0.02 &&
-        Math.abs(old.z - s.z) < 0.02 && old.r === s.r && old.g === s.g && old.b === s.b &&
-        old.reach === s.reach && old.flicker === s.flicker
-      ) continue;
-      if (old) this.markSource(old);
-      this.markSource(s);
-      this.sources.set(s.key, s);
+        prev &&
+        Math.abs(prev.x - source.x) < POSITION_EPSILON &&
+        Math.abs(prev.y - source.y) < POSITION_EPSILON &&
+        Math.abs(prev.z - source.z) < POSITION_EPSILON &&
+        prev.r === source.r &&
+        prev.g === source.g &&
+        prev.b === source.b &&
+        prev.reach === source.reach &&
+        prev.flicker === source.flicker
+      ) {
+        continue;
+      }
+      if (prev) this.markSource(prev);
+      this.markSource(source);
+      this.sources.set(source.key, source);
     }
-    for (const [key, s] of this.sources) {
-      if (!seen.has(key)) this.markSource(s), this.sources.delete(key);
+    for (const [key, source] of this.sources) {
+      if (!seen.has(key)) {
+        this.markSource(source);
+        this.sources.delete(key);
+      }
     }
     if (!this.dirty.size) return false;
     const dirty = this.dirty;
     this.dirty = new Set();
-    for (const c of dirty) this.chunks.get(c)?.fill(0);
-    for (const s of this.sources.values()) {
-      if (this.touches(s, dirty)) this.flood(s, dirty);
+    for (const chunkId of dirty) this.chunks.get(chunkId)?.fill(0);
+    for (const source of this.sources.values()) {
+      if (this.touches(source, dirty)) this.flood(source, dirty);
     }
-    for (const c of dirty) {
-      const data = this.chunks.get(c);
-      if (data && !data.some((v) => v)) this.chunks.delete(c);
-      this.changed.add(c);
+    for (const chunkId of dirty) {
+      const data = this.chunks.get(chunkId);
+      if (data && !hasNonZeroByte(data)) this.chunks.delete(chunkId);
+      this.changed.add(chunkId);
     }
     this.version++;
     return true;
   }
 
-  /** Light at cell (x, y, z), 0-1: the brightest color channel. */
   at(x: number, y: number, z: number): number {
-    x = Math.floor(x), y = Math.floor(y), z = Math.floor(z);
-    const w = this.world;
-    if (x < 0 || y < 0 || z < 0 || x >= w.sizeX || y >= w.sizeY || z >= w.sizeZ) return 0;
-    const data = this.chunks.get(this.chunkOf(x, y, z));
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const iz = Math.floor(z);
+    if (!this.world.inBounds(ix, iy, iz)) return 0;
+    const data = this.chunks.get(this.chunkOf(ix, iy, iz));
     if (!data) return 0;
-    const i = this.cellOf(x, y, z) * 4;
-    const m = Math.max(data[i], data[i + 1], data[i + 2]) / 255;
-    return m * m;
+    const offset = this.cellOf(ix, iy, iz) * 4;
+    const peak = Math.max(data[offset], data[offset + 1], data[offset + 2]) / 255;
+    return peak * peak;
   }
 
-  /** Chunk index from cell coordinates. */
   chunkOf(x: number, y: number, z: number): number {
-    return (Math.floor(z / C) * this.cy + Math.floor(y / C)) * this.cx + Math.floor(x / C);
+    return ((z >> CHUNK_SHIFT) * this.cy + (y >> CHUNK_SHIFT)) * this.cx + (x >> CHUNK_SHIFT);
   }
 
-  /** Where chunk `c` starts, in cells. */
-  chunkOrigin(c: number): [number, number, number] {
+  chunkOrigin(chunkId: number): [number, number, number] {
     return [
-      (c % this.cx) * C,
-      (Math.floor(c / this.cx) % this.cy) * C,
-      Math.floor(c / (this.cx * this.cy)) * C,
+      (chunkId % this.cx) * LIGHT_CHUNK,
+      (Math.floor(chunkId / this.cx) % this.cy) * LIGHT_CHUNK,
+      Math.floor(chunkId / (this.cx * this.cy)) * LIGHT_CHUNK,
     ];
   }
 
   private cellOf(x: number, y: number, z: number): number {
-    return ((z % C) * C + (y % C)) * C + (x % C);
+    return (((z & CHUNK_MASK) << CHUNK_SHIFT) + (y & CHUNK_MASK)) * LIGHT_CHUNK + (x & CHUNK_MASK);
   }
 
-  private box(s: LightSource): [number, number, number, number, number, number] {
-    const r = Math.ceil(s.reach);
-    const x = Math.floor(s.x), y = Math.floor(s.y), z = Math.floor(s.z);
-    return [x - r, y - r, z - r, x + r, y + r, z + r];
-  }
-
-  private markSource(s: LightSource) {
-    const [x0, y0, z0, x1, y1, z1] = this.box(s), w = this.world;
-    const cx0 = Math.max(0, Math.floor(x0 / C)), cx1 = Math.min(this.cx - 1, Math.floor(x1 / C));
-    const cy0 = Math.max(0, Math.floor(y0 / C)), cy1 = Math.min(this.cy - 1, Math.floor(y1 / C));
-    const cz0 = Math.max(0, Math.floor(z0 / C)), cz1 = Math.min(this.cz - 1, Math.floor(z1 / C));
-    if (x1 < 0 || z1 < 0 || x0 >= w.sizeX || z0 >= w.sizeZ) return;
+  private markSource(source: LightSource) {
+    const reach = Math.ceil(source.reach);
+    const sx = Math.floor(source.x);
+    const sy = Math.floor(source.y);
+    const sz = Math.floor(source.z);
+    const x0 = sx - reach;
+    const x1 = sx + reach;
+    const z0 = sz - reach;
+    const z1 = sz + reach;
+    const world = this.world;
+    if (x1 < 0 || z1 < 0 || x0 >= world.sizeX || z0 >= world.sizeZ) return;
+    const cx0 = Math.max(0, x0 >> CHUNK_SHIFT);
+    const cx1 = Math.min(this.cx - 1, x1 >> CHUNK_SHIFT);
+    const cy0 = Math.max(0, (sy - reach) >> CHUNK_SHIFT);
+    const cy1 = Math.min(this.cy - 1, (sy + reach) >> CHUNK_SHIFT);
+    const cz0 = Math.max(0, z0 >> CHUNK_SHIFT);
+    const cz1 = Math.min(this.cz - 1, z1 >> CHUNK_SHIFT);
     for (let cz = cz0; cz <= cz1; cz++) {
       for (let cy = cy0; cy <= cy1; cy++) {
-        for (let cx = cx0; cx <= cx1; cx++) this.dirty.add((cz * this.cy + cy) * this.cx + cx);
+        const base = (cz * this.cy + cy) * this.cx;
+        for (let cx = cx0; cx <= cx1; cx++) this.dirty.add(base + cx);
       }
     }
   }
 
-  private touches(s: LightSource, dirty: Set<number>): boolean {
-    const [x0, y0, z0, x1, y1, z1] = this.box(s);
-    for (const c of dirty) {
-      const [ox, oy, oz] = this.chunkOrigin(c);
-      if (x1 >= ox && x0 < ox + C && y1 >= oy && y0 < oy + C && z1 >= oz && z0 < oz + C) {
+  private touches(source: LightSource, dirty: Set<number>): boolean {
+    const reach = Math.ceil(source.reach);
+    const sx = Math.floor(source.x);
+    const sy = Math.floor(source.y);
+    const sz = Math.floor(source.z);
+    const x0 = sx - reach;
+    const x1 = sx + reach;
+    const y0 = sy - reach;
+    const y1 = sy + reach;
+    const z0 = sz - reach;
+    const z1 = sz + reach;
+    for (const chunkId of dirty) {
+      const ox = (chunkId % this.cx) * LIGHT_CHUNK;
+      const oy = (Math.floor(chunkId / this.cx) % this.cy) * LIGHT_CHUNK;
+      const oz = Math.floor(chunkId / (this.cx * this.cy)) * LIGHT_CHUNK;
+      if (
+        x1 >= ox && x0 < ox + LIGHT_CHUNK &&
+        y1 >= oy && y0 < oy + LIGHT_CHUNK &&
+        z1 >= oz && z0 < oz + LIGHT_CHUNK
+      ) {
         return true;
       }
     }
     return false;
   }
 
-  /**
-   * Spread one source's light through open cells (Dijkstra in tenths), into the dirty chunks. The
-   * box around it has a closed border a cell wide, beyond its reach, so steps need no bounds checks.
-   */
-  private flood(s: LightSource, dirty: Set<number>) {
-    const w = this.world, R = Math.ceil(s.reach), P = 2 * R + 3, P2 = P * P, n = P2 * P;
-    if (this.dist.length < n) {
-      this.dist = new Uint16Array(n);
-      this.stamp = new Uint32Array(n);
-      this.open = new Uint8Array(n);
-      this.gen = 0;
+  private flood(source: LightSource, dirty: Set<number>) {
+    const world = this.world;
+    const { sizeX, sizeY, sizeZ, blocks } = world;
+    const plane = sizeX * sizeZ;
+    const reach = Math.ceil(source.reach);
+    const pitch = 2 * reach + 3;
+    const pitch2 = pitch * pitch;
+    const total = pitch2 * pitch;
+    if (this.dist.length < total) {
+      this.dist = new Uint16Array(total);
+      this.stamp = new Uint32Array(total);
+      this.open = new Uint8Array(total);
+      this.generation = 0;
     }
-    const gen = ++this.gen, dist = this.dist, stamp = this.stamp, open = this.open;
-    const sx = Math.floor(s.x), sy = Math.floor(s.y), sz = Math.floor(s.z);
-    const ox = sx - R - 1, oy = sy - R - 1, oz = sz - R - 1;
-    // Which cells of the box light passes through (outside the world and the border: none).
-    for (let lz = 0; lz < P; lz++) {
-      for (let ly = 0; ly < P; ly++) {
-        for (let lx = 0, i = (lz * P + ly) * P; lx < P; lx++, i++) {
-          const x = ox + lx, y = oy + ly, z = oz + lz;
-          const edge = lx === 0 || ly === 0 || lz === 0 || lx === P - 1 || ly === P - 1 ||
-            lz === P - 1;
-          open[i] = !edge && w.inBounds(x, y, z) && !solid(w.blocks[w.index(x, y, z)]) ? 1 : 0;
+    const gen = ++this.generation;
+    const dist = this.dist;
+    const stamp = this.stamp;
+    const open = this.open;
+    open.fill(0, 0, total);
+
+    const sx = Math.floor(source.x);
+    const sy = Math.floor(source.y);
+    const sz = Math.floor(source.z);
+    const ox = sx - reach - 1;
+    const oy = sy - reach - 1;
+    const oz = sz - reach - 1;
+
+    const lx0 = Math.max(1, -ox);
+    const lx1 = Math.min(pitch - 2, sizeX - 1 - ox);
+    const ly0 = Math.max(1, -oy);
+    const ly1 = Math.min(pitch - 2, sizeY - 1 - oy);
+    const lz0 = Math.max(1, -oz);
+    const lz1 = Math.min(pitch - 2, sizeZ - 1 - oz);
+    for (let lz = lz0; lz <= lz1; lz++) {
+      const zRow = (oz + lz) * sizeX + ox;
+      const localZ = lz * pitch2;
+      for (let ly = ly0; ly <= ly1; ly++) {
+        const worldBase = (oy + ly) * plane + zRow;
+        const localBase = localZ + ly * pitch;
+        for (let lx = lx0; lx <= lx1; lx++) {
+          if (!solid(blocks[worldBase + lx])) open[localBase + lx] = 1;
         }
       }
     }
-    // The source's own block lets its light out.
-    const start = ((R + 1) * P + R + 1) * P + R + 1;
+
+    const start = ((reach + 1) * pitch + reach + 1) * pitch + reach + 1;
     open[start] = 1;
-    const max = Math.floor(s.reach * 10);
+    const maxDist = Math.floor(source.reach * 10);
     const buckets = this.buckets;
-    for (let i = 0; i <= max; i++) (buckets[i] ??= []).length = 0;
-    stamp[start] = gen, dist[start] = 0;
+    for (let i = 0; i <= maxDist; i++) {
+      let b = buckets[i];
+      if (!b) buckets[i] = b = [];
+      b.length = 0;
+    }
+    stamp[start] = gen;
+    dist[start] = 0;
     buckets[0].push(start);
-    const { offset, cost, viaStart, via } = stepTable(P);
-    let lastChunk = -1, data: Uint8Array<ArrayBuffer> | null = null;
-    for (let d = 0; d <= max; d++) {
+
+    const { offset, cost, viaStart, via } = stepTable(pitch);
+    const invReach = 1 / (source.reach * 10);
+    let lastChunk = -1;
+    let chunkData: Uint8Array<ArrayBuffer> | null = null;
+
+    for (let d = 0; d <= maxDist; d++) {
       const bucket = buckets[d];
-      const f = Math.pow(Math.max(0, 1 - d / 10 / s.reach), FALLOFF);
-      const r = s.r * f, g = s.g * f, b = s.b * f, a = s.flicker * f;
-      for (let q = 0; q < bucket.length; q++) {
+      const bucketLen = bucket.length;
+      if (!bucketLen) continue;
+      const falloff = Math.pow(Math.max(0, 1 - d * invReach), DISTANCE_FALLOFF_EXPONENT);
+      const rb = encodeLightByte(source.r * falloff);
+      const gb = encodeLightByte(source.g * falloff);
+      const bb = encodeLightByte(source.b * falloff);
+      const ab = encodeLightByte(source.flicker * falloff);
+
+      for (let q = 0; q < bucketLen; q++) {
         const cell = bucket[q];
         if (dist[cell] !== d) continue;
-        const lx = cell % P, ly = Math.floor(cell / P) % P, lz = Math.floor(cell / P2);
-        const x = ox + lx, y = oy + ly, z = oz + lz;
-        if (!w.inBounds(x, y, z)) continue;
-        // Light this cell, if it's in a chunk being redone.
-        const c = this.chunkOf(x, y, z);
-        if (c !== lastChunk) {
-          data = dirty.has(c) ? this.chunks.get(c) ?? null : null;
-          if (!data && dirty.has(c)) this.chunks.set(c, data = new Uint8Array(C3 * 4));
-          lastChunk = c;
+        const lz = Math.floor(cell / pitch2);
+        const rem = cell - lz * pitch2;
+        const ly = Math.floor(rem / pitch);
+        const lx = rem - ly * pitch;
+        const x = ox + lx;
+        const y = oy + ly;
+        const z = oz + lz;
+        if (x < 0 || y < 0 || z < 0 || x >= sizeX || y >= sizeY || z >= sizeZ) continue;
+
+        const chunkId = this.chunkOf(x, y, z);
+        if (chunkId !== lastChunk) {
+          if (dirty.has(chunkId)) {
+            chunkData = this.chunks.get(chunkId) ?? null;
+            if (!chunkData) {
+              chunkData = new Uint8Array(CHUNK_CELLS * 4);
+              this.chunks.set(chunkId, chunkData);
+            }
+          } else {
+            chunkData = null;
+          }
+          lastChunk = chunkId;
         }
-        if (data) {
-          const i = this.cellOf(x, y, z) * 4;
-          put(data, i, r), put(data, i + 1, g), put(data, i + 2, b), put(data, i + 3, a);
+        if (chunkData) {
+          const idx = this.cellOf(x, y, z) * 4;
+          if (rb > chunkData[idx]) chunkData[idx] = rb;
+          if (gb > chunkData[idx + 1]) chunkData[idx + 1] = gb;
+          if (bb > chunkData[idx + 2]) chunkData[idx + 2] = bb;
+          if (ab > chunkData[idx + 3]) chunkData[idx + 3] = ab;
         }
-        // Walls stop the light (they're lit on their faces, but nothing passes).
+
         if (!open[cell]) continue;
         for (let k = 0; k < 26; k++) {
-          const nd = d + cost[k];
-          if (nd > max) continue;
+          const nextDist = d + cost[k];
+          if (nextDist > maxDist) continue;
           const next = cell + offset[k];
-          if (stamp[next] === gen && dist[next] <= nd) continue;
+          if (stamp[next] === gen && dist[next] <= nextDist) continue;
           let squeezed = false;
-          for (let v = viaStart[k]; v < viaStart[k + 1]; v++) {
+          for (let v = viaStart[k], vEnd = viaStart[k + 1]; v < vEnd; v++) {
             if (!open[cell + via[v]]) {
               squeezed = true;
               break;
             }
           }
           if (squeezed) continue;
-          stamp[next] = gen, dist[next] = nd;
-          buckets[nd].push(next);
+          stamp[next] = gen;
+          dist[next] = nextDist;
+          buckets[nextDist].push(next);
         }
       }
     }
   }
 }
 
-/** Keep the brighter of a cell's light and `v` (0-1, stored as its square root). */
-function put(data: Uint8Array, i: number, v: number) {
-  const byte = Math.round(Math.sqrt(Math.min(1, v)) * 255);
-  if (byte > data[i]) data[i] = byte;
+const srgbToLinear = (channel: number) => Math.pow(channel / 255, 2.2);
+
+function hexToLinear(hex: string): [number, number, number] {
+  const value = parseInt(hex.slice(1), 16);
+  return [
+    srgbToLinear(value >> 16),
+    srgbToLinear((value >> 8) & 255),
+    srgbToLinear(value & 255),
+  ];
 }
 
-// ---------------------------------------------------------------- sources
-
-const srgbToLinear = (c: number) => Math.pow(c / 255, 2.2);
-function linear(hex: string): [number, number, number] {
-  const c = parseInt(hex.slice(1), 16);
-  return [srgbToLinear(c >> 16), srgbToLinear((c >> 8) & 255), srgbToLinear(c & 255)];
-}
-
-/** What casts light: Objects (by pose), villagers' bodies, glowing blocks and wild fires. */
 export interface LightInputs {
-  catalog: Catalog;
+  catalog: CatalogLookup;
   objects: readonly WorldObject[];
-  /** Where an Object's piece is now: its origin and turn. */
   pose?: (o: WorldObject, piece: number) => { pos: [number, number, number]; rot: Quat } | null;
-  /** Villagers: the body Design they wear can hold lamp, flame or glowing parts. */
   agents?: readonly {
     id: number;
     x: number;
@@ -342,161 +422,201 @@ export interface LightInputs {
   }[];
   world: World;
   blocks: BlockRegistry;
-  /** Block indices of glowing blocks. */
   glowing: Iterable<number>;
-  /** Burning things: their box center and top. */
   fires: Iterable<{ key: string; x: number; y: number; z: number }>;
 }
 
-/** Whether a device part shines now: lamps and flames are lit unless switched off. */
 export function deviceLit(o: WorldObject, part: number): boolean {
   return o.devices?.[part]?.on !== false;
 }
 
-/** Every light source in the world. */
-export function lightSources(inp: LightInputs): LightSource[] {
+export function lightSources(input: LightInputs): LightSource[] {
   const out: LightSource[] = [];
-  const mat = (name: string) => inp.catalog.byName(name)?.content as MaterialContent | undefined;
-  const emits = (d: DesignContent) =>
-    d.parts.some((p) =>
-      deviceKind(p.part) === "lamp" || deviceKind(p.part) === "flame" ||
-      mat(p.material)?.glows
-    );
-  const emit = (key: string, d: DesignContent, boxes: number[][], lit: (i: number) => boolean) => {
-    d.parts.forEach((p, i) => {
-      const kind = deviceKind(p.part), m = mat(p.material);
-      const glows = m?.glows ?? 0;
-      if (kind !== "lamp" && kind !== "flame" && !glows) return;
-      if ((kind === "lamp" || kind === "flame") && !lit(i)) return;
-      const b = boxes[i];
-      const x = (b[0] + b[1]) / 2, y = (b[2] + b[3]) / 2, z = (b[4] + b[5]) / 2;
-      const id = `${key}:${i}`;
+  const materialOf = (name: string) =>
+    input.catalog.byName(name)?.content as MaterialContent | undefined;
+  const designEmitsLight = (design: DesignContent) =>
+    design.parts.some((part) => {
+      const kind = deviceKind(part.part);
+      return kind === "lamp" || kind === "flame" || (materialOf(part.material)?.glows ?? 0) > 0;
+    });
+
+  const emitDesignLights = (
+    prefix: string,
+    design: DesignContent,
+    boxes: number[][],
+    isLit: (partIndex: number) => boolean,
+  ) => {
+    for (let i = 0; i < design.parts.length; i++) {
+      const part = design.parts[i];
+      const kind = deviceKind(part.part);
+      const material = materialOf(part.material);
+      const glows = material?.glows ?? 0;
+      if (kind !== "lamp" && kind !== "flame" && !glows) continue;
+      if ((kind === "lamp" || kind === "flame") && !isLit(i)) continue;
+      const box = boxes[i];
+      const x = (box[0] + box[1]) * 0.5;
+      const y = (box[2] + box[3]) * 0.5;
+      const z = (box[4] + box[5]) * 0.5;
+      const key = `${prefix}:${i}`;
       if (kind === "flame") {
-        const [r, g, bl] = FIRE_COLOR;
-        out.push({ key: id, x, y: b[3] - 0.1, z, r, g, b: bl, reach: FLAME_REACH, flicker: 1 });
+        const [r, g, b] = FIRE_COLOR;
+        out.push({ key, x, y: box[3] - 0.1, z, r, g, b, reach: FLAME_REACH, flicker: 1 });
       } else if (kind === "lamp") {
-        const [r, g, bl] = linear(m?.color ?? "#ffffff");
-        out.push({ key: id, x, y, z, r, g, b: bl, reach: LAMP_REACH, flicker: 0 });
+        const [r, g, b] = hexToLinear(material?.color ?? "#ffffff");
+        out.push({ key, x, y, z, r, g, b, reach: LAMP_REACH, flicker: 0 });
       } else {
-        const [r, g, bl] = linear(m!.color);
+        const [r, g, b] = hexToLinear(material!.color);
         out.push({
-          key: id,
+          key,
           x,
           y,
           z,
           r: r * glows,
           g: g * glows,
-          b: bl * glows,
-          reach: 2 + GLOW_REACH * glows,
+          b: b * glows,
+          reach: 2 + GLOW_REACH_PER_UNIT * glows,
           flicker: 0,
         });
       }
-    });
-  };
-  for (const o of inp.objects) {
-    const e = inp.catalog.get(o.design);
-    if (e?.kind !== "design") continue;
-    const d = e.content as DesignContent;
-    if (!emits(d)) continue;
-    emit(`o${o.id}`, d, objectBoxes(inp, o, d), (i) => deviceLit(o, i));
-  }
-  // A body Design's lit parts shine too (they can't be switched: a villager's lamp always burns).
-  for (const a of inp.agents ?? []) {
-    // The body shown: the Design they chose while it lives and is a body, else the farmer.
-    const chosen = a.body === null ? undefined : inp.catalog.get(a.body);
-    let design = chosen && inp.catalog.current(chosen);
-    if (
-      design?.kind !== "design" ||
-      !(design.content as DesignContent).parts.some((p) => p.role === "body")
-    ) {
-      const farmer = inp.catalog.byName("farmer");
-      design = farmer && inp.catalog.current(farmer);
     }
-    if (design?.kind !== "design") continue;
-    const d = design.content as DesignContent;
-    if (!emits(d)) continue;
-    emit(`a${a.id}`, d, poseBoxes(d, wornPos(a.x, a.y, a.z, a.yaw), yawQuat(a.yaw)), () => true);
+  };
+
+  for (const obj of input.objects) {
+    const entry = input.catalog.get(obj.design);
+    if (entry?.kind !== "design") continue;
+    const design = entry.content as DesignContent;
+    if (!designEmitsLight(design)) continue;
+    emitDesignLights(
+      `o${obj.id}`,
+      design,
+      objectBoxes(input, obj, design),
+      (i) => deviceLit(obj, i),
+    );
   }
-  // Glowing blocks light in groups of 2 × 2 × 2 cells (a glowing wall isn't a hundred lamps):
-  // from the middle of a group's blocks that aren't buried, at the brightest of them.
-  const w = inp.world;
+
+  for (const agent of input.agents ?? []) {
+    const chosen = agent.body === null ? undefined : input.catalog.get(agent.body);
+    let designEntry = chosen && input.catalog.current(chosen);
+    if (
+      designEntry?.kind !== "design" ||
+      !(designEntry.content as DesignContent).parts.some((p) => p.role === "body")
+    ) {
+      const farmer = input.catalog.byName("farmer");
+      designEntry = farmer && input.catalog.current(farmer);
+    }
+    if (designEntry?.kind !== "design") continue;
+    const design = designEntry.content as DesignContent;
+    if (!designEmitsLight(design)) continue;
+    emitDesignLights(
+      `a${agent.id}`,
+      design,
+      poseBoxes(design, wornPos(agent.x, agent.y, agent.z, agent.yaw), yawQuat(agent.yaw)),
+      () => true,
+    );
+  }
+
+  const world = input.world;
   const groups = new Map<
     number,
     { n: number; x: number; y: number; z: number; r: number; g: number; b: number; glows: number }
   >();
-  for (const index of inp.glowing) {
-    const x = index % w.sizeX, z = Math.floor(index / w.sizeX) % w.sizeZ;
-    const y = Math.floor(index / (w.sizeX * w.sizeZ));
-    const def = inp.blocks.get(w.blocks[index]);
+  const halfX = world.sizeX >> 1;
+  const halfY = world.sizeY >> 1;
+  const plane = world.sizeX * world.sizeZ;
+
+  for (const index of input.glowing) {
+    const x = index % world.sizeX;
+    const z = Math.floor(index / world.sizeX) % world.sizeZ;
+    const y = Math.floor(index / plane);
+    const def = input.blocks.get(world.blocks[index]);
     if (!def?.glows) continue;
-    const buried = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].every(
-      ([dx, dy, dz]) => solid(w.get(x + dx, y + dy, z + dz)),
-    );
+    let buried = true;
+    for (let k = 0; k < NEIGHBOR6_OFFSETS.length; k++) {
+      const [dx, dy, dz] = NEIGHBOR6_OFFSETS[k];
+      if (!solid(world.get(x + dx, y + dy, z + dz))) {
+        buried = false;
+        break;
+      }
+    }
     if (buried) continue;
-    const key = ((z >> 1) * (w.sizeY >> 1) + (y >> 1)) * (w.sizeX >> 1) + (x >> 1);
-    let gr = groups.get(key);
-    if (!gr) groups.set(key, gr = { n: 0, x: 0, y: 0, z: 0, r: 0, g: 0, b: 0, glows: 0 });
-    const c = def.color, g = def.glows;
-    gr.n++, gr.x += x, gr.y += y, gr.z += z;
-    gr.r = Math.max(gr.r, srgbToLinear(c >> 16) * g);
-    gr.g = Math.max(gr.g, srgbToLinear((c >> 8) & 255) * g);
-    gr.b = Math.max(gr.b, srgbToLinear(c & 255) * g);
-    gr.glows = Math.max(gr.glows, g);
+    const groupKey = ((z >> 1) * halfY + (y >> 1)) * halfX + (x >> 1);
+    let group = groups.get(groupKey);
+    if (!group) {
+      group = { n: 0, x: 0, y: 0, z: 0, r: 0, g: 0, b: 0, glows: 0 };
+      groups.set(groupKey, group);
+    }
+    const color = def.color;
+    const glow = def.glows;
+    group.n++;
+    group.x += x;
+    group.y += y;
+    group.z += z;
+    group.r = Math.max(group.r, srgbToLinear(color >> 16) * glow);
+    group.g = Math.max(group.g, srgbToLinear((color >> 8) & 255) * glow);
+    group.b = Math.max(group.b, srgbToLinear(color & 255) * glow);
+    group.glows = Math.max(group.glows, glow);
   }
-  for (const [key, gr] of groups) {
+
+  for (const [groupKey, group] of groups) {
     out.push({
-      key: `b${key}`,
-      x: Math.round(gr.x / gr.n) + 0.5,
-      y: Math.round(gr.y / gr.n) + 0.5,
-      z: Math.round(gr.z / gr.n) + 0.5,
-      r: gr.r,
-      g: gr.g,
-      b: gr.b,
-      reach: 2 + GLOW_REACH * gr.glows,
+      key: `b${groupKey}`,
+      x: Math.round(group.x / group.n) + 0.5,
+      y: Math.round(group.y / group.n) + 0.5,
+      z: Math.round(group.z / group.n) + 0.5,
+      r: group.r,
+      g: group.g,
+      b: group.b,
+      reach: 2 + GLOW_REACH_PER_UNIT * group.glows,
       flicker: 0,
     });
   }
-  for (const f of inp.fires) {
+
+  for (const fire of input.fires) {
     const [r, g, b] = FIRE_COLOR;
-    out.push({ key: `f${f.key}`, x: f.x, y: f.y, z: f.z, r, g, b, reach: FIRE_REACH, flicker: 1 });
+    out.push({
+      key: `f${fire.key}`,
+      x: fire.x,
+      y: fire.y,
+      z: fire.z,
+      r,
+      g,
+      b,
+      reach: FIRE_REACH,
+      flicker: 1,
+    });
   }
   return out;
 }
 
-function objectBoxes(inp: LightInputs, o: WorldObject, d: DesignContent): number[][] {
-  if (!inp.pose) return poseBoxes(d, o.pos, o.rot, o.pieces);
-  const root = inp.pose(o, 0);
-  if (!root) return poseBoxes(d, o.pos, o.rot, o.pieces);
-  const pieces = o.pieces?.map((p, k) => {
-    const at = inp.pose!(o, k + 1);
-    return at ? { ...p, pos: at.pos, rot: at.rot } : p;
+function objectBoxes(input: LightInputs, o: WorldObject, design: DesignContent): number[][] {
+  if (!input.pose) return poseBoxes(design, o.pos, o.rot, o.pieces);
+  const root = input.pose(o, 0);
+  if (!root) return poseBoxes(design, o.pos, o.rot, o.pieces);
+  const pieces = o.pieces?.map((piece, k) => {
+    const at = input.pose!(o, k + 1);
+    return at ? { ...piece, pos: at.pos, rot: at.rot } : piece;
   });
-  return poseBoxes(d, root.pos, root.rot, pieces);
+  return poseBoxes(design, root.pos, root.rot, pieces);
 }
 
-/** Block indices of every glowing block in `world`. */
 export function glowingBlocks(world: World, blocks: BlockRegistry): Set<number> {
   const out = new Set<number>();
-  const glows = new Uint8Array(256);
-  let any = false;
-  for (let id = 0; id < 256; id++) if (blocks.get(id)?.glows) glows[id] = 1, any = true;
-  if (!any) return out;
-  const b = world.blocks;
-  for (let i = 0; i < b.length; i++) if (glows[b[i]]) out.add(i);
+  const glowingMask = new Uint8Array(256);
+  let hasGlowing = false;
+  for (let id = 0; id < 256; id++) {
+    if (blocks.get(id)?.glows) {
+      glowingMask[id] = 1;
+      hasGlowing = true;
+    }
+  }
+  if (!hasGlowing) return out;
+  const cells = world.blocks;
+  for (let i = 0; i < cells.length; i++) {
+    if (glowingMask[cells[i]]) out.add(i);
+  }
   return out;
 }
 
-// ---------------------------------------------------------------- daylight
-
-const smooth = (e0: number, e1: number, x: number) => {
-  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
-  return t * t * (3 - 2 * t);
-};
-
-/**
- * Daylight at a cell, 0-1: the sun's height (the renderer's arc), dimmed by clouds and by a roof
- * overhead. Moonlit nights give a little.
- */
 export function daylight(
   world: World,
   timeOfDay: number,
@@ -505,10 +625,12 @@ export function daylight(
   y: number,
   z: number,
 ): number {
-  const a = (timeOfDay - 0.25) * Math.PI * 2;
-  const v = [Math.cos(a) * 0.8, Math.sin(a), 0.45];
-  const elev = v[1] / Math.hypot(v[0], v[1], v[2]);
-  const sun = smooth(0, 0.25, elev) * (1 - 0.45 * clouds);
-  const open = world.heightAt(x, z) < Math.floor(y);
-  return Math.max(0.03, sun) * (open ? 1 : 0.3);
+  const angle = (timeOfDay - 0.25) * Math.PI * 2;
+  const sunX = Math.cos(angle) * 0.8;
+  const sunY = Math.sin(angle);
+  const sunZ = 0.45;
+  const elevation = sunY / Math.hypot(sunX, sunY, sunZ);
+  const sun = smoothstep(0, 0.25, elevation) * (1 - 0.45 * clouds);
+  const openSky = world.heightAt(x, z) < Math.floor(y);
+  return Math.max(0.03, sun) * (openSky ? 1 : 0.3);
 }
