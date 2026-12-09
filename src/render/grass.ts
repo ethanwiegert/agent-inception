@@ -1,28 +1,17 @@
 import { F, frameWgsl, lightingWgsl } from "./frame.ts";
-import { grassWeightWgsl, slopeDropWgsl, type SurfaceTexture } from "./surface.ts";
 import type { Layouts } from "./renderer.ts";
+import { grassWeightWgsl, slopeDropWgsl, type SurfaceTexture } from "./surface.ts";
+import { PCG_WGSL } from "./wgsl.ts";
 
-/** Blades the compact buffer can hold (32 bytes each). */
 export const MAX_BLADES = 900_000;
-/** Blades on lightweight (mobile/software) adapters — 18 MB less VRAM. */
 export const MAX_BLADES_LIGHT = 320_000;
-/** Wildflower blades held in a separate small buffer so opaque grass keeps hardware Early-Z. */
 const MAX_FLOWERS = 32_768;
 const WORKGROUP = 64;
 const DETAIL_RADIUS = 32;
 const CANOPY_BUDGET = 600_000;
 
-/**
- * GPU-generated grass in two steps:
- *  1. A compute pass walks a sparse world grid and a dense grid around the eye (hash-placed,
- *     `bladesPerBlock` per column), culls them against the surface texture, the organic
- *     grass edge and the frustum, and writes survivors to compact buffers (opaque grass blades
- *     and alpha-tested wildflowers separately) with their color, wind bend and shadowing worked out.
- *  2. Two indirect draws render the survivors: opaque 5-vertex strips (Early-Z enabled) for grass,
- *     and 8-vertex strips for the small fraction of nodding wildflowers.
- */
 const makeCommon = (maxBlades: number) =>
-  frameWgsl + lightingWgsl + slopeDropWgsl + grassWeightWgsl + /* wgsl */ `
+  frameWgsl + lightingWgsl + slopeDropWgsl + grassWeightWgsl + `
 const GRASS = 1u;
 const GRASS_SEGMENTS = 2u;
 const FLOWER_SEGMENTS = 3u;
@@ -31,16 +20,16 @@ const MAX_FLOWERS = ${MAX_FLOWERS}u;
 
 struct Blade {
   pos: vec3f,
-  heightWidth: u32,   // pack2x16float(height, width)
-  facingLight: u32,   // pack2x16unorm(facing / 2π, key light)
-  bend: u32,          // pack2x16float(bend x, bend z) at the tip
-  base: u32,          // pack4x8unorm(sqrt(root color)); alpha = how hard a gust presses the blade
-  tip: u32,           // pack4x8unorm(sqrt(tip color)); alpha = flower kind (0 = none)
+  heightWidth: u32,
+  facingLight: u32,
+  bend: u32,
+  base: u32,
+  tip: u32,
 };
 `;
 
 const makeCullShader = (maxBlades: number) =>
-  makeCommon(maxBlades) + /* wgsl */ `
+  makeCommon(maxBlades) + PCG_WGSL + `
 struct DrawArgs { vertexCount: u32, instanceCount: atomic<u32>, firstVertex: u32, firstInstance: u32 };
 
 @group(1) @binding(0) var surface: texture_2d<u32>;
@@ -49,11 +38,6 @@ struct DrawArgs { vertexCount: u32, instanceCount: atomic<u32>, firstVertex: u32
 @group(1) @binding(3) var<storage, read_write> flowers: array<Blade>;
 @group(1) @binding(4) var<storage, read_write> flowerArgs: DrawArgs;
 
-fn pcg(v: u32) -> u32 {
-  let s = v * 747796405u + 2891336453u;
-  let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
-  return (w >> 22u) ^ w;
-}
 fn rand(seed: ptr<function, u32>) -> f32 {
   *seed = pcg(*seed);
   return f32(*seed) / 4294967296.0;
@@ -79,7 +63,6 @@ fn rand(seed: ptr<function, u32>) -> f32 {
     k = ii % canopy;
     var col = vec2u(tile % grid.x, tile / grid.x) * stride;
     if (stride > 1u) {
-      // Larger worlds sample a stable column inside each tile, including partial edge tiles.
       let pick = pcg(ii);
       col += vec2u(pick, pcg(pick)) % min(vec2u(stride), extent - col);
     }
@@ -95,18 +78,14 @@ fn rand(seed: ptr<function, u32>) -> f32 {
   if (cx < 0 || cz < 0 || f32(cx) >= frame.grassCenter.z || f32(cz) >= frame.grassCenter.w) { return; }
 
   let s = textureLoad(surface, vec2i(cx, cz), 0);
-  // Grass grows on grass, and fringes onto neighbouring natural ground; never under water.
   let natural = s.g == GRASS || s.g == 2u || s.g == 6u || s.g == 7u || s.g == 8u;
   if (!natural || s.a > s.r + 1u || (s.g != GRASS && (s.b >> 4u) == 0u)) { return; }
 
-  // Reject off-screen columns before hashing every blade in them. The two-block margin keeps
-  // the blade jitter and its wind bend safely inside the old per-blade frustum test's coverage.
   let clip = frame.viewProj * vec4f(f32(cx) + 0.5, f32(s.r) + 1.0, f32(cz) + 0.5, 1.0);
   if (clip.w <= 0.0 || clip.z > clip.w || any(abs(clip.xy) > vec2f(clip.w * 1.1 + 2.0))) { return; }
 
   let cellSeed = (u32(cx) * 73856093u) ^ (u32(cz) * 19349663u);
   var seed = pcg(cellSeed ^ (k * 83492791u));
-  // Three or four leaves share a crown. The first few crowns also represent this tile far away.
   let crowns = (bladesPerBlock + 3u) / 4u;
   var tuft = pcg((cellSeed ^ ((k % crowns) * 2654435761u)) + 47u);
   let fx = 0.08 + 0.84 * rand(&tuft) + (rand(&seed) - 0.5) * 0.14;
@@ -114,16 +93,12 @@ fn rand(seed: ptr<function, u32>) -> f32 {
   let base = vec3f(f32(cx) + fx, f32(s.r) + 1.0 - slopeDrop(s.b & 15u, fx, fz), f32(cz) + fz);
   let d = distance(base, frame.cameraPos.xyz);
   let far = smoothstep(8.0, f32(radius) - 1.0, d);
-  // Beyond the mid-range, thin canopy blades smoothly down to 1-2 wider tufts per column so
-  // distant slopes stay velvety without rasterizing sub-pixel triangle soup.
   let veryFar = smoothstep(50.0, 130.0, d);
   let farCanopy = mix(f32(canopy), min(f32(canopy), 1.5), veryFar);
   let count = mix(f32(bladesPerBlock), farCanopy, far);
   let growth = clamp(count - f32(k), 0.0, 1.0);
   if (growth <= 0.0 || !isGrassy(s, base.xz)) { return; }
 
-  // Clumping at the 2-4 block scale: tufts grow taller and richer together, thin patches stay
-  // short and pale, and some blades never sprout in the bare spots.
   let clump = valueNoise(base.xz * 0.3);
   if (rand(&seed) > mix(0.55, 1.0, smoothstep(0.3, 0.5, clump))) { return; }
   let dry = smoothstep(0.55, 0.75, valueNoise(base.xz * 0.18 + 61.0));
@@ -132,11 +107,10 @@ fn rand(seed: ptr<function, u32>) -> f32 {
   let angle = rand(&seed);
   let lean = rand(&seed);
   let tone = rand(&seed);
-  // Flowers come in drifts, not a uniform chance.
   let flower = d < 95.0 &&
-    rand(&seed) < frame.grassTip.w * (1.0 - far * 0.8) * smoothstep(0.42, 0.62, valueNoise(base.xz * 0.11 + 40.0)) * 1.7;
+    rand(&seed) < frame.grassTip.w * (1.0 - far * 0.8) *
+      smoothstep(0.42, 0.62, valueNoise(base.xz * 0.11 + 40.0)) * 1.7;
   let flowerKind = rand(&seed);
-  // Drier patches grow taller blades with pale seed heads (tip kind 3).
   let seedHead = !flower && rand(&seed) < dry * 0.04;
   let tipKind = select(min(u32(flowerKind * 3.0), 2u), 3u, seedHead);
   let hasTip = flower || seedHead;
@@ -150,7 +124,6 @@ fn rand(seed: ptr<function, u32>) -> f32 {
   let sway = sin(time * 2.1 + dot(base.xz, frame.wind.xy) * 0.6 + lean * 6.0) * 0.25;
   var bend = facing * (0.24 + 0.56 * lean) * h + frame.wind.xy * frame.wind.z * (gust * 0.9 + sway * 0.4) * h;
 
-  // The field map: crowns pool shade, villagers press a parting through the blades.
   let field = fieldAt(base.xz);
   var press = 0.0;
   for (var i = 0; i < 32; i++) {
@@ -168,7 +141,6 @@ fn rand(seed: ptr<function, u32>) -> f32 {
   let occ = mix(1.0, field.x, 0.85);
   let shoreLush = smoothstep(0.64, 0.52, field.y);
   let lushTint = vec3f(0.82, 1.07, 0.9);
-  // Evaluate meadowColor's noise once and tint both root and tip from it.
   let mt = smoothstep(0.35, 0.85, valueNoise(base.xz * 0.045) * 0.7 + valueNoise(base.xz * 0.17) * 0.3);
   let meadowMult = mix(vec3f(0.82, 1.04, 0.9), vec3f(1.3, 1.12, 0.6), mt);
   var root = frame.grassBase.rgb * meadowMult;
@@ -179,12 +151,7 @@ fn rand(seed: ptr<function, u32>) -> f32 {
   let midPos = base + vec3f(0.0, h * 0.5, 0.0);
   var light = 0.0;
   if (frame.sunDir.w > 0.001) {
-    var sh = 1.0;
-    if (frame.qualityParams.x < 0.5) {
-      sh = shadowPoint(midPos);
-    } else {
-      sh = shadowFast(midPos);
-    }
+    let sh = select(shadowFast(midPos), shadowPoint(midPos), frame.qualityParams.x < 0.5);
     light = sh * cloudLight(midPos) * occ;
   }
 
@@ -194,7 +161,8 @@ fn rand(seed: ptr<function, u32>) -> f32 {
     pack2x16unorm(vec2f(angle, light)),
     pack2x16float(bend),
     pack4x8unorm(vec4f(sqrt(root), smoothstep(0.5, 0.9, gust) * min(frame.wind.z, 1.0))),
-    pack4x8unorm(vec4f(sqrt(tip), select(0.0, 0.25 + 0.75 * (f32(tipKind) + 0.5) / 4.0, hasTip))));
+    pack4x8unorm(vec4f(sqrt(tip), select(0.0, 0.25 + 0.75 * (f32(tipKind) + 0.5) / 4.0, hasTip))),
+  );
 
   if (flower) {
     let idx = atomicAdd(&flowerArgs.instanceCount, 1u);
@@ -207,7 +175,7 @@ fn rand(seed: ptr<function, u32>) -> f32 {
 `;
 
 const makeDrawGrassShader = (maxBlades: number) =>
-  makeCommon(maxBlades) + /* wgsl */ `
+  makeCommon(maxBlades) + `
 @group(1) @binding(0) var<storage, read> blades: array<Blade>;
 
 struct Out {
@@ -218,7 +186,6 @@ struct Out {
   @location(3) t: f32,
   @location(4) light: f32,
   @location(5) lamp: vec3f,
-  /** How hard a gust presses the blade flat: drives the sheen across the laid-over side. */
   @location(6) press: f32,
   @location(7) across: f32,
 };
@@ -272,17 +239,14 @@ struct Out {
 
 @fragment fn fs(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let n = select(in.normal * vec3f(-1.0, 1.0, -1.0), in.normal, front);
-  // A folded leaf has a lit midrib and a cooler half in shade. Filter the line at subpixel widths.
   let line = 1.0 - smoothstep(0.06, 0.28, abs(in.across));
   let resolved = 1.0 - smoothstep(0.24, 0.9, fwidth(in.across));
   let fold = (line * 0.24 - in.across * 0.13) * resolved * smoothstep(0.06, 0.35, in.t);
   let albedo = in.color * (1.0 + fold);
   var c = shadeWith(albedo, n, in.light, 1.0, 0.5) + albedo * in.lamp;
-  // Light through the blade tips when looking toward the sun.
   let view = normalize(frame.cameraPos.xyz - in.world);
   let back = pow(max(dot(-view, frame.sunDir.xyz), 0.0), 3.0);
   c += in.color * frame.sunColor.rgb * frame.sunDir.w * back * in.t * 0.6 * in.light;
-  // A faint specular sheen along blades a gust has laid flat.
   let hdir = normalize(view + frame.sunDir.xyz);
   c += frame.sunColor.rgb * frame.sunDir.w * in.light *
     pow(max(dot(n, hdir), 0.0), 12.0) * in.press * 0.15;
@@ -291,7 +255,7 @@ struct Out {
 `;
 
 const makeDrawFlowerShader = (maxBlades: number) =>
-  makeCommon(maxBlades) + /* wgsl */ `
+  makeCommon(maxBlades) + `
 @group(1) @binding(0) var<storage, read> blades: array<Blade>;
 
 struct Out {
@@ -367,8 +331,11 @@ struct Out {
     let lobes = cos(5.0 * atan2(uv.y, uv.x));
     if (r > 0.72 + 0.24 * lobes) { discard; }
     let petals = array<vec3f, 3>(vec3f(0.88, 0.83, 0.65), vec3f(0.9, 0.56, 0.08), vec3f(0.8, 0.33, 0.49));
-    albedo = mix(vec3f(0.64, 0.32, 0.04), petals[in.flower - 1u] * (0.82 + 0.18 * r),
-      smoothstep(0.18, 0.32, r));
+    albedo = mix(
+      vec3f(0.64, 0.32, 0.04),
+      petals[in.flower - 1u] * (0.82 + 0.18 * r),
+      smoothstep(0.18, 0.32, r),
+    );
   }
   var c = shadeWith(albedo, n, in.light, 1.0, 0.5) + albedo * in.lamp;
   let view = normalize(frame.cameraPos.xyz - in.world);
@@ -398,14 +365,14 @@ export class GrassRenderer {
     lightweight = false,
   ) {
     const maxBlades = lightweight ? MAX_BLADES_LIGHT : MAX_BLADES;
-    const blades = this.blades = device.createBuffer({
+    const blades = (this.blades = device.createBuffer({
       size: maxBlades * 32,
       usage: GPUBufferUsage.STORAGE,
-    });
-    const flowers = this.flowers = device.createBuffer({
+    }));
+    const flowers = (this.flowers = device.createBuffer({
       size: MAX_FLOWERS * 32,
       usage: GPUBufferUsage.STORAGE,
-    });
+    }));
     this.args = device.createBuffer({
       size: 16,
       usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
@@ -464,7 +431,7 @@ export class GrassRenderer {
     const pipelineLayout = device.createPipelineLayout({
       bindGroupLayouts: [layouts.frame, drawLayout],
     });
-    const makeDraw = (code: string, label: string) => {
+    const createDrawPipeline = (code: string, label: string) => {
       const module = device.createShaderModule({ code, label });
       return device.createRenderPipeline({
         label,
@@ -480,14 +447,13 @@ export class GrassRenderer {
         multisample: { count: layouts.samples },
       });
     };
-    this.drawPipeline = makeDraw(makeDrawGrassShader(maxBlades), "grass");
-    this.flowerPipeline = makeDraw(makeDrawFlowerShader(maxBlades), "grass-flowers");
+    this.drawPipeline = createDrawPipeline(makeDrawGrassShader(maxBlades), "grass");
+    this.flowerPipeline = createDrawPipeline(makeDrawFlowerShader(maxBlades), "grass-flowers");
   }
 
-  /** Write the two GPU grid dimensions and bound the dispatch even for large imported worlds. */
   static candidates(frame: Float32Array, width: number, depth: number, bladesPerBlock: number) {
     const canopy = Math.max(1, Math.round(bladesPerBlock / 8));
-    let stride = Math.max(1, Math.ceil(Math.sqrt(width * depth * canopy / CANOPY_BUDGET)));
+    let stride = Math.max(1, Math.ceil(Math.sqrt((width * depth * canopy) / CANOPY_BUDGET)));
     while (Math.ceil(width / stride) * Math.ceil(depth / stride) * canopy > CANOPY_BUDGET) stride++;
     frame[F.wind + 3] = stride;
     frame[F.grass + 3] = DETAIL_RADIUS;
@@ -495,10 +461,6 @@ export class GrassRenderer {
       (DETAIL_RADIUS * 2) ** 2 * (bladesPerBlock - canopy);
   }
 
-  /**
-   * Cull candidates into the compact buffers. Needs this frame's shadow map, so encode it
-   * after the shadow pass and before the pass that draws the grass.
-   */
   cull(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, candidates: number) {
     this.device.queue.writeBuffer(this.args, 4, GrassRenderer.ZERO);
     this.device.queue.writeBuffer(this.flowerArgs, 4, GrassRenderer.ZERO);

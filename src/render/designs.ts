@@ -10,43 +10,31 @@ import {
   type Vec3,
 } from "../sim/catalog_types.ts";
 import { hash2 } from "../sim/rng.ts";
+import { clamp01, hexToLinearRgb } from "./gpu_util.ts";
 import type { MeshBuilder, Rgb, Style } from "./meshes.ts";
 
-/**
- * Designs as meshes: every part becomes a primitive in its Material's look. The Material decides
- * the color, the surface (leaves and fleece are lumpy, stone is lumpy and faceted) and how much it
- * bends in the wind (soft things bend, hard things don't, more toward the top of the Design).
- * Designs stand on their first cell, so (0.5, 0, 0.5) lands on the template origin.
- */
-
 export const ANCHOR: Vec3 = [0.5, 0, 0.5];
-const DEG = Math.PI / 180;
+const DEG_TO_RAD = Math.PI / 180;
 
-const srgbToLinear = (c: number) => Math.pow(c / 255, 2.2);
 export function materialRgb(hex: string): Rgb {
-  const c = parseInt(hex.slice(1), 16);
-  return [srgbToLinear(c >> 16), srgbToLinear((c >> 8) & 255), srgbToLinear(c & 255)];
+  return hexToLinearRgb(hex);
 }
 
 export interface MeshOptions {
-  /** Only the parts with this role (undefined: the parts without a role; null: all parts). */
   role?: Role | null;
-  /** Only the parts this accepts (instead of `role`), by part and its index. */
-  only?: (p: DesignPart, i: number) => boolean;
-  /** The point that becomes the template origin; ANCHOR by default. */
+  only?: (part: DesignPart, index: number) => boolean;
   origin?: Vec3;
-  /** Bodies hold still in the wind; plants sway. */
   sway?: boolean;
-  /** Colors to use instead of a Material's own, by Material name. */
   colors?: Map<string, Rgb>;
-  /** A coarser mesh of the same shape, for shadows and distant views. */
   low?: boolean;
 }
 
-const m = mat4();
+const partTransform = mat4();
 
-/** Baked surface grain per pattern: amplitude and noise frequency (a small y makes streaks). */
-const GRAIN: Record<string, { grain: number; scale: readonly [number, number, number] }> = {
+const GRAIN_BY_PATTERN: Record<
+  string,
+  { grain: number; scale: readonly [number, number, number] }
+> = {
   leaves: { grain: 0.3, scale: [9, 9, 9] },
   log: { grain: 0.34, scale: [6, 0.7, 6] },
   fleece: { grain: 0.3, scale: [12, 12, 12] },
@@ -63,8 +51,7 @@ const GRAIN: Record<string, { grain: number; scale: readonly [number, number, nu
   plain: { grain: 0.07, scale: [10, 10, 10] },
 };
 
-/** Specular roughness per pattern: wood and cloth stay matte, tiles and plain hard things shine. */
-const ROUGH: Record<string, number> = {
+const ROUGHNESS_BY_PATTERN: Record<string, number> = {
   leaves: 0.95,
   fleece: 0.95,
   log: 0.9,
@@ -80,131 +67,174 @@ const ROUGH: Record<string, number> = {
   grass: 0.9,
 };
 
-/** Add `design`'s parts to `b`. Returns how many parts it drew. */
 export function meshDesign(
-  b: MeshBuilder,
+  builder: MeshBuilder,
   catalog: CatalogLookup,
   design: DesignContent,
-  o: MeshOptions = {},
+  options: MeshOptions = {},
 ): number {
-  const origin = o.origin ?? ANCHOR;
-  let top = 0.01;
-  for (const p of design.parts) top = Math.max(top, p.at[1] + p.size[1] / 2);
+  const origin = options.origin ?? ANCHOR;
+  let topHeight = 0.01;
+  for (const part of design.parts) {
+    topHeight = Math.max(topHeight, part.at[1] + part.size[1] / 2);
+  }
   let drawn = 0;
-  design.parts.forEach((p, i) => {
-    if (o.only ? !o.only(p, i) : o.role !== null && p.role !== o.role) return;
-    // Flames are drawn as fire (render/particles.ts), not as their Material.
-    if (deviceKind(p.part) === "flame") return;
-    const mat = catalog.byName(p.material)?.content as MaterialContent | undefined;
-    if (!mat) return;
+  for (let i = 0; i < design.parts.length; i++) {
+    const part = design.parts[i];
+    if (
+      options.only ? !options.only(part, i) : options.role !== null && part.role !== options.role
+    ) {
+      continue;
+    }
+    if (deviceKind(part.part) === "flame") continue;
+    const material = catalog.byName(part.material)?.content as MaterialContent | undefined;
+    if (!material) continue;
     meshPart(
-      b,
-      p,
+      builder,
+      part,
       i,
-      mat,
-      o.colors?.get(p.material),
+      material,
+      options.colors?.get(part.material),
       origin,
-      o.sway === false ? 0 : top,
-      o.low === true,
+      options.sway === false ? 0 : topHeight,
+      options.low === true,
     );
     drawn++;
-  });
+  }
   return drawn;
 }
 
-/** The pivot a role turns about: its joint, or the top middle of its parts (the base for heads). */
 export function jointOf(design: DesignContent, role: Role): Vec3 {
-  const j = design.joints?.[role];
-  if (j) return j;
-  const parts = design.parts.filter((p) => p.role === role);
-  if (!parts.length) return ANCHOR;
-  let x = 0, z = 0, lo = Infinity, hi = -Infinity;
-  for (const p of parts) {
-    x += p.at[0], z += p.at[2];
-    lo = Math.min(lo, p.at[1] - p.size[1] / 2), hi = Math.max(hi, p.at[1] + p.size[1] / 2);
+  const explicit = design.joints?.[role];
+  if (explicit) return explicit;
+  let count = 0;
+  let sumX = 0;
+  let sumZ = 0;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const part of design.parts) {
+    if (part.role !== role) continue;
+    count++;
+    sumX += part.at[0];
+    sumZ += part.at[2];
+    minY = Math.min(minY, part.at[1] - part.size[1] / 2);
+    maxY = Math.max(maxY, part.at[1] + part.size[1] / 2);
   }
-  return [x / parts.length, role === "head" ? lo : hi, z / parts.length];
+  if (!count) return ANCHOR;
+  return [sumX / count, role === "head" ? minY : maxY, sumZ / count];
+}
+
+function sphereDetailForSize(maxAxis: number): number {
+  if (maxAxis < 0.08) return 0;
+  if (maxAxis < 0.2) return 1;
+  if (maxAxis < 0.7) return 2;
+  return 3;
+}
+
+function cylinderSegmentsForDiameter(diameter: number, low: boolean): number {
+  const base = diameter < 0.05
+    ? 4
+    : diameter < 0.15
+    ? 8
+    : diameter < 0.4
+    ? 12
+    : diameter < 0.8
+    ? 16
+    : 20;
+  return low ? Math.max(4, Math.ceil(base / 2)) : base;
 }
 
 function meshPart(
-  b: MeshBuilder,
-  p: DesignPart,
+  builder: MeshBuilder,
+  part: DesignPart,
   index: number,
-  mat: MaterialContent,
-  override: Rgb | undefined,
+  material: MaterialContent,
+  colorOverride: Rgb | undefined,
   origin: Vec3,
-  /** Design height for the wind gradient, or 0 to hold still. */
-  top: number,
+  swayTopHeight: number,
   low: boolean,
 ) {
-  const [sx, sy, sz] = p.size;
-  const isLeaves = mat.pattern === "leaves";
-  const lumpy = isLeaves || mat.pattern === "fleece";
-  const rocky = mat.pattern === "stone" || mat.pattern === "cobble";
-  // Clumps of leaves vary in shade and shift warmly toward sunlit chartreuse-gold near crown tops
-  // and cool deep sage-teal underneath (matching the painterly miniature mockups).
-  const k = isLeaves ? 0.84 + hash2(index, 7, 31) * 0.32 : 1;
-  const base = override ?? materialRgb(mat.color);
-  const bend = top ? Math.max(0, Math.min(1, 1 - mat.hardness / 4)) : 0;
-  const lo = top ? Math.max(0, (p.at[1] - sy / 2) / top) : 0;
-  const hi = top ? Math.min(1, (p.at[1] + sy / 2) / top) : 1;
-  const mid = (lo + hi) * 0.5;
-  const leafR = isLeaves ? 0.78 + mid * 0.46 : 1;
-  const leafG = isLeaves ? 0.88 + mid * 0.3 : 1;
-  const leafB = isLeaves ? 0.98 - mid * 0.14 : 1;
-  const gr = GRAIN[mat.pattern] ?? GRAIN.plain;
+  const [sx, sy, sz] = part.size;
+  const isLeaves = material.pattern === "leaves";
+  const isLumpy = isLeaves || material.pattern === "fleece";
+  const isRocky = material.pattern === "stone" || material.pattern === "cobble";
+  const clumpTone = isLeaves ? 0.84 + hash2(index, 7, 31) * 0.32 : 1;
+  const base = colorOverride ?? materialRgb(material.color);
+  const bend = swayTopHeight ? clamp01(1 - material.hardness / 4) : 0;
+  const swayLow = swayTopHeight ? Math.max(0, (part.at[1] - sy / 2) / swayTopHeight) : 0;
+  const swayHigh = swayTopHeight ? Math.min(1, (part.at[1] + sy / 2) / swayTopHeight) : 1;
+  const heightMid = (swayLow + swayHigh) * 0.5;
+  const leafTintR = isLeaves ? 0.78 + heightMid * 0.46 : 1;
+  const leafTintG = isLeaves ? 0.88 + heightMid * 0.3 : 1;
+  const leafTintB = isLeaves ? 0.98 - heightMid * 0.14 : 1;
+  const grain = GRAIN_BY_PATTERN[material.pattern] ?? GRAIN_BY_PATTERN.plain;
   const style: Style = {
-    color: [base[0] * k * leafR, base[1] * k * leafG, base[2] * k * leafB],
-    sway: [lo * bend, hi * bend],
-    // A crown gradient: darker toward the trunk and underside, lighter outside and on top.
-    ao: lumpy ? 0.5 : rocky ? 0.3 : 0.25,
-    jitter: isLeaves ? 0.1 : mat.pattern === "log" ? 0.08 : lumpy ? 0.06 : rocky ? 0.08 : 0,
-    pattern: mat.pattern,
-    grain: gr.grain,
-    grainScale: gr.scale,
-    // Per-Material roughness guess (no Catalog field): patterned stuff keeps its matte or slight
-    // sheen; plain hard Materials (metal, glass) glint.
-    rough: ROUGH[mat.pattern] ?? Math.max(0.15, 0.85 - mat.hardness * 0.09),
-    // A lamp shines while its Object's lights are on; a glowing Material always does.
-    glow: deviceKind(p.part) === "lamp" ? -Math.max(0.8, mat.glows ?? 0) : mat.glows ?? 0,
+    color: [
+      base[0] * clumpTone * leafTintR,
+      base[1] * clumpTone * leafTintG,
+      base[2] * clumpTone * leafTintB,
+    ],
+    sway: [swayLow * bend, swayHigh * bend],
+    ao: isLumpy ? 0.5 : isRocky ? 0.3 : 0.25,
+    jitter: isLeaves
+      ? 0.1
+      : material.pattern === "log"
+      ? 0.08
+      : isLumpy
+      ? 0.06
+      : isRocky
+      ? 0.08
+      : 0,
+    pattern: material.pattern,
+    grain: grain.grain,
+    grainScale: grain.scale,
+    rough: ROUGHNESS_BY_PATTERN[material.pattern] ??
+      Math.max(0.15, 0.85 - material.hardness * 0.09),
+    glow: deviceKind(part.part) === "lamp"
+      ? -Math.max(0.8, material.glows ?? 0)
+      : material.glows ?? 0,
   };
 
-  identity(m);
-  translate(m, p.at[0] - origin[0], p.at[1] - origin[1], p.at[2] - origin[2]);
-  rotateY(m, p.turn * DEG);
-  rotateX(m, p.tilt * DEG);
-  const thin = Math.min(sx, sz);
-  const shape = shapeOf(p.part);
-  // Small parts stay low-poly (they're pixels on screen); anything bigger gets a smooth sphere.
-  const big = Math.max(sx, sy, sz);
-  const detail = big < 0.08 ? 0 : big < 0.2 ? 1 : big < 0.7 ? 2 : 3;
+  identity(partTransform);
+  translate(
+    partTransform,
+    part.at[0] - origin[0],
+    part.at[1] - origin[1],
+    part.at[2] - origin[2],
+  );
+  rotateY(partTransform, part.turn * DEG_TO_RAD);
+  rotateX(partTransform, part.tilt * DEG_TO_RAD);
+
+  const shape = shapeOf(part.part);
   switch (shape) {
     case "box": {
-      const bevelMax = isLeaves ? 0.24 : rocky ? 0.14 : 0.16;
-      const bevelFrac = isLeaves ? 0.42 : 0.4;
-      b.box(m, p.size, style, low ? 0 : Math.min(bevelMax, bevelFrac * Math.min(sx, sy, sz)));
+      const bevelMax = isLeaves ? 0.24 : isRocky ? 0.14 : 0.16;
+      const bevelFraction = isLeaves ? 0.42 : 0.4;
+      const bevel = low ? 0 : Math.min(bevelMax, bevelFraction * Math.min(sx, sy, sz));
+      builder.box(partTransform, part.size, style, bevel);
       break;
     }
-    case "sphere":
-      // A lower-detail icosphere's directions are a prefix of the full one's, so a low sphere's
-      // vertices are a subset of the full sphere's and the silhouettes stay lined up.
-      b.sphere(m, [sx / 2, sy / 2, sz / 2], style, {
+    case "sphere": {
+      const detail = sphereDetailForSize(Math.max(sx, sy, sz));
+      builder.sphere(partTransform, [sx / 2, sy / 2, sz / 2], style, {
         detail: low ? Math.max(0, detail - 2) : detail,
-        noise: isLeaves ? 0.24 : mat.pattern === "fleece" ? 0.15 : rocky ? 0.28 : 0,
+        noise: isLeaves ? 0.24 : material.pattern === "fleece" ? 0.15 : isRocky ? 0.28 : 0,
         seed: index * 13 + 5,
-        flat: rocky,
+        flat: isRocky,
       });
       break;
+    }
     case "cylinder":
     case "cone": {
-      // Unit primitives grown from y = 0, stretched to the part's size around its center.
-      translate(m, 0, -sy / 2, 0);
-      scale(m, sx, sy, sz);
-      let segments = thin < 0.05 ? 4 : thin < 0.15 ? 8 : thin < 0.4 ? 12 : thin < 0.8 ? 16 : 20;
-      if (low) segments = Math.max(4, Math.ceil(segments / 2));
-      const opts = { segments, caps: thin >= 0.06 };
-      if (shape === "cone") b.cone(m, 0.5, 1, style, opts);
-      else b.cylinder(m, 0.5, 0.5, 1, style, opts);
+      translate(partTransform, 0, -sy / 2, 0);
+      scale(partTransform, sx, sy, sz);
+      const minHorizontal = Math.min(sx, sz);
+      const options = {
+        segments: cylinderSegmentsForDiameter(minHorizontal, low),
+        caps: minHorizontal >= 0.06,
+      };
+      if (shape === "cone") builder.cone(partTransform, 0.5, 1, style, options);
+      else builder.cylinder(partTransform, 0.5, 0.5, 1, style, options);
       break;
     }
   }

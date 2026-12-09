@@ -47,12 +47,12 @@ Deno.test("each look carries its split-tone to the post pass, quiet in Natural",
 });
 
 Deno.test("the dusk horizon stays warm without outshining the day's", () => {
-  const horizon = (t: number) => {
+  const exposedHorizon = (t: number) => {
     const out = frameAt(t, 0);
-    // As shown: the sky color times the exposure the post pass applies.
     return [0, 1, 2].map((i) => out[F.skyHorizon + i] * out[F.skyZenith + 3]);
   };
-  const dusk = horizon(0.75), noon = horizon(0.5);
+  const dusk = exposedHorizon(0.75);
+  const noon = exposedHorizon(0.5);
   ok(dusk[0] > dusk[2] * 1.5, "red over blue at sunset");
   ok(noon[2] > noon[0], "blue over red at noon");
   ok(Math.max(...dusk) <= Math.max(...noon) * 1.25);

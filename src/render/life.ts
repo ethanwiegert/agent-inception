@@ -1,30 +1,15 @@
 import { frameWgsl, lightingWgsl } from "./frame.ts";
-import type { SurfaceTexture } from "./surface.ts";
+import { PREMULTIPLIED_BLEND } from "./gpu_util.ts";
 import type { Layouts, Quality } from "./renderer.ts";
+import type { SurfaceTexture } from "./surface.ts";
+import { PCG_WGSL } from "./wgsl.ts";
 
-/** Particles of ambient life drawn in one instanced call on medium/high. */
 const COUNT = 160;
-/** Low tier keeps only a sparse sample: half the previous low count, 15% of the original pass. */
 const COUNT_LOW = 48;
-/** Everything fades out by this distance from the camera, in blocks. */
 const REACH = 60;
 
-/**
- * Ambient life: pollen, butterflies, gulls, falling leaves, fireflies and moths, generated
- * entirely in the vertex shader from a hash of the instance index and the frame's time. There
- * is no CPU particle state and nothing the sim or agents can interact with. Insects and leaves
- * keep fixed territories in the world, while birds follow fixed flight lines across the island;
- * nothing recentres on the spectator. All of them fade out by ~60 blocks. `?debug=life` skips
- * the draw.
- */
-const shader = frameWgsl + lightingWgsl + /* wgsl */ `
+const lifeShader = frameWgsl + lightingWgsl + PCG_WGSL + `
 @group(1) @binding(0) var surface: texture_2d<u32>;
-
-fn pcg(v: u32) -> u32 {
-  let s = v * 747796405u + 2891336453u;
-  let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
-  return (w >> 22u) ^ w;
-}
 
 struct Out {
   @builtin(position) pos: vec4f,
@@ -51,7 +36,6 @@ struct Out {
   var s = ii * 2654435761u + 1013904223u;
   s = pcg(s);
   let k = f32(s) / 4294967296.0;
-  // kind: 0 dust mote, 1 butterfly, 2 gull, 3 falling leaf, 4 firefly, 5 moth
   var kind = 0u;
   if (k > 0.34) { kind = 1u; }
   if (k > 0.48) { kind = 2u; }
@@ -68,9 +52,6 @@ struct Out {
   s = pcg(s); let h7 = f32(s) / 4294967296.0;
   s = pcg(s); let h8 = f32(s) / 4294967296.0;
 
-  // Night-only instances become daytime insects and motes when the sun is up, and day insects
-  // join the fireflies after dark. The population crossfades by hash, so the same slots are
-  // useful around the clock instead of a fifth of them sitting invisible half the day.
   let baseKind = kind;
   if (baseKind == 4u && h6 < dayness * 0.8) { kind = 1u; }
   if (baseKind == 5u && h6 < dayness) { kind = 0u; }
@@ -79,9 +60,6 @@ struct Out {
   if (baseKind == 2u && h6 < darkness * 0.8) { kind = 4u; }
   if (baseKind == 3u && h6 < darkness * 0.5) { kind = 4u; }
 
-  // Fixed world-grid territories. The shader chooses the sixteen 64-block cells nearest the
-  // spectator, but each creature is hashed from its world cell and slot: crossing the world does
-  // not drag insects along, and a 512² island keeps the same local density as a 256² one.
   let dims = vec2f(textureDimensions(surface));
   let center = dims * 0.5;
   let cellIndex = ii % 16u;
@@ -94,8 +72,6 @@ struct Out {
   let c1 = f32(cellSeed) / 4294967296.0;
   let c2 = f32(pcg(cellSeed)) / 4294967296.0;
   var anchorXZ = (vec2f(cellCoord) + vec2f(c1, c2)) * 64.0 + (vec2f(h3, h4) - 0.5) * 8.0;
-  // A small minority of the small species enrich the central meadow. That is still a fixed place
-  // in the world, not a camera-following band.
   if ((kind == 0u || kind == 1u || kind == 4u || kind == 5u) && h8 < 0.12) {
     let meadowAngle = h3 * 6.2831853;
     let meadowRadius = 7.0 + h4 * 24.0;
@@ -118,14 +94,12 @@ struct Out {
   let twilight = frame.lookParams.z;
   switch kind {
     case 0u: {
-      // Pollen and golden sanctuary motes: slow warm drift through sunlit air and dusk.
       let weave = t * (0.16 + h2 * 0.08) + h4 * 6.2831853;
       world += vec3f(
         sin(t * 0.31 + h1 * 6.0) * 1.2 + sin(weave) * 2.4,
         0.4 + h2 * 2.5 + sin(t * 0.5 + h3 * 9.0) * 0.45,
-        cos(t * 0.27 + h4 * 6.0) * 1.2 + cos(weave * 0.7) * 1.8);
-      // Low tier already uses the cheaper forward path; cloud light alone keeps these motes
-      // responsive there while medium/high still pick out the sun shafts.
+        cos(t * 0.27 + h4 * 6.0) * 1.2 + cos(weave * 0.7) * 1.8,
+      );
       var lit = cloudLight(world);
       if (frame.qualityParams.x >= 0.5) { lit = keyLightFast(world); }
       color = mix(vec3f(1.0, 0.95, 0.8), vec3f(1.0, 0.86, 0.45), painterly * 0.7) *
@@ -134,13 +108,13 @@ struct Out {
       size = (0.06 + h5 * 0.05) * (1.0 + 0.55 * painterly);
     }
     case 1u: {
-      // Butterflies weave over the meadow in daylight, drifting sideways between flowers.
       let w1 = t * (0.9 + h2 * 0.6) + h1 * 6.2831853;
       let cruise = t * (0.42 + h7 * 0.28) + h6 * 6.2831853;
       world += vec3f(
         cos(w1) * 1.6 + cos(cruise) * 1.1,
         1.15 + h3 * 1.15 + sin(t * 2.3 + h4 * 9.0) * 0.45,
-        sin(w1 * 1.3) * 1.6 + sin(cruise) * 1.1);
+        sin(w1 * 1.3) * 1.6 + sin(cruise) * 1.1,
+      );
       let petals = array<vec3f, 3>(vec3f(1.0, 0.46, 0.08), vec3f(0.95, 0.72, 0.12), vec3f(0.55, 0.34, 0.85));
       color = petals[min(u32(h5 * 3.0), 2u)] * 0.95;
       alpha = select(0.0, 0.95, cell.g == 1u || cell.g == 2u) * dayness;
@@ -148,15 +122,12 @@ struct Out {
       flap = sin(t * (10.0 + h5 * 6.0) + h1 * 9.0);
     }
     case 2u: {
-      // Most gulls travel in loose little flocks across the sky; a few sweep through the
-      // foreground so their wingbeats read clearly, and the rest circle thermals.
       if (h6 < 0.52) {
         let fi = u32(h2 * 3.0);
         let flock = f32(fi);
         let flockAngle = flock * 2.0943951 + 0.45;
         let dir = vec2f(cos(flockAngle), sin(flockAngle));
         let side = vec2f(-dir.y, dir.x);
-        // Shared by every member of a flock; rank and jitter in the V stay per-bird.
         let travel = fract(t * (0.032 + flock * 0.006) + flock * 0.37);
         let ri = u32(h4 * 6.0);
         let rank = f32(ri);
@@ -167,12 +138,11 @@ struct Out {
         world = vec3f(
           across.x,
           frame.extra.z + 15.0 + h3 * 7.0 + sin(t * 0.55 + h6 * 9.0) * 0.8,
-          across.y);
+          across.y,
+        );
         let edge = smoothstep(0.02, 0.12, travel) * (1.0 - smoothstep(0.88, 0.98, travel));
         alpha = 0.9 * dayness * edge;
       } else if (h6 < 0.76) {
-        // Low birds patrol fixed meadow circuits. Their loops are continuous rather than
-        // spectator-relative, so they only appear when the spectator is actually nearby.
         let base = center + (vec2f(h1, h2) - 0.5) * dims * 0.34;
         let w = t * (0.24 + h7 * 0.1) + h6 * 6.2831853;
         let rx = 9.0 + h2 * 8.0;
@@ -189,7 +159,8 @@ struct Out {
         world = vec3f(
           across.x,
           surfaceY + 6.0 + h3 * 4.0 + sin(t * 0.8 + h4 * 9.0) * 0.7,
-          across.y);
+          across.y,
+        );
         alpha = 0.9 * dayness;
       } else {
         let w2 = t * (0.14 + h7 * 0.08) + h1 * 6.2831853;
@@ -197,39 +168,37 @@ struct Out {
         world = vec3f(
           anchor.x + cos(w2) * radius,
           frame.extra.z + 13.0 + h3 * 7.0 + sin(t * 0.7 + h4 * 9.0) * 0.9,
-          anchor.z + sin(w2) * radius);
-        // Circling birds favor the coast, with enough inland strays to keep the sky inhabited.
+          anchor.z + sin(w2) * radius,
+        );
         let coast = mix(0.45, 1.0, select(0.0, 1.0, water));
         alpha = 0.78 * dayness * coast;
       }
       color = vec3f(0.58, 0.64, 0.73) * (0.85 + h5 * 0.3) * (0.5 + dayness * 0.6);
       size = 0.95 + h8 * 0.18;
       if (h6 >= 0.52 && h6 < 0.76) { size *= 0.85; }
-      // Wing beats come in bursts; between them the bird glides with wings nearly level.
       let glide = smoothstep(0.1, 0.75, sin(t * (0.21 + h7 * 0.1) + h6 * 6.2831853));
       flap = sin(t * (2.8 + h7 * 1.5) + h4 * 9.0) * (1.0 - glide * 0.75);
     }
     case 3u: {
-      // An autumn leaf spirals down under a crown, drifting downwind as it falls.
       let fall = fract(t * (0.12 + h2 * 0.1) + h1);
       world += vec3f(
         sin(t * 2.1 + h3 * 9.0) * 0.55 + fall * frame.wind.x * frame.wind.z * 3.2,
         3.5 * (1.0 - fall) + 0.1,
-        cos(t * 1.7 + h4 * 9.0) * 0.55 + fall * frame.wind.y * frame.wind.z * 3.2);
+        cos(t * 1.7 + h4 * 9.0) * 0.55 + fall * frame.wind.y * frame.wind.z * 3.2,
+      );
       color = vec3f(0.55, 0.4, 0.12) * (0.7 + h5 * 0.6);
       let field = fieldAt(anchor.xz);
       let fallFade = smoothstep(0.0, 0.12, fall) * (1.0 - smoothstep(0.82, 0.98, fall));
-      // Crowns are where the field map is dim; leaves need both crown shade and daylight.
       alpha = smoothstep(0.75, 0.45, field.x) * 0.85 * fallFade * (1.0 - frame.weather2.x * 0.75);
       size = 0.13 + h8 * 0.03;
       flap = sin(t * 5.0 + h5 * 9.0) * 0.7;
     }
     case 4u: {
-      // Fireflies and terrarium spores: warm amber and bioluminescent cyan-mint at dusk and night.
       world += vec3f(
         sin(t * 0.4 + h1 * 9.0) * 2.7,
         0.5 + h3 * 1.8 + sin(t * 0.9 + h4 * 9.0) * 0.4,
-        cos(t * 0.33 + h2 * 9.0) * 2.7);
+        cos(t * 0.33 + h2 * 9.0) * 2.7,
+      );
       let blink = smoothstep(0.15, 0.8, sin(t * (1.5 + h5) + h1 * 20.0));
       let sporeColor = select(vec3f(1.0, 0.78, 0.3), vec3f(0.35, 1.0, 0.88), h5 > 0.55);
       color = mix(vec3f(0.6, 1.0, 0.35), sporeColor, painterly) * (3.2 + 1.5 * painterly) * blink;
@@ -244,10 +213,12 @@ struct Out {
       size = 0.08 + 0.035 * painterly;
     }
     default: {
-      // Moths bat around lamps at night: they only show where lamplight reaches.
       let w5 = t * (1.6 + h2) + h1 * 6.2831853;
-      world += vec3f(cos(w5) * 0.9, 1.2 + h3 * 0.8 + sin(t * 3.0 + h4 * 9.0) * 0.35,
-        sin(w5 * 1.4) * 0.9);
+      world += vec3f(
+        cos(w5) * 0.9,
+        1.2 + h3 * 0.8 + sin(t * 3.0 + h4 * 9.0) * 0.35,
+        sin(w5 * 1.4) * 0.9,
+      );
       let lamp = lampLight(world, vec3f(0.0, 1.0, 0.0));
       color = vec3f(0.7, 0.62, 0.5) * (0.4 + lamp * 4.0);
       alpha = night * clamp(dot(lamp, vec3f(1.0)) * 6.0, 0.0, 0.85);
@@ -262,8 +233,6 @@ struct Out {
   alpha *= 1.0 - smoothstep(reach * 0.7, reach, dist);
   if (alpha <= 0.003) { return out; }
 
-  // A camera-facing quad. Winged creatures narrow a little at the stroke's extremes; gulls keep
-  // a broad span so their silhouette reads at distance.
   var pinch = mix(1.0, 0.38, abs(flap));
   if (kind == 2u) { pinch = mix(1.0, 0.68, abs(flap)); }
   if (kind == 0u || kind == 3u || kind == 4u) { pinch = 1.0; }
@@ -295,7 +264,6 @@ struct Out {
   return out;
 }
 
-/** Soft-edged ellipse in normalized quad coordinates. */
 fn ellipse(p: vec2f, c: vec2f, r: vec2f, feather: f32) -> f32 {
   let d = length((p - c) / r);
   return 1.0 - smoothstep(1.0 - feather, 1.0, d);
@@ -306,18 +274,14 @@ fn ellipse(p: vec2f, c: vec2f, r: vec2f, feather: f32) -> f32 {
   var color = in.color;
   var shape = 0.0;
   if (in.kind == 0u) {
-    // Motes stay soft round specks; their visibility comes from the sun catching them.
     let r = length(uv);
     shape = exp(-r * r * 7.0) * (1.0 - smoothstep(0.8, 1.0, r));
   } else if (in.kind == 4u) {
-    // A firefly is a hot core inside a wider halo, so bloom has something small to amplify.
     let r = length(uv);
     let core = exp(-r * r * 24.0);
     let halo = exp(-r * r * 5.0) * (1.0 - smoothstep(0.8, 1.0, r));
     shape = max(core, halo * 0.7);
   } else if (in.kind == 2u) {
-    // Gull silhouette: two tapered wings around a small body, with darkening wingtips. The
-    // wing line hinges up and down with the signed flap value, then relaxes into a glide.
     let ax = abs(uv.x);
     let center = -0.02 + ax * 0.12 + in.flap * ax * 0.5;
     let thick = 0.018 + 0.075 * sin(3.14159265 * ax);
@@ -330,7 +294,6 @@ fn ellipse(p: vec2f, c: vec2f, r: vec2f, feather: f32) -> f32 {
     color = mix(color, color * vec3f(0.42, 0.48, 0.58), tip * 0.65);
     shape = max(wing * 0.95, body);
   } else if (in.kind == 1u || in.kind == 5u) {
-    // Butterflies and moths have upper and lower wing lobes around a dark little body.
     let ax = abs(uv.x);
     let upper = ellipse(vec2f(ax, uv.y), vec2f(0.42, 0.16), vec2f(0.46, 0.34), 0.22);
     let lower = ellipse(vec2f(ax, uv.y), vec2f(0.34, -0.22), vec2f(0.36, 0.29), 0.22);
@@ -341,7 +304,6 @@ fn ellipse(p: vec2f, c: vec2f, r: vec2f, feather: f32) -> f32 {
     color = mix(color, vec3f(0.09, 0.06, 0.045), smoothstep(0.25, 0.8, body));
     shape = max(wing * 0.95, body);
   } else {
-    // Falling leaves are pointed ovals with a center vein, tumbling in the screen plane.
     let angle = in.seed * 6.2831853 + frame.cameraPos.w * 1.7 + in.flap;
     let ca = cos(angle);
     let sa = sin(angle);
@@ -372,7 +334,7 @@ export class LifeRenderer {
       layout,
       entries: [{ binding: 0, resource: surface.view }],
     });
-    const module = device.createShaderModule({ code: shader, label: "life" });
+    const module = device.createShaderModule({ code: lifeShader, label: "life" });
     this.pipeline = device.createRenderPipeline({
       label: "life",
       layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, layout] }),
@@ -380,13 +342,7 @@ export class LifeRenderer {
       fragment: {
         module,
         entryPoint: "fs",
-        targets: [{
-          format: layouts.colorFormat,
-          blend: {
-            color: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
-            alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
-          },
-        }],
+        targets: [{ format: layouts.colorFormat, blend: PREMULTIPLIED_BLEND }],
       },
       primitive: { topology: "triangle-list" },
       depthStencil: {

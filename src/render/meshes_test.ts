@@ -16,9 +16,9 @@ import {
 
 const RED = [1, 0, 0] as const;
 
-/** Every triangle's winding should agree with its vertex normals (outward, counter-clockwise). */
 function assertOutward(b: MeshBuilder) {
-  const p = b.positions, n = b.normals;
+  const p = b.positions;
+  const n = b.normals;
   for (let t = 0; t < b.indices.length; t += 3) {
     const [i, j, k] = [b.indices[t], b.indices[t + 1], b.indices[t + 2]];
     const u = [0, 1, 2].map((c) => p[j * 3 + c] - p[i * 3 + c]);
@@ -122,10 +122,10 @@ Deno.test("a low mesh no smaller than the full one is dropped", () => {
 });
 
 Deno.test("a lower-detail sphere's vertices are positions of the full sphere's", () => {
-  const o = { noise: 0.3, seed: 7 };
-  const hi = new MeshBuilder().sphere(null, [1, 1, 1], { color: RED }, { ...o, detail: 3 });
-  const lo = new MeshBuilder().sphere(null, [1, 1, 1], { color: RED }, { ...o, detail: 1 });
-  const near = (i: number) => {
+  const options = { noise: 0.3, seed: 7 };
+  const hi = new MeshBuilder().sphere(null, [1, 1, 1], { color: RED }, { ...options, detail: 3 });
+  const lo = new MeshBuilder().sphere(null, [1, 1, 1], { color: RED }, { ...options, detail: 1 });
+  const matchesAnyFullVertex = (i: number) => {
     for (let j = 0; j < hi.vertexCount; j++) {
       if (
         Math.abs(lo.positions[i * 3] - hi.positions[j * 3]) < 1e-9 &&
@@ -135,7 +135,9 @@ Deno.test("a lower-detail sphere's vertices are positions of the full sphere's",
     }
     return false;
   };
-  for (let i = 0; i < lo.vertexCount; i++) ok(near(i), `low vertex ${i} is a full vertex`);
+  for (let i = 0; i < lo.vertexCount; i++) {
+    ok(matchesAnyFullVertex(i), `low vertex ${i} is a full vertex`);
+  }
 });
 
 Deno.test("a Design's low mesh is a fraction of its triangles", () => {
@@ -147,7 +149,8 @@ Deno.test("a Design's low mesh is a fraction of its triangles", () => {
     meshDesign(b, catalog, d, { role: null, low });
     return b.indices.length / 3;
   };
-  const full = tris(false), low = tris(true);
+  const full = tris(false);
+  const low = tris(true);
   ok(low > 0, "the low oak is not empty");
   ok(low <= full / 8, `low oak is ${low} of ${full} triangles`);
 });
@@ -178,9 +181,9 @@ Deno.test("bark has circumferential grain without adding vertices", () => {
   const oak = catalog.current(catalog.byName("oak")!)!;
   const b = new MeshBuilder();
   meshDesign(b, catalog, oak.content as DesignContent);
-  // The first two vertices sit beside each other at the same height around the trunk.
   ok(Math.abs(b.positions[1] - b.positions[4]) < 1e-9);
-  const a = b.colors.slice(0, 3), c = b.colors.slice(3, 6);
+  const a = b.colors.slice(0, 3);
+  const c = b.colors.slice(3, 6);
   ok(a.some((v, i) => Math.abs(v - c[i]) > 1e-6), "adjacent bark vertices vary in tone");
 });
 
@@ -275,13 +278,12 @@ Deno.test("the detailed built-in designs all mesh, land zones, and keep their so
       "floatsee",
     ]
   ) {
-    const e = catalog.current(catalog.byName(name)!)!;
-    const d = e.content as DesignContent;
-    const b = new MeshBuilder();
-    assertEquals(meshDesign(b, catalog, d, { role: null }), d.parts.length, name);
-    ok(b.vertexCount > 100, `${name} has real geometry`);
+    const entry = catalog.current(catalog.byName(name)!)!;
+    const design = entry.content as DesignContent;
+    const builder = new MeshBuilder();
+    assertEquals(meshDesign(builder, catalog, design, { role: null }), design.parts.length, name);
+    ok(builder.vertexCount > 100, `${name} has real geometry`);
   }
-  // A bush is walk-through ground cover, not something solid; a sheep's tail wags on its joint.
   const fauna = new FaunaModels(new MeshLibrary());
   ok(fauna.pieces(catalog, 0).some((p) => p.role === "tail"), "sheep has a tail piece");
   ok(fauna.pieces(catalog, 1).some((p) => p.role === "tail"), "cow has a tail piece");
