@@ -8,7 +8,6 @@ const rpc = (method: string, params: Record<string, unknown> = {}, id = 1) =>
   JSON.stringify({ jsonrpc: "2.0", id, method, params });
 
 Deno.test("share: the public gate lets world links through and nothing else", async () => {
-  // The gate forwards to the bridge exactly as it would over loopback (tests run without net).
   const { route } = createBridge();
   const gate = createGate(
     "http://127.0.0.1:5173",
@@ -26,40 +25,35 @@ Deno.test("share: the public gate lets world links through and nothing else", as
       },
       body,
     });
-  {
-    // The secretless local room, the game socket, the page and OAuth probes stay off the internet.
-    for (const path of ["/mcp", "/bridge", `/tab/${CODE}`, "/", "/index.html", "/mcp/short"]) {
-      const res = await post(path, rpc("initialize"));
-      assertEquals(res.status, 404, path);
-      await res.body?.cancel();
-    }
-    const probe = await req("/.well-known/oauth-protected-resource/mcp/" + CODE);
-    assertEquals(probe.status, 404);
-    await probe.body?.cancel();
-    // A world link goes through to the bridge's paired room, session header and all.
-    const init = await post(`/mcp/${CODE}`, rpc("initialize", { protocolVersion: "2025-06-18" }));
-    assertEquals(init.status, 200);
-    const session = init.headers.get("mcp-session-id")!;
-    assertMatch(session, /^[\w-]{8,64}$/);
-    assertEquals((await init.json()).result.serverInfo.name, "agent-inception");
-    const call = await post(
-      `/mcp/${CODE}`,
-      rpc("tools/call", { name: "join", arguments: { name: "Grok" } }, 2),
-      session,
-    );
-    assertMatch((await call.json()).result.content[0].text, /No world uses this link/);
-    // A browser page elsewhere still can't drive it: the relay checks the forwarded Origin.
-    const cross = await req(`/mcp/${CODE}`, {
-      method: "POST",
-      headers: { origin: "https://evil.example", "content-type": "application/json" },
-      body: rpc("ping"),
-    });
-    assertEquals(cross.status, 403);
-    await cross.body?.cancel();
-    const get = await req(`/mcp/${CODE}`);
-    assertEquals(get.status, 405);
-    await get.body?.cancel();
+  for (const path of ["/mcp", "/bridge", `/tab/${CODE}`, "/", "/index.html", "/mcp/short"]) {
+    const res = await post(path, rpc("initialize"));
+    assertEquals(res.status, 404, path);
+    await res.body?.cancel();
   }
+  const probe = await req("/.well-known/oauth-protected-resource/mcp/" + CODE);
+  assertEquals(probe.status, 404);
+  await probe.body?.cancel();
+  const init = await post(`/mcp/${CODE}`, rpc("initialize", { protocolVersion: "2025-06-18" }));
+  assertEquals(init.status, 200);
+  const session = init.headers.get("mcp-session-id")!;
+  assertMatch(session, /^[\w-]{8,64}$/);
+  assertEquals((await init.json()).result.serverInfo.name, "agent-inception");
+  const call = await post(
+    `/mcp/${CODE}`,
+    rpc("tools/call", { name: "join", arguments: { name: "Grok" } }, 2),
+    session,
+  );
+  assertMatch((await call.json()).result.content[0].text, /No world uses this link/);
+  const cross = await req(`/mcp/${CODE}`, {
+    method: "POST",
+    headers: { origin: "https://evil.example", "content-type": "application/json" },
+    body: rpc("ping"),
+  });
+  assertEquals(cross.status, 403);
+  await cross.body?.cancel();
+  const get = await req(`/mcp/${CODE}`);
+  assertEquals(get.status, 405);
+  await get.body?.cancel();
 });
 
 Deno.test("share: a public base is an https origin and nothing more", () => {
@@ -75,7 +69,6 @@ Deno.test("share: cloud agents get the hook only for links they can reach", () =
   for (const url of ["http://localhost:5173/mcp", "https://localhost:8787/mcp/x", "…"]) {
     assertEquals(reachableFromCloud(url), false, url);
   }
-  // One line, with the link in it (the README shows it with <YOUR_AGENT_LINK>).
   const hook = cloudHook("https://x.example/mcp/" + CODE);
   assertEquals(hook.includes("\n"), false);
   assertEquals(hook.includes(`https://x.example/mcp/${CODE} `), true);

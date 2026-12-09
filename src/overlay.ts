@@ -1,6 +1,7 @@
 import { onLocaleChange, t } from "./i18n.ts";
 import type { Mat4 } from "./math.ts";
 import type { AgentView } from "./simclient.ts";
+import { injectStyles } from "./ui/dom.ts";
 
 interface Tag {
   root: HTMLDivElement;
@@ -9,9 +10,13 @@ interface Tag {
   label: HTMLSpanElement;
   bubble: HTMLDivElement;
   until: number;
+  lastColor: string;
+  lastFollowed: boolean;
+  visible: boolean;
+  lastTransform: string;
 }
 
-const css = `
+const OVERLAY_CSS = `
 .ai-tag{position:fixed;left:0;top:0;pointer-events:none;display:flex;flex-direction:column;
   align-items:center;gap:4px;transform-origin:50% 100%;will-change:transform}
 .ai-name{display:inline-flex;align-items:center;gap:5px;font:600 11px/1 ui-sans-serif,system-ui;
@@ -38,26 +43,19 @@ const css = `
 .ai-feed span{unicode-bidi:isolate}
 .ai-feed .err{color:#f09c8a}
 .ai-feed i{color:#a89f94;font-style:normal;unicode-bidi:isolate}
-/* Fingers: name tags big enough to tap. */
 @media (pointer:coarse){.ai-name{font-size:12px;padding:7px 11px}}
-/* Avoid re-blurring the changing canvas behind each label and feed entry on touch devices. */
 @media (pointer:coarse) and (hover:none){
   .ai-name:not(.followed),.ai-feed div{background:rgba(24,22,30,.84)}
   .ai-name,.ai-feed div{backdrop-filter:none;-webkit-backdrop-filter:none}
 }
-/* Narrow screens: the feed sits above the camera buttons, shorter, in smaller type. */
 @media (max-width:640px){.ai-feed{bottom:calc(66px + env(safe-area-inset-bottom));
   max-height:24vh;font-size:11px}.ai-bubble{font-size:12px}}
 `;
 
-/** Name tags float this far above a villager's feet. */
 export const TAG_HEIGHT = 2.15;
-const at: [number, number] = [0, 0];
+const MAX_FEED_LINES = 30;
+const projectedPoint: [number, number] = [0, 0];
 
-/**
- * Project a world point to pixels of a `width` × `height` view into `out`. False when the point
- * is behind the camera.
- */
 export function project(
   m: Mat4,
   x: number,
@@ -74,17 +72,13 @@ export function project(
   return true;
 }
 
-/** DOM layer over the canvas: name tags, speech bubbles and an activity feed for spectators. */
 export class Overlay {
   private tags = new Map<number, Tag>();
   private seen = new Set<number>();
   private feed: HTMLDivElement;
 
-  /** `onSelect` fires when a spectator clicks an agent's name tag. */
   constructor(private onSelect: (agentId: number) => void) {
-    const style = document.createElement("style");
-    style.textContent = css;
-    document.head.append(style);
+    injectStyles(OVERLAY_CSS);
     this.feed = document.createElement("div");
     this.feed.className = "ai-feed";
     document.body.append(this.feed);
@@ -104,13 +98,12 @@ export class Overlay {
   }
 
   log(who: string, text: string, isError = false) {
-    // A repeat of the newest line (a chatty timer Rule, say) bumps its count instead.
-    const last = this.feed.firstElementChild as HTMLDivElement | null;
+    const newest = this.feed.firstElementChild as HTMLDivElement | null;
     const key = `${who}\u0000${text}\u0000${isError}`;
-    if (last?.dataset.key === key) {
-      const n = Number(last.dataset.count ?? 1) + 1;
-      last.dataset.count = String(n);
-      last.querySelector("i")!.textContent = ` ×${n}`;
+    if (newest?.dataset.key === key) {
+      const count = Number(newest.dataset.count ?? 1) + 1;
+      newest.dataset.count = String(count);
+      newest.querySelector("i")!.textContent = ` ×${count}`;
       return;
     }
     const line = document.createElement("div");
@@ -126,10 +119,9 @@ export class Overlay {
     repeat.dir = "ltr";
     line.append(name, " ", body, repeat);
     this.feed.prepend(line);
-    while (this.feed.childElementCount > 30) this.feed.lastElementChild!.remove();
+    while (this.feed.childElementCount > MAX_FEED_LINES) this.feed.lastElementChild!.remove();
   }
 
-  /** Place tags over heads. `width`/`height` are CSS pixels of the canvas. */
   update(
     agents: AgentView[],
     viewProj: Mat4,
@@ -144,18 +136,38 @@ export class Overlay {
       seen.add(a.id);
       let tag = this.tags.get(a.id);
       if (!tag) tag = this.createTag(a);
-      tag.swatch.style.background = a.floatsee.colors.primary;
+      const swatchColor = a.floatsee.colors.primary;
+      if (tag.lastColor !== swatchColor) {
+        tag.lastColor = swatchColor;
+        tag.swatch.style.background = swatchColor;
+      }
       if (tag.label.textContent !== a.name) {
         tag.label.textContent = a.name;
         tag.name.title = t("overlay.follow", { name: a.name });
       }
-      tag.name.classList.toggle("followed", a.id === followed);
-      if (!project(viewProj, a.x, a.y + TAG_HEIGHT, a.z, width, height, at)) {
-        tag.root.style.display = "none";
+      const isFollowed = a.id === followed;
+      if (tag.lastFollowed !== isFollowed) {
+        tag.lastFollowed = isFollowed;
+        tag.name.classList.toggle("followed", isFollowed);
+      }
+      if (!project(viewProj, a.x, a.y + TAG_HEIGHT, a.z, width, height, projectedPoint)) {
+        if (tag.visible) {
+          tag.visible = false;
+          tag.root.style.display = "none";
+        }
         continue;
       }
-      tag.root.style.display = "";
-      tag.root.style.transform = `translate(${at[0]}px, ${at[1]}px) translate(-50%, -100%)`;
+      if (!tag.visible) {
+        tag.visible = true;
+        tag.root.style.display = "";
+      }
+      const transform = `translate(${projectedPoint[0]}px, ${
+        projectedPoint[1]
+      }px) translate(-50%, -100%)`;
+      if (tag.lastTransform !== transform) {
+        tag.lastTransform = transform;
+        tag.root.style.transform = transform;
+      }
       if (tag.until && now > tag.until) {
         tag.bubble.style.opacity = "0";
         tag.until = 0;
@@ -188,7 +200,18 @@ export class Overlay {
     name.onclick = () => this.onSelect(a.id);
     root.append(bubble, name);
     document.body.append(root);
-    const tag = { root, name, swatch, label, bubble, until: 0 };
+    const tag: Tag = {
+      root,
+      name,
+      swatch,
+      label,
+      bubble,
+      until: 0,
+      lastColor: a.floatsee.colors.primary,
+      lastFollowed: false,
+      visible: true,
+      lastTransform: "",
+    };
     this.tags.set(a.id, tag);
     return tag;
   }

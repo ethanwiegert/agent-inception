@@ -11,12 +11,13 @@ import {
   type ToWorker,
 } from "./sim/protocol.ts";
 import { BlockRegistry } from "./sim/blocks.ts";
-import { glowingBlocks, LightField, lightSources } from "./sim/light.ts";
-import { Catalog } from "./sim/catalog.ts";
+import { designEmitsLight, glowingBlocks, LightField, lightSources } from "./sim/light.ts";
+import { CatalogMirror } from "./sim/catalog_store.ts";
+import type { DesignContent } from "./sim/catalog_types.ts";
 import { Objects } from "./sim/objects.ts";
 import { Props } from "./sim/props.ts";
 import type { Wish } from "./sim/board.ts";
-import type { SimEvent } from "./sim/sim.ts";
+import type { SimEvent } from "./sim/sim_types.ts";
 import type { VillageStatus } from "./sim/village.ts";
 import {
   defaultFloatsee,
@@ -37,23 +38,16 @@ export interface AgentView {
   anim: number;
   stride: number;
   color: number;
-  /** The Design they look like; null for their customizable Floatsee body. */
   body: number | null;
-  /** Custom Floatsee appearance (head shape, colors, graphic tees, expressions). */
   floatsee: FloatseeAppearance;
-  /** Current expression: happy, sad, angry, or excited. */
   expression: Expression;
-  /** Holding something overhead. */
   carrying: boolean;
-  /** Ticks left lying down after being knocked over (0: on their feet). */
   down: number;
 }
 
-/** Where an Object is drawn this frame: its Design's origin and turn. */
 export interface BodyPose {
   pos: [number, number, number];
   rot: [number, number, number, number];
-  /** The frame it was last updated in (gone from the world if not this one). */
   frame: number;
 }
 
@@ -74,57 +68,55 @@ export interface ToolResult {
   isError: boolean;
 }
 
-/**
- * The page's view of the simulation. Mirrors the world (sent whole by the worker
- * once, then patched with streamed edits) and interpolates agents between ticks.
- */
+interface FireLightPoint {
+  key: string;
+  x: number;
+  y: number;
+  z: number;
+}
+
+interface AgentLightPose {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  body: number | null;
+}
+
 export class SimClient {
   world: World | null = null;
-  /** Deterministic river/current directions mirrored for the water shader. */
   flow: WaterFlow | null = null;
   seed = 0;
-  /** The world slot this world lives in, and its name. */
   slot = 0;
   name = "";
   tick = 0;
   day = 1;
   timeOfDay = 0;
-  /** True once `day` and `timeOfDay` came from a tick for the world currently loaded. */
   hasClock = false;
-  /** Village Life as the worker last told it. */
   village: VillageStatus | null = null;
   speed = 1;
   clouds = 0.35;
   weather2: [number, number, number, number, number] = [0, 0, 0, 0.4, 0];
-  /** The cloud cover the spectator holds the sky at, or null for natural weather. */
   heldClouds: number | null = null;
-  /** The Notice Board as the worker last told it, and a counter that bumps when it changes. */
   board: Wish[] = [];
   boardVersion = 0;
   private registry = new BlockRegistry();
-  /** Mirror of the sim's props: regenerated from the seed, patched with the streamed diff. */
   props: Props | null = null;
-  /** Mirror of the sim's Objects, rasterized on the page's world too. */
   objects: Objects | null = null;
-  /** Mirror of the sim's Catalog. */
-  catalog = new Catalog();
+  catalog = new CatalogMirror();
   crops: Float32Array<ArrayBuffer> = new Float32Array(0);
   cropsVersion = 0;
-  /** The tick `crops` planting times are relative to. */
   cropsTick = 0;
   profiles: AgentProfile[] = [];
-  /** What burns now (FIRE_STRIDE each), and a counter that bumps when it changes. */
   fires: Float32Array<ArrayBuffer> = new Float32Array(0);
   firesVersion = 0;
-  /** Light from lamps, flames, fire and glowing blocks: the sim's field, worked out here too. */
   light: LightField | null = null;
-  /** Block indices of glowing blocks in the mirrored world. */
   private glowing = new Set<number>();
-  /** Something that casts light changed since the field was last brought up to date. */
   private lightStale = false;
+  private agentsHaveEmissiveBody = false;
   onReady: (world: World, caughtUp: number, notice?: string) => void = () => {};
 
-  /** Block ids for the mirrored Catalog's Materials, the same ids the sim uses. */
   get blocks(): BlockRegistry {
     return this.registry.sync(this.catalog);
   }
@@ -137,7 +129,6 @@ export class SimClient {
   private currAnimals: Float32Array<ArrayBuffer> = new Float32Array(0);
   private animalViews: AnimalView[] = [];
   private agentViews: AgentView[] = [];
-  /** Fish schools, straight from the last tick (they drift too slowly to need interpolation). */
   schools: Float32Array<ArrayBuffer> = new Float32Array(0);
   private currAt = 0;
   private prevBodies: Float32Array<ArrayBuffer> = new Float32Array(0);
@@ -145,23 +136,22 @@ export class SimClient {
   private bodiesAt = 0;
   private prevIndex = new Map<number, number>();
   private bodyViews = new Map<number, BodyPose>();
+  private lightPoseIndex = new Map<number, number>();
+  private lightFiresScratch: FireLightPoint[] = [];
+  private lightAgentsScratch: AgentLightPose[] = [];
   private frame = 0;
   private interval = 50;
   private pending = new Map<number, (r: ToolResult) => void>();
   private nextCall = 1;
-
   private slotReplies = new Map<number, (r: SlotsReply) => void>();
   private nextReq = 1;
 
   constructor(seed: number | undefined, slot: number, size?: number) {
-    // Sibling of this bundle. An itch embed serves the game from a subdirectory, so a root path
-    // (`/worker.js`) would miss it. import.meta.url is the bundled main.js.
     this.worker = new Worker(new URL("worker.js", import.meta.url), { type: "module" });
     this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
     this.send({ type: "init", seed, slot, size });
   }
 
-  /** Ask the worker about world slots: list, save, delete, export or import. */
   slots(op: SlotOp): Promise<SlotsReply> {
     const req = this.nextReq++;
     this.send({ type: "slots", req, ...op } as ToWorker);
@@ -178,7 +168,6 @@ export class SimClient {
     return new Promise((resolve) => this.pending.set(callId, resolve));
   }
 
-  /** Agents interpolated for render time `now` (ms). The returned views are reused. */
   agents(now: number): AgentView[] {
     const t = Math.min(1, Math.max(0, (now - this.currAt) / this.interval));
     const c = this.curr, n = c.length / AGENT_STRIDE;
@@ -208,8 +197,12 @@ export class SimClient {
       v.name = this.profiles[j]?.name ?? "?";
       v.body = this.profiles[j]?.body ?? null;
       v.floatsee = this.profiles[j]?.floatsee ?? defaultFloatsee(c[i + 7]);
-      v.x = mix(p, c, i + 1, t), v.y = mix(p, c, i + 2, t), v.z = mix(p, c, i + 3, t);
-      v.yaw = p[i + 4] + dyaw * t, v.anim = c[i + 5], v.stride = mix(p, c, i + 6, t);
+      v.x = mix(p, c, i + 1, t);
+      v.y = mix(p, c, i + 2, t);
+      v.z = mix(p, c, i + 3, t);
+      v.yaw = p[i + 4] + dyaw * t;
+      v.anim = c[i + 5];
+      v.stride = mix(p, c, i + 6, t);
       v.color = c[i + 7];
       v.carrying = c[i + 8] > 0;
       v.down = mix(p, c, i + 9, t);
@@ -218,7 +211,6 @@ export class SimClient {
     return views;
   }
 
-  /** Objects' poses interpolated for render time `now` (ms), by id. The map is reused. */
   bodies(now: number): Map<number, BodyPose> {
     const t = Math.min(1, Math.max(0, (now - this.bodiesAt) / this.interval));
     const c = this.currBodies, p = this.prevBodies, out = this.bodyViews;
@@ -232,23 +224,21 @@ export class SimClient {
       if (!v) out.set(id, v = { pos: [0, 0, 0], rot: [0, 0, 0, 1], frame });
       v.frame = frame;
       for (let k = 0; k < 3; k++) v.pos[k] = src[j + 1 + k] + (c[i + 1 + k] - src[j + 1 + k]) * t;
-      // nlerp, the short way round.
       let dot = 0;
       for (let k = 0; k < 4; k++) dot += src[j + 4 + k] * c[i + 4 + k];
       const sgn = dot < 0 ? -1 : 1;
-      let l = 0;
+      let lenSq = 0;
       for (let k = 0; k < 4; k++) {
         v.rot[k] = src[j + 4 + k] * sgn + (c[i + 4 + k] - src[j + 4 + k] * sgn) * t;
-        l += v.rot[k] * v.rot[k];
+        lenSq += v.rot[k] * v.rot[k];
       }
-      l = Math.sqrt(l) || 1;
-      for (let k = 0; k < 4; k++) v.rot[k] /= l;
+      const len = Math.sqrt(lenSq) || 1;
+      for (let k = 0; k < 4; k++) v.rot[k] /= len;
     }
     for (const [id, v] of out) if (v.frame !== frame) out.delete(id);
     return out;
   }
 
-  /** Animals interpolated for render time `now` (ms). The returned views are reused. */
   animals(now: number): AnimalView[] {
     const t = Math.min(1, Math.max(0, (now - this.currAt) / this.interval));
     const c = this.currAnimals, n = c.length / ANIMAL_STRIDE;
@@ -269,9 +259,14 @@ export class SimClient {
         stride: 0,
         flags: 0,
       };
-      v.id = c[i], v.species = c[i + 1];
-      v.x = mix(p, c, i + 2, t), v.y = mix(p, c, i + 3, t), v.z = mix(p, c, i + 4, t);
-      v.yaw = p[i + 5] + dyaw * t, v.anim = c[i + 6], v.stride = mix(p, c, i + 7, t);
+      v.id = c[i];
+      v.species = c[i + 1];
+      v.x = mix(p, c, i + 2, t);
+      v.y = mix(p, c, i + 3, t);
+      v.z = mix(p, c, i + 4, t);
+      v.yaw = p[i + 5] + dyaw * t;
+      v.anim = c[i + 6];
+      v.stride = mix(p, c, i + 7, t);
       v.flags = c[i + 8];
     }
     return views;
@@ -287,11 +282,8 @@ export class SimClient {
       this.seed = msg.seed;
       this.slot = msg.slot;
       this.name = msg.name;
-      // The tick that follows carries this world's clock. Until then the old one must not look
-      // like a skip into the new world.
       this.hasClock = false;
-      this.catalog = Catalog.load(msg.catalog);
-      // The worker's world and props as they stand: nothing to regenerate on the main thread.
+      this.catalog = CatalogMirror.fromSave(msg.catalog);
       const world = World.fromData(msg.world);
       this.props = new Props(world, msg.props.generated, this.catalog);
       this.props.applyDiff(msg.props.diff);
@@ -303,6 +295,8 @@ export class SimClient {
       this.glowing = glowingBlocks(world, this.blocks);
       this.fires = new Float32Array(0);
       this.firesVersion++;
+      this.profiles = [];
+      this.agentsHaveEmissiveBody = false;
       this.lightStale = true;
       this.prev = this.curr = new Float32Array(0);
       this.prevAnimals = this.currAnimals = new Float32Array(0);
@@ -320,6 +314,36 @@ export class SimClient {
     for (const r of results) {
       this.pending.get(r.callId)?.({ text: r.text, isError: r.isError });
       this.pending.delete(r.callId);
+    }
+  }
+
+  private refreshEmissiveBodies() {
+    this.agentsHaveEmissiveBody = false;
+    const farmer = this.catalog.byName("farmer");
+    const fallback = farmer && this.catalog.current(farmer);
+    const fallbackEmits = fallback?.kind === "design" &&
+      designEmitsLight(this.catalog, fallback.content as DesignContent);
+    for (const profile of this.profiles) {
+      if (profile.body === null) {
+        if (fallbackEmits) {
+          this.agentsHaveEmissiveBody = true;
+          return;
+        }
+        continue;
+      }
+      const chosen = this.catalog.get(profile.body);
+      const current = chosen && this.catalog.current(chosen);
+      const isBodyDesign = current?.kind === "design" &&
+        (current.content as DesignContent).parts.some((p) => p.role === "body");
+      if (isBodyDesign) {
+        if (designEmitsLight(this.catalog, current.content as DesignContent)) {
+          this.agentsHaveEmissiveBody = true;
+          return;
+        }
+      } else if (fallbackEmits) {
+        this.agentsHaveEmissiveBody = true;
+        return;
+      }
     }
   }
 
@@ -350,6 +374,7 @@ export class SimClient {
       const d = msg.catalog;
       this.catalog.mirror(d.entries, d.status ?? [], d.proposals);
     }
+    if (msg.profiles || msg.catalog) this.refreshEmissiveBodies();
     if (msg.props && this.props) this.props.reset(msg.props);
     if (msg.crops) {
       this.crops = msg.crops;
@@ -362,10 +387,9 @@ export class SimClient {
       this.fires = msg.fires;
       this.firesVersion++;
     }
-    // Villagers' worn-body lights ride on positions and profiles, which stream every tick.
     if (
-      msg.objects || msg.bodies || msg.fires || msg.catalog || msg.agents || msg.profiles ||
-      msg.edits.length
+      msg.objects || msg.bodies || msg.fires || msg.catalog || msg.profiles ||
+      msg.edits.length > 0 || (this.agentsHaveEmissiveBody && msg.agents.length > 0)
     ) {
       this.lightStale = true;
     }
@@ -374,7 +398,6 @@ export class SimClient {
       this.currBodies = msg.bodies;
       this.bodiesAt = now;
     } else if (this.currBodies !== this.prevBodies) {
-      // Nothing moved this tick: hold the last pose.
       this.prevBodies = this.currBodies;
     }
     for (const event of msg.events) this.onEvent(event);
@@ -384,7 +407,7 @@ export class SimClient {
   private applyEdits(world: World, edits: Int32Array) {
     const blocks = this.blocks;
     for (let i = 0; i < edits.length; i += 4) {
-      const [x, y, z, b] = [edits[i], edits[i + 1], edits[i + 2], edits[i + 3]];
+      const x = edits[i], y = edits[i + 1], z = edits[i + 2], b = edits[i + 3];
       world.set(x, y, z, b);
       const index = world.index(x, y, z);
       if (blocks.get(b)?.glows) this.glowing.add(index);
@@ -393,35 +416,45 @@ export class SimClient {
     }
   }
 
-  /**
-   * Bring the light field up to date with what casts light, as of the last tick (moving lamps
-   * relight once a tick, not every frame). True if any of it changed.
-   */
   updateLight(): boolean {
     if (!this.lightStale || !this.light || !this.world || !this.objects) return false;
     this.lightStale = false;
-    const poses = new Map<number, number>();
+    const poses = this.lightPoseIndex;
+    poses.clear();
     const c = this.currBodies;
     for (let i = 0; i < c.length; i += BODY_STRIDE) poses.set(c[i], i);
-    const fires: { key: string; x: number; y: number; z: number }[] = [];
-    for (let i = 0; i < this.fires.length; i += FIRE_STRIDE) {
-      const f = this.fires;
+
+    const fires = this.lightFiresScratch;
+    fires.length = 0;
+    const fireData = this.fires;
+    for (let i = 0; i < fireData.length; i += FIRE_STRIDE) {
       fires.push({
-        key: `${f[i + 6]}:${f[i]}:${f[i + 2]}:${f[i + 4]}:${f[i + 7]}`,
-        x: (f[i] + f[i + 1]) / 2,
-        y: f[i + 2] + (f[i + 3] - f[i + 2]) * 0.6,
-        z: (f[i + 4] + f[i + 5]) / 2,
+        key: `${fireData[i + 6]}:${fireData[i]}:${fireData[i + 2]}:${fireData[i + 4]}:${
+          fireData[i + 7]
+        }`,
+        x: (fireData[i] + fireData[i + 1]) / 2,
+        y: fireData[i + 2] + (fireData[i + 3] - fireData[i + 2]) * 0.6,
+        z: (fireData[i + 4] + fireData[i + 5]) / 2,
       });
     }
-    const a = this.curr;
-    const agents = this.profiles.map((p, j) => ({
-      id: a[j * AGENT_STRIDE],
-      x: a[j * AGENT_STRIDE + 1],
-      y: a[j * AGENT_STRIDE + 2],
-      z: a[j * AGENT_STRIDE + 3],
-      yaw: a[j * AGENT_STRIDE + 4],
-      body: p.body,
-    }));
+
+    const agents = this.lightAgentsScratch;
+    agents.length = 0;
+    if (this.agentsHaveEmissiveBody) {
+      const a = this.curr;
+      for (let j = 0; j < this.profiles.length; j++) {
+        const base = j * AGENT_STRIDE;
+        agents.push({
+          id: a[base],
+          x: a[base + 1],
+          y: a[base + 2],
+          z: a[base + 3],
+          yaw: a[base + 4],
+          body: this.profiles[j].body,
+        });
+      }
+    }
+
     return this.light.update(lightSources({
       catalog: this.catalog,
       objects: this.objects.list,

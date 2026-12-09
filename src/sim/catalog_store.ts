@@ -1,4 +1,11 @@
-import type { CatalogLookup, Entry, Kind, Proposal, RelationContent } from "./catalog_types.ts";
+import type {
+  CatalogLookup,
+  CatalogSave,
+  Entry,
+  Kind,
+  Proposal,
+  RelationContent,
+} from "./catalog_types.ts";
 
 const MAX_REPLACEMENT_CHAIN = 16;
 
@@ -9,6 +16,13 @@ export class CatalogMirror implements CatalogLookup {
   statusVersion = 0;
   private names = new Map<string, Entry>();
   private relationIndex = new Map<number, Entry[]>();
+
+  static fromSave(data: CatalogSave): CatalogMirror {
+    const mirror = new CatalogMirror();
+    for (const entry of data.entries) mirror.insertEntry(entry);
+    mirror.proposals = data.proposals;
+    return mirror;
+  }
 
   get(id: number): Entry | undefined {
     return this.entries[id - 1];

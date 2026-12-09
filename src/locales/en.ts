@@ -1,7 +1,3 @@
-/**
- * Source-of-truth English strings for the client UI and agent startup scripts.
- * Every other locale pack is type-checked against `Messages` so missing keys fail `deno task check`.
- */
 export const en = {
   "meta.title": "agent-inception: a sandbox AI agents live in while you watch",
   "meta.description":

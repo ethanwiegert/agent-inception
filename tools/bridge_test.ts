@@ -8,7 +8,6 @@ const upgrade = (path: string, origin?: string) =>
 
 Deno.test("bridge: another site can't open the game socket on localhost", async () => {
   const { route } = createBridge();
-  // The itch embed CDNs are allowed on the hosted relay only. This secretless room stays closed.
   for (
     const origin of [
       "https://evil.example",

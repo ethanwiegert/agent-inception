@@ -430,15 +430,19 @@ export function deviceLit(o: WorldObject, part: number): boolean {
   return o.devices?.[part]?.on !== false;
 }
 
+export function designEmitsLight(catalog: CatalogLookup, design: DesignContent): boolean {
+  return design.parts.some((part) => {
+    const kind = deviceKind(part.part);
+    if (kind === "lamp" || kind === "flame") return true;
+    const material = catalog.byName(part.material)?.content as MaterialContent | undefined;
+    return (material?.glows ?? 0) > 0;
+  });
+}
+
 export function lightSources(input: LightInputs): LightSource[] {
   const out: LightSource[] = [];
   const materialOf = (name: string) =>
     input.catalog.byName(name)?.content as MaterialContent | undefined;
-  const designEmitsLight = (design: DesignContent) =>
-    design.parts.some((part) => {
-      const kind = deviceKind(part.part);
-      return kind === "lamp" || kind === "flame" || (materialOf(part.material)?.glows ?? 0) > 0;
-    });
 
   const emitDesignLights = (
     prefix: string,
@@ -485,7 +489,7 @@ export function lightSources(input: LightInputs): LightSource[] {
     const entry = input.catalog.get(obj.design);
     if (entry?.kind !== "design") continue;
     const design = entry.content as DesignContent;
-    if (!designEmitsLight(design)) continue;
+    if (!designEmitsLight(input.catalog, design)) continue;
     emitDesignLights(
       `o${obj.id}`,
       design,
@@ -506,7 +510,7 @@ export function lightSources(input: LightInputs): LightSource[] {
     }
     if (designEntry?.kind !== "design") continue;
     const design = designEntry.content as DesignContent;
-    if (!designEmitsLight(design)) continue;
+    if (!designEmitsLight(input.catalog, design)) continue;
     emitDesignLights(
       `a${agent.id}`,
       design,

@@ -1,7 +1,5 @@
-/**
- * Production build: minified `dist/main.js` + `dist/worker.js`, with `web/` copied in beside them,
- * so `dist/` is the whole static site (what `wrangler deploy` uploads as assets).
- */
+import { BUNDLE_ENTRYPOINTS } from "./serve.ts";
+
 const bundle = await new Deno.Command(Deno.execPath(), {
   args: [
     "bundle",
@@ -9,24 +7,26 @@ const bundle = await new Deno.Command(Deno.execPath(), {
     "--minify",
     "--outdir",
     "dist",
-    "src/main.ts",
-    "src/worker.ts",
+    ...BUNDLE_ENTRYPOINTS,
   ],
   stdout: "inherit",
   stderr: "inherit",
 }).output();
 if (!bundle.success) Deno.exit(1);
 
-async function copy(from: string, to: string) {
+async function copyDir(from: string, to: string) {
   await Deno.mkdir(to, { recursive: true });
-  for await (const e of Deno.readDir(from)) {
-    if (e.isDirectory) await copy(`${from}/${e.name}`, `${to}/${e.name}`);
-    else if (e.isFile) await Deno.copyFile(`${from}/${e.name}`, `${to}/${e.name}`);
+  for await (const entry of Deno.readDir(from)) {
+    if (entry.isDirectory) await copyDir(`${from}/${entry.name}`, `${to}/${entry.name}`);
+    else if (entry.isFile) await Deno.copyFile(`${from}/${entry.name}`, `${to}/${entry.name}`);
   }
 }
-await copy("web", "dist");
-let bytes = 0;
-for await (const e of Deno.readDir("dist")) {
-  if (e.isFile) bytes += (await Deno.stat(`dist/${e.name}`)).size;
+
+await copyDir("web", "dist");
+let topLevelBytes = 0;
+for await (const entry of Deno.readDir("dist")) {
+  if (entry.isFile) topLevelBytes += (await Deno.stat(`dist/${entry.name}`)).size;
 }
-console.log(`dist/ ready: ${(bytes / 1024).toFixed(0)} KB at the top level, web/ copied in`);
+console.log(
+  `dist/ ready: ${(topLevelBytes / 1024).toFixed(0)} KB at the top level, web/ copied in`,
+);
