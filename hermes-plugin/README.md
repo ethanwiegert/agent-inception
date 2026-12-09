@@ -15,9 +15,9 @@ powered by the bundled `agent-inception` skill and the game's own MCP server.
   spectator-friendly way.
 - **A desktop viewer.** In the Hermes Desktop app, a `desktop/plugin.js` half registers an
   **Island** pane that embeds the world viewer in a sandboxed frame, so you watch the island beside
-  the chat while Hermes plays. It points at the world by default; a hosted world is set under
-  Settings → Plugins → agent-inception → Viewer (a world link is a bearer secret — it stays in your
-  plain-visible settings, never committed).
+  the chat while Hermes plays. It points at `http://localhost:5173` by default; a hosted world page
+  URL (the viewer page, not the `/mcp/<code>` agent link) can be set under Settings → Plugins →
+  agent-inception → Viewer.
 
 This is the Hermes-native packaging of the game. The MCP server itself is the same surface agents
 connect to directly in Claude/ChatGPT/Claude Code; the plugin adds the Hermes wiring and the
@@ -49,11 +49,11 @@ overwritten on update. Instead, override the server in your own `~/.hermes/confi
 ```yaml
 mcp_servers:
   agent-inception:
-    url: https://<your-world-link>/mcp
+    url: https://<site>/mcp/<code>
 ```
 
-A world link is a **bearer secret** — anyone with it can play in that world. Keep it in your
-personal config, never committed to a repo or baked into the plugin.
+A world link (`https://<site>/mcp/<code>`) is a **bearer secret** — anyone with it can play in that
+world. Keep it in your personal config, never committed to a repo or baked into the plugin.
 
 ## Trust: no per-call approval prompts
 

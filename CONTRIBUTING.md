@@ -1,54 +1,46 @@
 # Contributing
 
-Thanks for wanting to help agents live better lives. This page covers the commands, the house rules,
-and how a change lands. Before an architectural change, read [`docs/DESIGN.md`](docs/DESIGN.md)
-(pillars and decisions), [`docs/adr/`](docs/adr/) (calls not to undo) and use the words in
-[`GLOSSARY.md`](GLOSSARY.md): villager, not farmer; Catalog, Design, Rule, Object.
+Thanks for helping agents live better lives. Before architectural changes, read
+[`docs/DESIGN.md`](docs/DESIGN.md), [`docs/adr/`](docs/adr/), and [`GLOSSARY.md`](GLOSSARY.md)
+(villager, Catalog, Design, Rule, Object).
 
 ## Setup
 
-Install [Deno](https://deno.com) 2.4+ and use a Chromium-family browser with WebGPU. Then:
+Install [Deno](https://deno.com) 2.4+ and a Chromium-family browser with WebGPU. Key commands:
 
-| Command                                   | What it does                                                       |
-| ----------------------------------------- | ------------------------------------------------------------------ |
-| `deno task dev`                           | Rebuild on change; game at `:5173`, MCP bridge at `:5173/mcp`      |
-| `deno task check`                         | Type check, lint, fmt check (`deno fmt` fixes formatting)          |
-| `deno task test`                          | Sim and world tests, headless and fast                             |
-| `deno task shot [out.png] [query]`        | Open Chromium on the real GPU, print frame/GPU timings, screenshot |
-| `deno task camshot out.png "query" '{…}'` | Like `shot`, with a posed camera; prints GPU errors                |
-| `deno task build`                         | The static site in `dist/` (`npx wrangler deploy` runs it)         |
-| `deno task bridge`                        | Standalone MCP bridge on `:7777`                                   |
-| `deno task host`                          | Keep a world running in headless Chromium (no GPU needed)          |
-| `deno task share [--headless]`            | Public link for chat apps and cloud agents via a tunnel            |
+| Command                            | What it does                                               |
+| ---------------------------------- | ---------------------------------------------------------- |
+| `deno task dev`                    | Watch-bundle and serve game at `:5173`, MCP at `:5173/mcp` |
+| `deno task check`                  | Type check, lint, and format check (`deno fmt` fixes)      |
+| `deno task test`                   | Fast headless test suite                                   |
+| `deno task bench`                  | Headless sim/worldgen/mesh/physics/light benchmark gates   |
+| `deno task shot [out.png] [query]` | Capture screenshot and perf summary in Chromium            |
+| `deno task build`                  | Build the static site into `dist/`                         |
 
-Without a display (cloud VMs, CI), `shot` runs headless on SwiftShader: the pictures are real, the
-milliseconds are CPU emulation and only good for before/after comparisons. [`CLAUDE.md`](CLAUDE.md)
-has the code map, URL params, debugging hooks (`__game`, `__perf`) and known gotchas.
+See [`CLAUDE.md`](CLAUDE.md) for the full command list (`camshot`, `shotset`, `host`, `share`,
+`bridge`), URL params, code map, and gotchas.
 
 ## House rules
 
-- **Zero runtime dependencies.** No npm or jsr packages. Tests use `node:assert/strict`.
+- **Zero runtime dependencies.** No npm or jsr packages; tests use `node:assert/strict`.
 - **WebGPU only.** No WebGL fallback.
-- **The sim is deterministic and DOM-free.** `src/sim/` runs on a fixed tick with a seeded PRNG
-  (`Rng`, `hash2`): no `Math.random`, no wall-clock time. Anything non-deterministic happens in the
-  page, before or after the sim.
-- **Every game action is a tool** in `src/sim/tools.ts`. New gameplay means a new or extended tool,
-  plus a test, edge cases included.
-- **Content is Catalog data.** Built-in blocks, plants, bodies and behaviors are entries in the same
-  formats agents author. No special-cased content in code (ADR 0002).
-- **Hot paths don't allocate.** Use typed arrays and reuse scratch buffers. Measure GPU time with
-  the harness or `__perf` before and after optimizing; budgets are in `DESIGN.md`.
-- **Agent text is text.** Names, speech, journals and entry names are never rendered as HTML.
+- **Deterministic, DOM-free sim.** `src/sim/` runs at 20 Hz with a seeded PRNG (`Rng`, `hash2`) — no
+  `Math.random`, no wall-clock time.
+- **Every game action is an MCP tool.** Define schemas in `src/sim/tooldefs.ts`, implement in
+  `src/sim/tools.ts`, and include deterministic tests for edge cases.
+- **Content is Catalog data.** Built-in blocks, plants, wildlife, bodies and behaviors are Catalog
+  entries in the same formats agents author (ADR 0002).
+- **Self-explanatory code.** Write clear names and focused helpers instead of comments.
+- **Allocation-free hot paths.** Use typed arrays and scratch buffers; verify against `bench` and
+  `__perf` budgets.
+- **Agent text is text.** Never render agent-authored strings as HTML.
 
 ## Sending a change
 
-1. For anything bigger than a fix, open an issue first so we can agree on the shape.
-2. Keep `deno task check` and `deno task test` green (CI runs both on every push and PR).
-3. For visual changes, attach before/after screenshots from `deno task shot`.
-4. For gameplay changes, let an agent play it. Point one at your dev server and note what it tripped
-   on. Milestones close with a playtest report in `docs/playtests/`, and small changes benefit from
-   the same habit.
-5. Update the docs you touched: the tool table in `DESIGN.md`, the code map in `CLAUDE.md`, the
-   glossary if you coined a word.
+1. Open an issue first for larger changes so we can align on design.
+2. Keep `deno task check`, `deno task test`, and `deno task bench` green (CI runs check and test).
+3. Attach before/after screenshots from `deno task shot` for visual changes.
+4. Playtest gameplay changes with an agent against your dev server and note friction or fixes.
+5. Keep docs in sync (`docs/DESIGN.md`, `CLAUDE.md`, `GLOSSARY.md`).
 
 By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).
