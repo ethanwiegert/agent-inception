@@ -85,6 +85,8 @@ const startupMs = {
   renderer: 0,
   firstFrame: 0,
   firstFrameDone: 0,
+  deferred: 0,
+  terrainComplete: 0,
   pipelines: 0,
   meshing: 0,
   resources: 0,
@@ -113,6 +115,8 @@ let linkState: LinkState = "connecting";
 let link: Link | null = null;
 let ephemeral = false;
 let renderer: Renderer | null = null;
+let deferredStartedFor: Renderer | null = null;
+let pendingMeshing: Promise<void> = Promise.resolve();
 let rendererBuild = 0;
 let pipelines = compilePipelines();
 let camera: Camera | null = null;
@@ -132,7 +136,11 @@ if (config.weatherPreset !== null) {
   });
 }
 if (config.sandbox !== undefined) client.send({ type: "villageLife", on: !config.sandbox });
-addEventListener("visibilitychange", () => document.hidden && client.send({ type: "save" }));
+addEventListener("visibilitychange", () => {
+  if (!document.hidden) return;
+  client.send({ type: "save" });
+  if (renderer && deferredStartedFor !== renderer) void ensureDeferred(renderer);
+});
 
 const toggleFollow = (id: number | null) => {
   if (!camera) return;
@@ -154,7 +162,6 @@ function compilePipelines(): Promise<RendererPipelines> {
   return compileRendererPipelines(gpu.device, {
     lightweight: config.mobile || gpu.softwareGpu,
     outputFormat: gpu.format,
-    quality: "low",
   });
 }
 
@@ -165,7 +172,7 @@ function createRenderer(
 ): Renderer {
   const instance = new Renderer(gpu.device, world, compiled, resources);
   instance.debug = config.debugFlags;
-  instance.quality = "low";
+  instance.quality = instance.deferredReady ? governor.quality : "low";
   instance.grassDensity = grassForQuality(governor.quality, config.fixedGrass, gpu.softwareGpu);
   return instance;
 }
@@ -176,12 +183,25 @@ function reportPipelineError(e: unknown) {
   console.error(message);
 }
 
+function ensureDeferred(target: Renderer): Promise<void> {
+  deferredStartedFor = target;
+  return target.compileDeferredPipelines(["rgba8unorm"]).then(() => {
+    if (renderer === target) {
+      startupMs.deferred ||= performance.now();
+      applyQualityToRenderer();
+    }
+  }, reportPipelineError);
+}
+
 async function rebuildRenderer(world: NonNullable<SimClient["world"]>) {
   const build = ++rendererBuild;
   renderer?.destroy();
   renderer = null;
+  deferredStartedFor = null;
   const meshing = meshPool.mesh(world);
-  void meshing.then(() => startupMs.meshing ||= performance.now());
+  void meshing.then(() => {
+    startupMs.meshing ||= performance.now();
+  });
   const resources = new WorldResources(gpu.device, world, config.mobile || gpu.softwareGpu);
   resources.prepare(client.props, client.tick);
   startupMs.resources ||= performance.now();
@@ -207,9 +227,15 @@ async function rebuildRenderer(world: NonNullable<SimClient["world"]>) {
   renderer = instance;
   readyMs ||= performance.now();
   startupMs.renderer ||= readyMs;
-  void meshing.then((premeshed) => {
+  pendingMeshing = meshing.then((premeshed) => {
     if (renderer === instance) instance.setPremeshed(premeshed);
   });
+  if (instance.deferredReady) {
+    deferredStartedFor = instance;
+    startupMs.deferred ||= performance.now();
+  } else if (config.headless || document.hidden) {
+    void ensureDeferred(instance);
+  }
 }
 
 function resetFrameTiming() {
@@ -227,6 +253,7 @@ gpu.setCallbacks({
     rendererBuild++;
     renderer?.destroy();
     renderer = null;
+    deferredStartedFor = null;
     governor.stepDownForRecovery();
     resize();
   },
@@ -266,6 +293,14 @@ const capturer = createCapturer({
   agents: (now) => client.agents(now),
   draw,
   whoIs,
+  prepare: async () => {
+    const current = renderer;
+    if (!current) return;
+    await Promise.all([ensureDeferred(current), pendingMeshing]);
+  },
+  onCaptured: () => {
+    if (config.headless) startupMs.firstFrameDone ||= performance.now();
+  },
 });
 
 async function handleTool(
@@ -641,7 +676,11 @@ function draw(now: number, out: RenderTarget, capture = false) {
     out,
     capture,
   );
-  if (capture) return agents;
+  if (renderer.terrainReady) startupMs.terrainComplete ||= performance.now();
+  if (capture) {
+    if (config.headless) startupMs.firstFrame ||= performance.now();
+    return agents;
+  }
   overlay.update(agents, camera.viewProj, cssWidth, cssHeight, now, camera.follow);
   updatePanel(now, agents);
   return agents;
@@ -669,17 +708,15 @@ function frame(now: number) {
   stats.tick(now);
   draw(now, target);
   gpu.liveFrames?.track();
-  if (!startupMs.firstFrame) markFirstFrame();
+  if (deferredStartedFor !== renderer) scheduleDeferred(renderer);
 }
 
-function markFirstFrame() {
-  startupMs.firstFrame = performance.now();
+function scheduleDeferred(target: Renderer) {
+  deferredStartedFor = target;
+  startupMs.firstFrame ||= performance.now();
   void gpu.device.queue.onSubmittedWorkDone().then(() => {
-    startupMs.firstFrameDone = performance.now();
-    const current = renderer;
-    current?.compileDeferredPipelines(["rgba8unorm"]).then(() => {
-      if (renderer === current) applyQualityToRenderer();
-    }).catch(reportPipelineError);
-  });
+    startupMs.firstFrameDone ||= performance.now();
+    if (renderer === target) void ensureDeferred(target);
+  }, () => {});
 }
 requestAnimationFrame(frame);

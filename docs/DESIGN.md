@@ -144,8 +144,8 @@ runs offscreen in the page (`src/capture.ts`), and all other tools run as genera
 
 ## Performance budgets
 
-- **Transfer & startup:** < 2 MB first-frame transfer (~724 KB `main.js` + ~371 KB `worker.js`
-  minified); < 1.5 s to drawable world (`readyMs`).
+- **Transfer & startup:** < 2 MB first-frame transfer (~700 KB `main.js` + ~376 KB `worker.js` +
+  ~14 KB `mesh_worker.js` minified); < 1.5 s to drawable world (`readyMs`).
 - **Headless sim gates (`deno task bench`, enforced in CI/dev):**
   - `sim_empty_200ticks`: < 1.5 ms/tick (current ~0.18 ms)
   - `wildlife_512_200ticks`: < 2.0 ms/tick (current ~0.09 ms)

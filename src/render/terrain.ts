@@ -76,8 +76,14 @@ export async function compileTerrain(
       depthBiasSlopeScale: 2.5,
     },
   });
-  return { chunkLayout, pipeline: await pipeline, shadowPipeline: await shadowPipeline };
+  const [mainPipeline, shadow] = await Promise.all([pipeline, shadowPipeline]);
+  return { chunkLayout, pipeline: mainPipeline, shadowPipeline: shadow };
 }
+
+const INITIAL_CPU_CHUNKS = 32;
+const INITIAL_BUDGET_MS = 8;
+const PREMESHED_CHUNKS_PER_FRAME = 64;
+const PREMESHED_BUDGET_MS = 6;
 
 export class TerrainRenderer {
   totalQuads = 0;
@@ -95,6 +101,7 @@ export class TerrainRenderer {
   private pipeline: GPURenderPipeline;
   private shadowPipeline: GPURenderPipeline;
   private premeshed: PremeshedChunks | null = null;
+  private premeshedRemaining = 0;
 
   constructor(
     private device: GPUDevice,
@@ -136,6 +143,18 @@ export class TerrainRenderer {
 
   setPremeshed(premeshed: PremeshedChunks) {
     this.premeshed = premeshed;
+    let count = 0;
+    for (let i = 0; i < premeshed.verts.length; i++) {
+      if (premeshed.verts[i] !== null) count++;
+    }
+    this.premeshedRemaining = count;
+  }
+
+  hasDirtyChunks(): boolean {
+    for (let i = 0; i < this.chunks.length; i++) {
+      if (this.chunks[i].version !== this.world.chunkVersion[i]) return true;
+    }
+    return false;
   }
 
   setBlocks(blocks: BlockRegistry) {
@@ -180,6 +199,8 @@ export class TerrainRenderer {
     }
     if (!dirty.length) {
       this.warmedUp = true;
+      this.premeshed = null;
+      this.premeshedRemaining = 0;
       return 0;
     }
     if (dirty.length > 1) {
@@ -192,19 +213,32 @@ export class TerrainRenderer {
         return ax * ax + az * az - (bx * bx + bz * bz);
       });
     }
+    const initial = !this.warmedUp;
+    const flushAll = !Number.isFinite(maxChunks);
+    const cpuLimit = initial ? INITIAL_CPU_CHUNKS : maxChunks;
+    const cpuBudget = initial ? INITIAL_BUDGET_MS : budgetMs;
+    const uploadBudget = initial ? INITIAL_BUDGET_MS : Math.max(budgetMs, PREMESHED_BUDGET_MS);
     let rebuilt = 0;
+    let cpuMeshed = 0;
     const startTime = performance.now();
     for (let d = 0; d < dirty.length; d++) {
-      const initial = !this.warmedUp;
-      const chunkLimit = initial ? 32 : maxChunks;
-      const budget = initial ? 8 : budgetMs;
-      if (rebuilt >= chunkLimit || performance.now() - startTime >= budget) break;
       const i = dirty[d];
       const chunk = this.chunks[i];
       const version = this.world.chunkVersion[i];
       if (chunk.version === version) continue;
-      const verts = this.takePremeshed(i, version) ??
+      const hasPre = this.hasPremeshed(i, version);
+      if (!flushAll) {
+        const elapsed = performance.now() - startTime;
+        if (hasPre) {
+          if (rebuilt >= PREMESHED_CHUNKS_PER_FRAME || elapsed >= uploadBudget) break;
+        } else {
+          if (cpuMeshed >= cpuLimit || elapsed >= cpuBudget) break;
+        }
+      }
+      const preVerts = hasPre ? this.takePremeshed(i, version) : null;
+      const verts = preVerts ??
         meshChunk(this.world, i % this.world.chunksX, Math.floor(i / this.world.chunksX));
+      if (!preVerts) cpuMeshed++;
       const nextQuads = verts.length / 8;
       this.totalQuads += nextQuads - chunk.quads;
       chunk.quads = nextQuads;
@@ -227,15 +261,32 @@ export class TerrainRenderer {
       rebuilt++;
     }
     this.warmedUp = true;
-    this.premeshed = null;
+    if (this.premeshed && (this.premeshedRemaining <= 0 || !this.hasDirtyChunks())) {
+      this.premeshed = null;
+      this.premeshedRemaining = 0;
+    }
     return rebuilt;
+  }
+
+  private hasPremeshed(index: number, version: number): boolean {
+    const premeshed = this.premeshed;
+    if (!premeshed || premeshed.verts[index] === null) return false;
+    if (premeshed.versions[index] !== version) {
+      premeshed.verts[index] = null;
+      this.premeshedRemaining--;
+      return false;
+    }
+    return true;
   }
 
   private takePremeshed(index: number, version: number): Uint32Array | null {
     const premeshed = this.premeshed;
     if (!premeshed || premeshed.versions[index] !== version) return null;
     const verts = premeshed.verts[index];
-    premeshed.verts[index] = null;
+    if (verts !== null) {
+      premeshed.verts[index] = null;
+      this.premeshedRemaining--;
+    }
     return verts;
   }
 

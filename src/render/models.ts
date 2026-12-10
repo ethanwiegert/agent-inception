@@ -423,12 +423,12 @@ export async function compileModels(device: GPUDevice, layouts: Layouts): Promis
       depthBiasSlopeScale: 2.5,
     },
   });
-  return {
-    culling: await culling,
-    layout,
-    pipeline: await pipeline,
-    shadowPipeline: await shadowPipeline,
-  };
+  const [cullingResult, mainPipeline, shadow] = await Promise.all([
+    culling,
+    pipeline,
+    shadowPipeline,
+  ]);
+  return { culling: cullingResult, layout, pipeline: mainPipeline, shadowPipeline: shadow };
 }
 
 export class ModelRenderer {

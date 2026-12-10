@@ -182,10 +182,9 @@ export interface RendererPipelines {
 
 export async function compileRendererPipelines(
   device: GPUDevice,
-  options: RendererOptions & { outputFormat: GPUTextureFormat; quality: Quality },
+  options: RendererOptions & { outputFormat: GPUTextureFormat },
 ): Promise<RendererPipelines> {
   const lightweight = options.lightweight ?? false;
-  const high = options.quality === "high";
   const compileStart = performance.now();
   const compileMs: Record<string, number> = {};
   const layouts = createLayouts(device, lightweight ? 1 : 4);
@@ -196,45 +195,12 @@ export async function compileRendererPipelines(
     }).catch((e) => {
       throw new Error(`${name}: ${e instanceof Error ? e.message : String(e)}`);
     });
-  const [
-    terrain,
-    grass,
-    water,
-    sky,
-    post,
-    models,
-    decals,
-    crops,
-    particles,
-    rain,
-    life,
-    depthDown,
-    ao,
-    shafts,
-  ] = await Promise.all([
+  const [terrain, grass, water, sky, post] = await Promise.all([
     named("terrain", compileTerrain(device, layouts)),
     named("grass", compileGrass(device, layouts, lightweight)),
-    named("water", compileWater(device, layouts, waterVariant(options.quality !== "low", high))),
+    named("water", compileWater(device, layouts, waterVariant(false, false))),
     named("sky", compileSky(device, layouts)),
     named("post", compilePost(device, layouts, options.outputFormat)),
-    named("models", Promise.resolve(null)),
-    named("decals", Promise.resolve(null)),
-    named("crops", Promise.resolve(null)),
-    named("particles", Promise.resolve(null)),
-    named("rain", Promise.resolve(null)),
-    named("life", Promise.resolve(null)),
-    named(
-      "depthDown",
-      options.quality === "low" ? Promise.resolve(null) : compileDepthDown(device, layouts),
-    ),
-    named(
-      "ao",
-      options.quality === "low" ? Promise.resolve(null) : compileAo(device, layouts, high),
-    ),
-    named(
-      "shafts",
-      options.quality === "low" ? Promise.resolve(null) : compileShafts(device, layouts, high),
-    ),
   ]);
   return {
     lightweight,
@@ -244,20 +210,19 @@ export async function compileRendererPipelines(
     water,
     sky,
     post,
-    models,
-    decals,
-    crops,
-    particles,
-    rain,
-    life,
-    depthDown,
-    ao,
-    shafts,
+    models: null,
+    decals: null,
+    crops: null,
+    particles: null,
+    rain: null,
+    life: null,
+    depthDown: null,
+    ao: null,
+    shafts: null,
     compileMs,
   };
 }
 
-/** GPU resources that need no pipelines, so they can be baked while shaders compile. */
 export class WorldResources {
   readonly lightField: LightTexture;
   readonly fieldmap: FieldMap;
@@ -342,6 +307,8 @@ export class Renderer {
   private lightField: LightTexture;
   private lightweightTier: boolean;
   private stampStarted = false;
+  private destroyed = false;
+  private deferredCompile: Promise<void> | null = null;
 
   constructor(
     private device: GPUDevice,
@@ -364,9 +331,9 @@ export class Renderer {
       magFilter: "linear",
       minFilter: "linear",
     });
-    this.lightField = new LightTexture(device, world, lightweight);
-    this.fieldmap = new FieldMap(device, world);
-    this.materialTexture = createMaterialTexture(device);
+    this.lightField = resources.lightField;
+    this.fieldmap = resources.fieldmap;
+    this.materialTexture = resources.materialTexture;
     this.frameBindGroup = device.createBindGroup({
       layout: this.layouts.frame,
       entries: [
@@ -414,11 +381,31 @@ export class Renderer {
     this.timer = device.features.has("timestamp-query") ? new GpuTimer(device) : null;
   }
 
+  get deferredReady(): boolean {
+    return (
+      this.models !== null &&
+      this.decals !== null &&
+      this.crops !== null &&
+      this.particles !== null &&
+      this.rain !== null &&
+      this.life !== null &&
+      this.post.hasBloom &&
+      this.compiled.depthDown !== null &&
+      this.compiled.ao !== null &&
+      this.compiled.shafts !== null
+    );
+  }
+
+  get terrainReady(): boolean {
+    return !this.terrain.hasDirtyChunks();
+  }
+
   setPremeshed(premeshed: PremeshedChunks) {
     this.terrain.setPremeshed(premeshed);
   }
 
   destroy() {
+    this.destroyed = true;
     this.frameBuffer.destroy();
     this.shadows.destroy();
     this.viewTargets?.destroy();
@@ -465,7 +452,7 @@ export class Renderer {
       ? (this.shotTargets = this.ensureSceneTargets(this.shotTargets, out, depthEffects))
       : (this.viewTargets = this.ensureSceneTargets(this.viewTargets, out, depthEffects));
 
-    this.syncWorldScene(camera, timeOfDay, time, scene);
+    this.syncWorldScene(camera, timeOfDay, time, scene, capture);
     const grassCandidates = this.writeFrameUniforms(
       camera,
       look,
@@ -479,7 +466,7 @@ export class Renderer {
     const encoder = device.createCommandEncoder();
     this.stampStarted = false;
     const skip = this.debug;
-    const skipBloom = low || skip.has("bloom");
+    const skipBloom = low || skip.has("bloom") || !this.post.hasBloom;
     const farWillDraw = this.shadows.shouldDrawFar(
       this.frameData,
       this.quality,
@@ -619,10 +606,18 @@ export class Renderer {
     return this.captureReadback.capture(this.device, width, height, draw);
   }
 
-  private syncWorldScene(camera: Camera, timeOfDay: number, time: number, scene: SceneState) {
+  private syncWorldScene(
+    camera: Camera,
+    timeOfDay: number,
+    time: number,
+    scene: SceneState,
+    capture: boolean,
+  ) {
     this.water.updateFlow(scene.flow);
     this.terrain.setBlocks(scene.blocks);
-    this.stats.chunksRebuilt = this.terrain.update(camera.target[0], camera.target[2]);
+    this.stats.chunksRebuilt = capture
+      ? this.terrain.update(camera.target[0], camera.target[2], Infinity, Infinity)
+      : this.terrain.update(camera.target[0], camera.target[2]);
     this.stats.terrainQuads = this.terrain.totalQuads;
     this.surface.update();
     const fieldStart = performance.now();
@@ -851,33 +846,63 @@ export class Renderer {
     this.models?.upload(this.groundCover);
   }
 
-  async compileDeferredPipelines(outputFormats: readonly GPUTextureFormat[]): Promise<void> {
+  compileDeferredPipelines(outputFormats: readonly GPUTextureFormat[]): Promise<void> {
+    if (this.deferredCompile) {
+      return this.deferredCompile.then(() =>
+        this.destroyed
+          ? undefined
+          : Promise.all(outputFormats.map((format) => this.post.precompile(format))).then(() => {})
+      );
+    }
+    const run = this.runDeferredPipelines(outputFormats);
+    this.deferredCompile = run;
+    run.catch(() => {
+      if (this.deferredCompile === run) this.deferredCompile = null;
+    });
+    return run;
+  }
+
+  private async runDeferredPipelines(outputFormats: readonly GPUTextureFormat[]): Promise<void> {
     const compiled = this.compiled;
     const { water } = compiled;
     const high = true;
     await Promise.all([
       water.columns.compileRest(),
       water.ocean.compileRest(),
-      compiled.ao?.march.compileRest(),
-      compiled.shafts?.march.compileRest(),
+      this.post.compileBloom(),
       compiled.depthDown ??
-        compileDepthDown(this.device, compiled.layouts).then((p) => compiled.depthDown = p),
-      compiled.ao ?? compileAo(this.device, compiled.layouts, high).then((p) => compiled.ao = p),
-      compiled.shafts ??
-        compileShafts(this.device, compiled.layouts, high).then((p) => compiled.shafts = p),
+        compileDepthDown(this.device, compiled.layouts).then((p) => (compiled.depthDown = p)),
+      compiled.ao
+        ? compiled.ao.march.compileRest()
+        : compileAo(this.device, compiled.layouts, high).then((p) => {
+          compiled.ao = p;
+          return p.march.compileRest();
+        }),
+      compiled.shafts
+        ? compiled.shafts.march.compileRest()
+        : compileShafts(this.device, compiled.layouts, high).then((p) => {
+          compiled.shafts = p;
+          return p.march.compileRest();
+        }),
       compiled.models ??
-        compileModels(this.device, compiled.layouts).then((p) => compiled.models = p),
+        compileModels(this.device, compiled.layouts).then((p) => (compiled.models = p)),
       compiled.decals ??
-        compileDecals(this.device, compiled.layouts).then((p) => compiled.decals = p),
-      compiled.crops ?? compileCrops(this.device, compiled.layouts).then((p) => compiled.crops = p),
+        compileDecals(this.device, compiled.layouts).then((p) => (compiled.decals = p)),
+      compiled.crops ??
+        compileCrops(this.device, compiled.layouts).then((p) => (compiled.crops = p)),
       compiled.particles ??
-        compileParticles(this.device, compiled.layouts).then((p) => compiled.particles = p),
-      compiled.rain ?? compileRain(this.device, compiled.layouts).then((p) => compiled.rain = p),
-      compiled.life ?? compileLife(this.device, compiled.layouts).then((p) => compiled.life = p),
+        compileParticles(this.device, compiled.layouts).then((p) => (compiled.particles = p)),
+      compiled.rain ??
+        compileRain(this.device, compiled.layouts).then((p) => (compiled.rain = p)),
+      compiled.life ??
+        compileLife(this.device, compiled.layouts).then((p) => (compiled.life = p)),
       ...outputFormats.map((format) => this.post.precompile(format)),
     ]);
+    if (this.destroyed) return;
     if (compiled.models && !this.models) {
       this.models = new ModelRenderer(this.device, this.library, compiled.models);
+      if (this.flora.instances.count) this.models.upload(this.flora);
+      if (this.groundCover.instances.count) this.models.upload(this.groundCover);
     }
     if (compiled.decals && !this.decals) {
       this.decals = new FloatseeDecals(this.device, compiled.decals);
@@ -917,11 +942,13 @@ export class Renderer {
     { width, height }: RenderTarget,
     depthEffects: DepthEffects | null,
   ): SceneTargets {
+    const wantEffects = depthEffects !== null;
     if (
       existing &&
       existing.width === width &&
       existing.height === height &&
-      existing.quality === this.quality
+      existing.quality === this.quality &&
+      (existing.scene !== null) === wantEffects
     ) {
       return existing;
     }

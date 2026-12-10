@@ -172,14 +172,18 @@ export interface Bloom {
   levels: GPUBindGroup[];
 }
 
+export interface BloomPipelines {
+  first: GPURenderPipeline;
+  down: GPURenderPipeline;
+  up: GPURenderPipeline;
+}
+
 export interface PostPipelines {
   layout: GPUBindGroupLayout;
   module: GPUShaderModule;
   pipelineLayout: GPUPipelineLayout;
   bloomLayout: GPUBindGroupLayout;
-  bloomFirst: GPURenderPipeline;
-  bloomDown: GPURenderPipeline;
-  bloomUp: GPURenderPipeline;
+  bloom: BloomPipelines | null;
   outputs: Map<GPUTextureFormat, GPURenderPipeline>;
 }
 
@@ -194,6 +198,34 @@ function outputDescriptor(
     vertex: { module, entryPoint: "vs" },
     fragment: { module, entryPoint: "fs", targets: [{ format }] },
   };
+}
+
+export async function compileBloom(
+  device: GPUDevice,
+  layouts: Layouts,
+  bloomLayout: GPUBindGroupLayout,
+): Promise<BloomPipelines> {
+  const bloomModule = device.createShaderModule({ code: bloomShader, label: "bloom" });
+  const bloomPipelineLayout = device.createPipelineLayout({
+    bindGroupLayouts: [layouts.shadowFrame, bloomLayout],
+  });
+  const createBloomPipeline = (entryPoint: string, blend?: GPUBlendState) =>
+    device.createRenderPipelineAsync({
+      label: `bloom-${entryPoint}`,
+      layout: bloomPipelineLayout,
+      vertex: { module: bloomModule, entryPoint: "vs" },
+      fragment: {
+        module: bloomModule,
+        entryPoint,
+        targets: [{ format: layouts.colorFormat, blend }],
+      },
+    });
+  const [first, down, up] = await Promise.all([
+    createBloomPipeline("fsFirst"),
+    createBloomPipeline("fsDown"),
+    createBloomPipeline("fsUp", ADDITIVE_BLEND),
+  ]);
+  return { first, down, up };
 }
 
 export async function compilePost(
@@ -214,32 +246,13 @@ export async function compilePost(
   const pipelineLayout = device.createPipelineLayout({
     bindGroupLayouts: [layouts.shadowFrame, layout],
   });
-
   const bloomLayout = device.createBindGroupLayout({
     entries: [
       { binding: 0, visibility: FRAGMENT, texture: {} },
       { binding: 1, visibility: FRAGMENT, sampler: {} },
     ],
   });
-  const bloomModule = device.createShaderModule({ code: bloomShader, label: "bloom" });
-  const bloomPipelineLayout = device.createPipelineLayout({
-    bindGroupLayouts: [layouts.shadowFrame, bloomLayout],
-  });
-  const createBloomPipeline = (entryPoint: string, blend?: GPUBlendState) =>
-    device.createRenderPipelineAsync({
-      label: `bloom-${entryPoint}`,
-      layout: bloomPipelineLayout,
-      vertex: { module: bloomModule, entryPoint: "vs" },
-      fragment: {
-        module: bloomModule,
-        entryPoint,
-        targets: [{ format: layouts.colorFormat, blend }],
-      },
-    });
-  const bloomFirst = createBloomPipeline("fsFirst");
-  const bloomDown = createBloomPipeline("fsDown");
-  const bloomUp = createBloomPipeline("fsUp", ADDITIVE_BLEND);
-  const output = device.createRenderPipelineAsync(
+  const output = await device.createRenderPipelineAsync(
     outputDescriptor(module, pipelineLayout, outputFormat),
   );
   return {
@@ -247,10 +260,8 @@ export async function compilePost(
     module,
     pipelineLayout,
     bloomLayout,
-    bloomFirst: await bloomFirst,
-    bloomDown: await bloomDown,
-    bloomUp: await bloomUp,
-    outputs: new Map([[outputFormat, await output]]),
+    bloom: null,
+    outputs: new Map([[outputFormat, output]]),
   };
 }
 
@@ -261,22 +272,29 @@ export class PostRenderer {
   private pipelineLayout: GPUPipelineLayout;
   private sampler: GPUSampler;
   private bloomLayout: GPUBindGroupLayout;
-  private bloomFirst: GPURenderPipeline;
-  private bloomDown: GPURenderPipeline;
-  private bloomUp: GPURenderPipeline;
   private whiteTexture: GPUTexture | null = null;
   private whiteView: GPUTextureView | null = null;
 
-  constructor(private device: GPUDevice, private layouts: Layouts, compiled: PostPipelines) {
+  constructor(
+    private device: GPUDevice,
+    private layouts: Layouts,
+    private compiled: PostPipelines,
+  ) {
     this.layout = compiled.layout;
     this.module = compiled.module;
     this.pipelineLayout = compiled.pipelineLayout;
     this.bloomLayout = compiled.bloomLayout;
-    this.bloomFirst = compiled.bloomFirst;
-    this.bloomDown = compiled.bloomDown;
-    this.bloomUp = compiled.bloomUp;
     this.pipelines = compiled.outputs;
     this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+  }
+
+  get hasBloom(): boolean {
+    return this.compiled.bloom !== null;
+  }
+
+  async compileBloom(): Promise<void> {
+    if (this.compiled.bloom) return;
+    this.compiled.bloom = await compileBloom(this.device, this.layouts, this.bloomLayout);
   }
 
   bloomFor(scene: GPUTextureView, width: number, height: number): Bloom {
@@ -303,10 +321,12 @@ export class PostRenderer {
   }
 
   drawBloom(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, bloom: Bloom) {
+    const pipelines = this.compiled.bloom;
+    if (!pipelines) return;
     runFullscreenPass(
       encoder,
       bloom.views[0],
-      this.bloomFirst,
+      pipelines.first,
       frameBindGroup,
       bloom.scene,
       "clear",
@@ -316,7 +336,7 @@ export class PostRenderer {
       runFullscreenPass(
         encoder,
         bloom.views[i],
-        this.bloomDown,
+        pipelines.down,
         frameBindGroup,
         bloom.levels[i - 1],
         "clear",
@@ -327,7 +347,7 @@ export class PostRenderer {
       runFullscreenPass(
         encoder,
         bloom.views[i - 1],
-        this.bloomUp,
+        pipelines.up,
         frameBindGroup,
         bloom.levels[i],
         "load",

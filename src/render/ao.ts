@@ -131,12 +131,11 @@ export async function compileAo(
     vertex: { module: blurModule, entryPoint: "vs" },
     fragment: { module: blurModule, entryPoint: "fs", targets: [{ format: "r8unorm" }] },
   });
-  return {
-    marchLayout,
-    blurLayout,
-    march: await PipelineVariants.compile(device, march, high ? 1 : 0),
-    blur: await blur,
-  };
+  const [marchVariants, blurPipeline] = await Promise.all([
+    PipelineVariants.compile(device, march, high ? 1 : 0),
+    blur,
+  ]);
+  return { marchLayout, blurLayout, march: marchVariants, blur: blurPipeline };
 }
 
 export class AmbientOcclusion {

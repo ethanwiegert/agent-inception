@@ -210,7 +210,8 @@ export async function compileParticles(
     color: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
     alpha: { srcFactor: "zero", dstFactor: "one", operation: "add" },
   });
-  return { layout, glow: await glow, smoke: await smoke };
+  const [glowPipeline, smokePipeline] = await Promise.all([glow, smoke]);
+  return { layout, glow: glowPipeline, smoke: smokePipeline };
 }
 
 export class ParticleRenderer {

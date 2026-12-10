@@ -145,7 +145,6 @@ function materialMipChains(): Map<number, Uint8Array<ArrayBuffer>[]> {
   return cachedMipChain;
 }
 
-/** Bakes the CPU grain tiles ahead of time, e.g. while the GPU adapter is still being acquired. */
 export function bakeMaterialTiles() {
   materialMipChains();
 }

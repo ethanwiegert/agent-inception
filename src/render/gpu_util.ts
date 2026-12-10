@@ -66,10 +66,6 @@ export const ADDITIVE_BLEND: GPUBlendState = {
 
 export type PipelineFactory = () => GPURenderPipelineDescriptor;
 
-/**
- * Render pipelines picked per quality: only the eager variant gates startup; the rest (and their
- * shader modules) are created later in the background, or synchronously if needed first.
- */
 export class PipelineVariants {
   private readonly pipelines: (GPURenderPipeline | undefined)[];
   private readonly descriptors: (GPURenderPipelineDescriptor | undefined)[];

@@ -32,10 +32,11 @@ like villager, Catalog, Design, Rule, Object).
 | `deno task check`                                   | Type check (`src`, `tools`, `relay`), lint, and format check (`deno fmt` fixes) |
 | `deno task test`                                    | Fast headless test suite across sim, render, app, relay, and tools              |
 | `deno task bench`                                   | Headless sim/worldgen/mesh/physics/light benchmarks with hard budget gates      |
-| `deno task build`                                   | Minified `dist/main.js` + `dist/worker.js` with `web/` copied into `dist/`      |
+| `deno task build`                                   | Minified `dist/main.js`, `worker.js`, `mesh_worker.js` with `web/` copied in    |
 | `deno task shot [out.png] [query]`                  | Build, launch Chromium, print perf summary, save screenshot                     |
 | `deno task camshot out.png "query" '{…}'`           | Like `shot`, snaps camera pose first and prints `__perf.gpuErrors`              |
 | `deno task shotset out/ [query] [only=a,b]`         | Capture posed comparison set + `report.json` with deterministic render times    |
+| `deno task startup [runs] [query] [--warm]`         | Measure per-phase browser startup timings and report medians                    |
 | `deno task bridge`                                  | Standalone local MCP bridge on `:7777`                                          |
 | `deno task host [url]`                              | Keep a world running in headless Chromium (`.host-profile/`, `AI_HOST_PROFILE`) |
 | `deno task share [https://own.tunnel] [--headless]` | Public `/mcp/<code>` gate on `:5174` behind Cloudflare quick tunnel or your own |
@@ -64,6 +65,7 @@ src/
   capture.ts         Serialized offscreen capture/PNG-JPEG encoding + agent screenshot tool
   worlds.ts          World slot UI actions (open, create, delete, export/import)
   worker.ts          20 Hz sim Web Worker: tick loop, typed-array streaming, slot RPC
+  mesh_pool.ts       Parallel terrain Z-slab meshing pool + mesh_worker.ts Web Worker
   save_store.ts      IndexedDB world slots & gzipped .world.gz export/import
   simclient.ts       Main-thread sim mirror (CatalogMirror, interpolation, light updates)
   idb.ts             Pooled single-connection IndexedDB helper (saves + Chronicle)
@@ -110,7 +112,7 @@ src/render/          WebGPU painterly miniature renderer (CatalogLookup-only, ze
 
 relay/               core.ts (Room, MCP HTTP, pairing, framing, origin & route checks), worker.ts (Cloudflare Worker + DO), site.ts
 web/                 Static assets (index.html, llms.txt, robots.txt, sitemap.xml, _headers, icons, og.jpg, audio/)
-tools/               dev.ts, build.ts, serve.ts, bridge.ts, browser.ts, harness.ts, shot.ts, camshot.ts, shotset.ts, host.ts, share.ts, bench.ts
+tools/               dev.ts, build.ts, serve.ts, bridge.ts, browser.ts, harness.ts, shot.ts, camshot.ts, shotset.ts, startup.ts, host.ts, share.ts, bench.ts
 ```
 
 ## Current state & invariants
@@ -133,7 +135,7 @@ tools/               dev.ts, build.ts, serve.ts, bridge.ts, browser.ts, harness.
 - **Page hooks:** `globalThis.__game` exposes `client`, `sound`, `call(session, tool, args)`,
   `camera()`, `agentUrl()`, `setQuality(id)`, `i18n`, `capture(w, h, pose?, atMs?)`, and
   `postcard(opts?)`. `globalThis.__perf` exposes `summary()` (`meanMs`, `gpuMs`, `readyMs`,
-  `terrainQuads`, `estVramMB`, …) and `gpuErrors`.
+  `startupMs`, `terrainQuads`, `estVramMB`, …) and `gpuErrors`.
 - **Drive the bridge via curl:**
 
   ```sh

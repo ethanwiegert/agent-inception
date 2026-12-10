@@ -292,6 +292,7 @@ export class SimClient {
       this.seed = msg.seed;
       this.slot = msg.slot;
       this.name = msg.name;
+      this.tick = 0;
       this.hasClock = false;
       this.catalog = CatalogMirror.fromSave(msg.catalog);
       const world = World.fromData(msg.world);

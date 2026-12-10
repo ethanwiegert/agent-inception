@@ -150,12 +150,11 @@ export async function compileShafts(
     },
     primitive: { topology: "triangle-list" },
   });
-  return {
-    layout,
-    upLayout,
-    march: await PipelineVariants.compile(device, march, high ? 1 : 0),
-    up: await up,
-  };
+  const [marchVariants, upPipeline] = await Promise.all([
+    PipelineVariants.compile(device, march, high ? 1 : 0),
+    up,
+  ]);
+  return { layout, upLayout, march: marchVariants, up: upPipeline };
 }
 
 export class LightShafts {

@@ -16,6 +16,8 @@ export interface CaptureContext {
   agents: (now: number) => AgentView[];
   draw: (now: number, target: RenderTarget, capture: boolean) => AgentView[];
   whoIs: (session: string) => Promise<number | null>;
+  prepare?: () => Promise<void>;
+  onCaptured?: () => void;
 }
 
 export function createCapturer(ctx: CaptureContext) {
@@ -28,6 +30,7 @@ export function createCapturer(ctx: CaptureContext) {
     type: "image/jpeg" | "image/png",
     at: number,
   ): Promise<string> => {
+    if (ctx.prepare) await ctx.prepare();
     const cam = ctx.camera();
     const renderer = ctx.renderer();
     if (!cam || !renderer) throw new Error("Still loading.");
@@ -40,6 +43,7 @@ export function createCapturer(ctx: CaptureContext) {
       viewProj.set(cam.viewProj);
       cam.snap(saved);
     });
+    ctx.onCaptured?.();
     return await encodeShot(shot, tags, viewProj, type);
   };
 

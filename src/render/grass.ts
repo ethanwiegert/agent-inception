@@ -405,13 +405,8 @@ export async function compileGrass(
   };
   const draw = createDrawPipeline(makeDrawGrassShader(maxBlades), "grass");
   const flower = createDrawPipeline(makeDrawFlowerShader(maxBlades), "grass-flowers");
-  return {
-    cullLayout,
-    drawLayout,
-    cull: await cull,
-    draw: await draw,
-    flower: await flower,
-  };
+  const [cullPipeline, drawPipeline, flowerPipeline] = await Promise.all([cull, draw, flower]);
+  return { cullLayout, drawLayout, cull: cullPipeline, draw: drawPipeline, flower: flowerPipeline };
 }
 
 export class GrassRenderer {
