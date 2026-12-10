@@ -64,6 +64,48 @@ export const ADDITIVE_BLEND: GPUBlendState = {
   alpha: { srcFactor: "one", dstFactor: "one", operation: "add" },
 };
 
+export type PipelineFactory = () => GPURenderPipelineDescriptor;
+
+/**
+ * Render pipelines picked per quality: only the eager variant gates startup; the rest (and their
+ * shader modules) are created later in the background, or synchronously if needed first.
+ */
+export class PipelineVariants {
+  private readonly pipelines: (GPURenderPipeline | undefined)[];
+  private readonly descriptors: (GPURenderPipelineDescriptor | undefined)[];
+
+  private constructor(private device: GPUDevice, private factories: readonly PipelineFactory[]) {
+    this.pipelines = new Array(factories.length);
+    this.descriptors = new Array(factories.length);
+  }
+
+  static async compile(
+    device: GPUDevice,
+    factories: readonly PipelineFactory[],
+    eager: number,
+  ): Promise<PipelineVariants> {
+    const variants = new PipelineVariants(device, factories);
+    variants.pipelines[eager] = await device.createRenderPipelineAsync(variants.describe(eager));
+    return variants;
+  }
+
+  get(index: number): GPURenderPipeline {
+    return this.pipelines[index] ??= this.device.createRenderPipeline(this.describe(index));
+  }
+
+  async compileRest(): Promise<void> {
+    await Promise.all(this.factories.map(async (_, i) => {
+      if (this.pipelines[i]) return;
+      const pipeline = await this.device.createRenderPipelineAsync(this.describe(i));
+      this.pipelines[i] ??= pipeline;
+    }));
+  }
+
+  private describe(index: number): GPURenderPipelineDescriptor {
+    return this.descriptors[index] ??= this.factories[index]();
+  }
+}
+
 export function createDataBuffer(
   device: GPUDevice,
   data: BufferSource,

@@ -318,39 +318,49 @@ fn ellipse(p: vec2f, c: vec2f, r: vec2f, feather: f32) -> f32 {
 }
 `;
 
+export interface LifePipelines {
+  layout: GPUBindGroupLayout;
+  pipeline: GPURenderPipeline;
+}
+
+export async function compileLife(device: GPUDevice, layouts: Layouts): Promise<LifePipelines> {
+  const layout = device.createBindGroupLayout({
+    entries: [{
+      binding: 0,
+      visibility: GPUShaderStage.VERTEX,
+      texture: { sampleType: "uint" },
+    }],
+  });
+  const module = device.createShaderModule({ code: lifeShader, label: "life" });
+  const pipeline = await device.createRenderPipelineAsync({
+    label: "life",
+    layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, layout] }),
+    vertex: { module, entryPoint: "vs" },
+    fragment: {
+      module,
+      entryPoint: "fs",
+      targets: [{ format: layouts.colorFormat, blend: PREMULTIPLIED_BLEND }],
+    },
+    primitive: { topology: "triangle-list" },
+    depthStencil: {
+      format: layouts.depthFormat,
+      depthWriteEnabled: false,
+      depthCompare: "less",
+    },
+    multisample: { count: layouts.samples },
+  });
+  return { layout, pipeline };
+}
+
 export class LifeRenderer {
   private pipeline: GPURenderPipeline;
   private bindGroup: GPUBindGroup;
 
-  constructor(device: GPUDevice, surface: SurfaceTexture, layouts: Layouts) {
-    const layout = device.createBindGroupLayout({
-      entries: [{
-        binding: 0,
-        visibility: GPUShaderStage.VERTEX,
-        texture: { sampleType: "uint" },
-      }],
-    });
+  constructor(device: GPUDevice, surface: SurfaceTexture, compiled: LifePipelines) {
+    this.pipeline = compiled.pipeline;
     this.bindGroup = device.createBindGroup({
-      layout,
+      layout: compiled.layout,
       entries: [{ binding: 0, resource: surface.view }],
-    });
-    const module = device.createShaderModule({ code: lifeShader, label: "life" });
-    this.pipeline = device.createRenderPipeline({
-      label: "life",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, layout] }),
-      vertex: { module, entryPoint: "vs" },
-      fragment: {
-        module,
-        entryPoint: "fs",
-        targets: [{ format: layouts.colorFormat, blend: PREMULTIPLIED_BLEND }],
-      },
-      primitive: { topology: "triangle-list" },
-      depthStencil: {
-        format: layouts.depthFormat,
-        depthWriteEnabled: false,
-        depthCompare: "less",
-      },
-      multisample: { count: layouts.samples },
     });
   }
 

@@ -1,5 +1,5 @@
 import { frameWgsl, lightingWgsl } from "./frame.ts";
-import { ADDITIVE_BLEND, runFullscreenPass } from "./gpu_util.ts";
+import { ADDITIVE_BLEND, PipelineVariants, runFullscreenPass } from "./gpu_util.ts";
 import type { Layouts } from "./renderer.ts";
 import { FULLSCREEN_POS_VS, FULLSCREEN_UV_VS, IGN_WGSL } from "./wgsl.ts";
 
@@ -95,10 +95,73 @@ export interface ShaftTargets {
   view: GPUTextureView;
 }
 
+export interface ShaftPipelines {
+  layout: GPUBindGroupLayout;
+  upLayout: GPUBindGroupLayout;
+  march: PipelineVariants;
+  up: GPURenderPipeline;
+}
+
+export async function compileShafts(
+  device: GPUDevice,
+  layouts: Layouts,
+  high: boolean,
+): Promise<ShaftPipelines> {
+  const FRAGMENT = GPUShaderStage.FRAGMENT;
+  const layout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: FRAGMENT, texture: { sampleType: "float" } },
+      { binding: 1, visibility: FRAGMENT, sampler: { type: "filtering" } },
+    ],
+  });
+  const upLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: FRAGMENT, texture: { sampleType: "float" } },
+      { binding: 1, visibility: FRAGMENT, texture: { sampleType: "float" } },
+      { binding: 2, visibility: FRAGMENT, sampler: { type: "filtering" } },
+    ],
+  });
+  const march = [8, 16].map((steps) => (): GPURenderPipelineDescriptor => {
+    const module = device.createShaderModule({
+      code: marchShader(steps),
+      label: `shafts-${steps}`,
+    });
+    return {
+      label: `shafts-${steps}`,
+      layout: device.createPipelineLayout({
+        bindGroupLayouts: [layouts.frame, layout],
+      }),
+      vertex: { module, entryPoint: "vs" },
+      fragment: { module, entryPoint: "fs", targets: [{ format: "rgba16float" }] },
+      primitive: { topology: "triangle-list" },
+    };
+  });
+  const upModule = device.createShaderModule({ code: upsampleShader, label: "shafts-up" });
+  const up = device.createRenderPipelineAsync({
+    label: "shafts-up",
+    layout: device.createPipelineLayout({
+      bindGroupLayouts: [layouts.shadowFrame, upLayout],
+    }),
+    vertex: { module: upModule, entryPoint: "vs" },
+    fragment: {
+      module: upModule,
+      entryPoint: "fs",
+      targets: [{ format: layouts.colorFormat, blend: ADDITIVE_BLEND }],
+    },
+    primitive: { topology: "triangle-list" },
+  });
+  return {
+    layout,
+    upLayout,
+    march: await PipelineVariants.compile(device, march, high ? 1 : 0),
+    up: await up,
+  };
+}
+
 export class LightShafts {
   private layout: GPUBindGroupLayout;
   private upLayout: GPUBindGroupLayout;
-  private march: [GPURenderPipeline, GPURenderPipeline];
+  private march: PipelineVariants;
   private up: GPURenderPipeline;
   private sampler: GPUSampler;
   private group: GPUBindGroup | null = null;
@@ -107,50 +170,11 @@ export class LightShafts {
   private upHalf: GPUTextureView | null = null;
   private upShafts: GPUTextureView | null = null;
 
-  constructor(private device: GPUDevice, layouts: Layouts) {
-    const FRAGMENT = GPUShaderStage.FRAGMENT;
-    this.layout = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: FRAGMENT, texture: { sampleType: "float" } },
-        { binding: 1, visibility: FRAGMENT, sampler: { type: "filtering" } },
-      ],
-    });
-    this.upLayout = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: FRAGMENT, texture: { sampleType: "float" } },
-        { binding: 1, visibility: FRAGMENT, texture: { sampleType: "float" } },
-        { binding: 2, visibility: FRAGMENT, sampler: { type: "filtering" } },
-      ],
-    });
-    this.march = [8, 16].map((steps) => {
-      const module = device.createShaderModule({
-        code: marchShader(steps),
-        label: `shafts-${steps}`,
-      });
-      return device.createRenderPipeline({
-        label: `shafts-${steps}`,
-        layout: device.createPipelineLayout({
-          bindGroupLayouts: [layouts.frame, this.layout],
-        }),
-        vertex: { module, entryPoint: "vs" },
-        fragment: { module, entryPoint: "fs", targets: [{ format: "rgba16float" }] },
-        primitive: { topology: "triangle-list" },
-      });
-    }) as [GPURenderPipeline, GPURenderPipeline];
-    const upModule = device.createShaderModule({ code: upsampleShader, label: "shafts-up" });
-    this.up = device.createRenderPipeline({
-      label: "shafts-up",
-      layout: device.createPipelineLayout({
-        bindGroupLayouts: [layouts.shadowFrame, this.upLayout],
-      }),
-      vertex: { module: upModule, entryPoint: "vs" },
-      fragment: {
-        module: upModule,
-        entryPoint: "fs",
-        targets: [{ format: layouts.colorFormat, blend: ADDITIVE_BLEND }],
-      },
-      primitive: { topology: "triangle-list" },
-    });
+  constructor(private device: GPUDevice, compiled: ShaftPipelines) {
+    this.layout = compiled.layout;
+    this.upLayout = compiled.upLayout;
+    this.march = compiled.march;
+    this.up = compiled.up;
     this.sampler = device.createSampler({ magFilter: "nearest", minFilter: "nearest" });
   }
 
@@ -183,7 +207,7 @@ export class LightShafts {
     runFullscreenPass(
       encoder,
       targets.view,
-      this.march[high ? 1 : 0],
+      this.march.get(high ? 1 : 0),
       frameBindGroup,
       this.group,
       "clear",

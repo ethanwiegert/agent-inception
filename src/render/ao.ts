@@ -1,5 +1,5 @@
 import { commonWgsl, frameWgsl } from "./frame.ts";
-import { runFullscreenPass } from "./gpu_util.ts";
+import { PipelineVariants, runFullscreenPass } from "./gpu_util.ts";
 import type { Layouts } from "./renderer.ts";
 import { FULLSCREEN_UV_VS, IGN_WGSL } from "./wgsl.ts";
 
@@ -85,47 +85,71 @@ export interface AoTargets {
   blur: GPUBindGroup;
 }
 
+export interface AoPipelines {
+  marchLayout: GPUBindGroupLayout;
+  blurLayout: GPUBindGroupLayout;
+  march: PipelineVariants;
+  blur: GPURenderPipeline;
+}
+
+export async function compileAo(
+  device: GPUDevice,
+  layouts: Layouts,
+  high: boolean,
+): Promise<AoPipelines> {
+  const FRAGMENT = GPUShaderStage.FRAGMENT;
+  const unfilterable: GPUTextureBindingLayout = { sampleType: "unfilterable-float" };
+  const marchLayout = device.createBindGroupLayout({
+    entries: [{ binding: 0, visibility: FRAGMENT, texture: unfilterable }],
+  });
+  const blurLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: FRAGMENT, texture: unfilterable },
+      { binding: 1, visibility: FRAGMENT, texture: unfilterable },
+    ],
+  });
+  const layoutFor = (group: GPUBindGroupLayout) =>
+    device.createPipelineLayout({ bindGroupLayouts: [layouts.shadowFrame, group] });
+
+  const marchPipelineLayout = layoutFor(marchLayout);
+  const march = [[2, 4], [3, 6]].map(([slices, steps]) => (): GPURenderPipelineDescriptor => {
+    const module = device.createShaderModule({
+      code: marchShader(slices, steps),
+      label: `ao-${slices}x${steps}`,
+    });
+    return {
+      label: `ao-${slices}x${steps}`,
+      layout: marchPipelineLayout,
+      vertex: { module, entryPoint: "vs" },
+      fragment: { module, entryPoint: "fs", targets: [{ format: "r8unorm" }] },
+    };
+  });
+  const blurModule = device.createShaderModule({ code: blurShader, label: "ao-blur" });
+  const blur = device.createRenderPipelineAsync({
+    label: "ao-blur",
+    layout: layoutFor(blurLayout),
+    vertex: { module: blurModule, entryPoint: "vs" },
+    fragment: { module: blurModule, entryPoint: "fs", targets: [{ format: "r8unorm" }] },
+  });
+  return {
+    marchLayout,
+    blurLayout,
+    march: await PipelineVariants.compile(device, march, high ? 1 : 0),
+    blur: await blur,
+  };
+}
+
 export class AmbientOcclusion {
   private marchLayout: GPUBindGroupLayout;
   private blurLayout: GPUBindGroupLayout;
-  private march: GPURenderPipeline[] = [];
+  private march: PipelineVariants;
   private blur: GPURenderPipeline;
 
-  constructor(private device: GPUDevice, layouts: Layouts) {
-    const FRAGMENT = GPUShaderStage.FRAGMENT;
-    const unfilterable: GPUTextureBindingLayout = { sampleType: "unfilterable-float" };
-    this.marchLayout = device.createBindGroupLayout({
-      entries: [{ binding: 0, visibility: FRAGMENT, texture: unfilterable }],
-    });
-    this.blurLayout = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: FRAGMENT, texture: unfilterable },
-        { binding: 1, visibility: FRAGMENT, texture: unfilterable },
-      ],
-    });
-    const layoutFor = (group: GPUBindGroupLayout) =>
-      device.createPipelineLayout({ bindGroupLayouts: [layouts.shadowFrame, group] });
-
-    const marchPipelineLayout = layoutFor(this.marchLayout);
-    for (const [slices, steps] of [[2, 4], [3, 6]]) {
-      const module = device.createShaderModule({
-        code: marchShader(slices, steps),
-        label: `ao-${slices}x${steps}`,
-      });
-      this.march.push(device.createRenderPipeline({
-        label: `ao-${slices}x${steps}`,
-        layout: marchPipelineLayout,
-        vertex: { module, entryPoint: "vs" },
-        fragment: { module, entryPoint: "fs", targets: [{ format: "r8unorm" }] },
-      }));
-    }
-    const blurModule = device.createShaderModule({ code: blurShader, label: "ao-blur" });
-    this.blur = device.createRenderPipeline({
-      label: "ao-blur",
-      layout: layoutFor(this.blurLayout),
-      vertex: { module: blurModule, entryPoint: "vs" },
-      fragment: { module: blurModule, entryPoint: "fs", targets: [{ format: "r8unorm" }] },
-    });
+  constructor(private device: GPUDevice, compiled: AoPipelines) {
+    this.marchLayout = compiled.marchLayout;
+    this.blurLayout = compiled.blurLayout;
+    this.march = compiled.march;
+    this.blur = compiled.blur;
   }
 
   allocate(depthView: GPUTextureView, width: number, height: number): AoTargets {
@@ -167,7 +191,7 @@ export class AmbientOcclusion {
     runFullscreenPass(
       encoder,
       targets.raw,
-      this.march[high ? 1 : 0],
+      this.march.get(high ? 1 : 0),
       frameBindGroup,
       targets.march,
       "clear",

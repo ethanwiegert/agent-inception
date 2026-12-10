@@ -97,6 +97,32 @@ struct Out {
 }
 `;
 
+export interface CropPipelines {
+  layout: GPUBindGroupLayout;
+  pipeline: GPURenderPipeline;
+}
+
+export async function compileCrops(device: GPUDevice, layouts: Layouts): Promise<CropPipelines> {
+  const layout = device.createBindGroupLayout({
+    entries: [{
+      binding: 0,
+      visibility: GPUShaderStage.VERTEX,
+      buffer: { type: "read-only-storage" },
+    }],
+  });
+  const module = device.createShaderModule({ code: cropShader, label: "crops" });
+  const pipeline = await device.createRenderPipelineAsync({
+    label: "crops",
+    layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, layout] }),
+    vertex: { module, entryPoint: "vs" },
+    fragment: { module, entryPoint: "fs", targets: [{ format: layouts.colorFormat }] },
+    primitive: { topology: "triangle-strip", cullMode: "none" },
+    depthStencil: { format: layouts.depthFormat, depthWriteEnabled: true, depthCompare: "less" },
+    multisample: { count: layouts.samples },
+  });
+  return { layout, pipeline };
+}
+
 export class CropRenderer {
   private pipeline: GPURenderPipeline;
   private layout: GPUBindGroupLayout;
@@ -105,24 +131,9 @@ export class CropRenderer {
   private count = 0;
   private version = -1;
 
-  constructor(private device: GPUDevice, layouts: Layouts) {
-    this.layout = device.createBindGroupLayout({
-      entries: [{
-        binding: 0,
-        visibility: GPUShaderStage.VERTEX,
-        buffer: { type: "read-only-storage" },
-      }],
-    });
-    const module = device.createShaderModule({ code: cropShader, label: "crops" });
-    this.pipeline = device.createRenderPipeline({
-      label: "crops",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, this.layout] }),
-      vertex: { module, entryPoint: "vs" },
-      fragment: { module, entryPoint: "fs", targets: [{ format: layouts.colorFormat }] },
-      primitive: { topology: "triangle-strip", cullMode: "none" },
-      depthStencil: { format: layouts.depthFormat, depthWriteEnabled: true, depthCompare: "less" },
-      multisample: { count: layouts.samples },
-    });
+  constructor(private device: GPUDevice, compiled: CropPipelines) {
+    this.pipeline = compiled.pipeline;
+    this.layout = compiled.layout;
   }
 
   update(crops: Float32Array, version: number) {

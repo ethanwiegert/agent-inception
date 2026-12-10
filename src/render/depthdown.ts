@@ -20,30 +20,44 @@ const depthDownShader = (msaa: boolean) =>
 }
 `;
 
+export interface DepthDownPipelines {
+  layout: GPUBindGroupLayout;
+  pipeline: GPURenderPipeline;
+}
+
+export async function compileDepthDown(
+  device: GPUDevice,
+  layouts: Layouts,
+): Promise<DepthDownPipelines> {
+  const msaa = layouts.samples > 1;
+  const layout = device.createBindGroupLayout({
+    entries: [{
+      binding: 0,
+      visibility: GPUShaderStage.FRAGMENT,
+      texture: { sampleType: "depth", multisampled: msaa, viewDimension: "2d" },
+    }],
+  });
+  const module = device.createShaderModule({ code: depthDownShader(msaa), label: "depthdown" });
+  const pipeline = await device.createRenderPipelineAsync({
+    label: "depthdown",
+    layout: device.createPipelineLayout({
+      bindGroupLayouts: [layouts.shadowFrame, layout],
+    }),
+    vertex: { module, entryPoint: "vs" },
+    fragment: { module, entryPoint: "fs", targets: [{ format: "r16float" }] },
+    primitive: { topology: "triangle-list" },
+  });
+  return { layout, pipeline };
+}
+
 export class DepthDown {
   private layout: GPUBindGroupLayout;
   private pipeline: GPURenderPipeline;
   private bound = new WeakMap<GPUTextureView, GPUBindGroup>();
 
-  constructor(private device: GPUDevice, layouts: Layouts) {
-    const msaa = layouts.samples > 1;
-    this.layout = device.createBindGroupLayout({
-      entries: [{
-        binding: 0,
-        visibility: GPUShaderStage.FRAGMENT,
-        texture: { sampleType: "depth", multisampled: msaa, viewDimension: "2d" },
-      }],
-    });
-    const module = device.createShaderModule({ code: depthDownShader(msaa), label: "depthdown" });
-    this.pipeline = device.createRenderPipeline({
-      label: "depthdown",
-      layout: device.createPipelineLayout({
-        bindGroupLayouts: [layouts.shadowFrame, this.layout],
-      }),
-      vertex: { module, entryPoint: "vs" },
-      fragment: { module, entryPoint: "fs", targets: [{ format: "r16float" }] },
-      primitive: { topology: "triangle-list" },
-    });
+  constructor(private device: GPUDevice, compiled: DepthDownPipelines) {
+    this.layout = compiled.layout;
+    this.pipeline = compiled.pipeline;
   }
 
   private bind(depthView: GPUTextureView): GPUBindGroup {

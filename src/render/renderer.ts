@@ -8,35 +8,46 @@ import type { Props } from "../sim/props.ts";
 import type { WaterFlow } from "../sim/waterflow.ts";
 import { SEA_LEVEL, World } from "../sim/world.ts";
 import type { AgentView, AnimalView, BodyPose } from "../simclient.ts";
-import { AmbientOcclusion } from "./ao.ts";
+import { AmbientOcclusion, type AoPipelines, compileAo } from "./ao.ts";
 import { BodyModels, buildBodies } from "./body.ts";
-import { CropRenderer } from "./crops.ts";
-import { FloatseeDecals } from "./decals.ts";
-import { DepthDown } from "./depthdown.ts";
+import { compileCrops, type CropPipelines, CropRenderer } from "./crops.ts";
+import { compileDecals, type DecalPipelines, FloatseeDecals } from "./decals.ts";
+import { compileDepthDown, DepthDown, type DepthDownPipelines } from "./depthdown.ts";
 import { buildAnimals, buildFish, defineFishModels, FaunaModels, type FishModel } from "./fauna.ts";
 import { FieldMap } from "./fieldmap.ts";
 import { anyGrowing, buildObjects, buildProps, CropLooks, FloraModels } from "./flora.ts";
 import { F } from "./frame.ts";
 import { CAMERA_FAR, CAMERA_NEAR } from "./gpu_util.ts";
-import { GrassRenderer, MAX_BLADES, MAX_BLADES_LIGHT } from "./grass.ts";
-import { LifeRenderer } from "./life.ts";
+import {
+  compileGrass,
+  type GrassPipelines,
+  GrassRenderer,
+  MAX_BLADES,
+  MAX_BLADES_LIGHT,
+} from "./grass.ts";
+import { compileLife, type LifePipelines, LifeRenderer } from "./life.ts";
 import { LightTexture } from "./lighttex.ts";
 import { applyLook, type Look, type Weather } from "./look.ts";
 import { createMaterialTexture } from "./materials.ts";
 import { InstanceBatch, MeshLibrary } from "./meshes.ts";
-import { ModelBatch, ModelRenderer } from "./models.ts";
-import { ParticleRenderer } from "./particles.ts";
-import { PostRenderer } from "./post.ts";
+import { compileModels, ModelBatch, type ModelPipelines, ModelRenderer } from "./models.ts";
+import { compileParticles, type ParticlePipelines, ParticleRenderer } from "./particles.ts";
+import { compilePost, type PostPipelines, PostRenderer } from "./post.ts";
 import { PusherCollector } from "./pushers.ts";
-import { RainRenderer } from "./rain.ts";
+import { compileRain, type RainPipelines, RainRenderer } from "./rain.ts";
 import { ShadowCascades } from "./shadows.ts";
-import { LightShafts } from "./shafts.ts";
-import { SkyRenderer } from "./sky.ts";
+import { compileShafts, LightShafts, type ShaftPipelines } from "./shafts.ts";
+import { compileSky, SkyRenderer } from "./sky.ts";
 import { SurfaceTexture } from "./surface.ts";
 import { CaptureReadback, type DepthEffects, SceneTargets } from "./targets.ts";
-import { TerrainRenderer } from "./terrain.ts";
+import {
+  compileTerrain,
+  type PremeshedChunks,
+  type TerrainPipelines,
+  TerrainRenderer,
+} from "./terrain.ts";
 import { GpuTimer } from "./timer.ts";
-import { WaterRenderer } from "./water.ts";
+import { compileWater, type WaterPipelines, WaterRenderer, waterVariant } from "./water.ts";
 
 export interface Layouts {
   frame: GPUBindGroupLayout;
@@ -100,6 +111,179 @@ export interface RenderStats {
 
 export type Quality = "low" | "medium" | "high";
 
+function createLayouts(device: GPUDevice, samples: number): Layouts {
+  const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE;
+  return {
+    frame: device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: VF, buffer: {} },
+        {
+          binding: 1,
+          visibility: VF,
+          texture: { sampleType: "depth", viewDimension: "2d-array" },
+        },
+        { binding: 2, visibility: VF, sampler: { type: "comparison" } },
+        { binding: 3, visibility: VF, texture: { sampleType: "float", viewDimension: "3d" } },
+        { binding: 4, visibility: VF, sampler: { type: "filtering" } },
+        { binding: 5, visibility: VF, texture: { sampleType: "float" } },
+        { binding: 6, visibility: VF, sampler: { type: "filtering" } },
+        {
+          binding: 7,
+          visibility: GPUShaderStage.FRAGMENT,
+          texture: { viewDimension: "2d-array" },
+        },
+        { binding: 8, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
+      ],
+    }),
+    shadowFrame: device.createBindGroupLayout({
+      entries: [{
+        binding: 0,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+        buffer: {},
+      }],
+    }),
+    scene: device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
+        {
+          binding: 2,
+          visibility: GPUShaderStage.FRAGMENT,
+          texture: { sampleType: "depth", multisampled: samples > 1, viewDimension: "2d" },
+        },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+      ],
+    }),
+    colorFormat: "rgba16float",
+    depthFormat: "depth24plus",
+    samples,
+  };
+}
+
+export interface RendererPipelines {
+  lightweight: boolean;
+  layouts: Layouts;
+  terrain: TerrainPipelines;
+  grass: GrassPipelines;
+  water: WaterPipelines;
+  sky: GPURenderPipeline;
+  post: PostPipelines;
+  models: ModelPipelines | null;
+  decals: DecalPipelines | null;
+  crops: CropPipelines | null;
+  particles: ParticlePipelines | null;
+  rain: RainPipelines | null;
+  life: LifePipelines | null;
+  depthDown: DepthDownPipelines | null;
+  ao: AoPipelines | null;
+  shafts: ShaftPipelines | null;
+  compileMs: Record<string, number>;
+}
+
+export async function compileRendererPipelines(
+  device: GPUDevice,
+  options: RendererOptions & { outputFormat: GPUTextureFormat; quality: Quality },
+): Promise<RendererPipelines> {
+  const lightweight = options.lightweight ?? false;
+  const high = options.quality === "high";
+  const compileStart = performance.now();
+  const compileMs: Record<string, number> = {};
+  const layouts = createLayouts(device, lightweight ? 1 : 4);
+  const named = <T>(name: string, promise: Promise<T>): Promise<T> =>
+    promise.then((value) => {
+      compileMs[name] = performance.now() - compileStart;
+      return value;
+    }).catch((e) => {
+      throw new Error(`${name}: ${e instanceof Error ? e.message : String(e)}`);
+    });
+  const [
+    terrain,
+    grass,
+    water,
+    sky,
+    post,
+    models,
+    decals,
+    crops,
+    particles,
+    rain,
+    life,
+    depthDown,
+    ao,
+    shafts,
+  ] = await Promise.all([
+    named("terrain", compileTerrain(device, layouts)),
+    named("grass", compileGrass(device, layouts, lightweight)),
+    named("water", compileWater(device, layouts, waterVariant(options.quality !== "low", high))),
+    named("sky", compileSky(device, layouts)),
+    named("post", compilePost(device, layouts, options.outputFormat)),
+    named("models", Promise.resolve(null)),
+    named("decals", Promise.resolve(null)),
+    named("crops", Promise.resolve(null)),
+    named("particles", Promise.resolve(null)),
+    named("rain", Promise.resolve(null)),
+    named("life", Promise.resolve(null)),
+    named(
+      "depthDown",
+      options.quality === "low" ? Promise.resolve(null) : compileDepthDown(device, layouts),
+    ),
+    named(
+      "ao",
+      options.quality === "low" ? Promise.resolve(null) : compileAo(device, layouts, high),
+    ),
+    named(
+      "shafts",
+      options.quality === "low" ? Promise.resolve(null) : compileShafts(device, layouts, high),
+    ),
+  ]);
+  return {
+    lightweight,
+    layouts,
+    terrain,
+    grass,
+    water,
+    sky,
+    post,
+    models,
+    decals,
+    crops,
+    particles,
+    rain,
+    life,
+    depthDown,
+    ao,
+    shafts,
+    compileMs,
+  };
+}
+
+/** GPU resources that need no pipelines, so they can be baked while shaders compile. */
+export class WorldResources {
+  readonly lightField: LightTexture;
+  readonly fieldmap: FieldMap;
+  readonly materialTexture: GPUTexture;
+  readonly surface: SurfaceTexture;
+
+  constructor(device: GPUDevice, world: World, lightweight: boolean) {
+    this.lightField = new LightTexture(device, world, lightweight);
+    this.fieldmap = new FieldMap(device, world);
+    this.materialTexture = createMaterialTexture(device);
+    this.surface = new SurfaceTexture(device, world);
+  }
+
+  prepare(props: Props | null, tick: number) {
+    this.surface.update();
+    this.fieldmap.update(this.surface, props, tick);
+  }
+
+  destroy() {
+    this.surface.destroy();
+    this.fieldmap.destroy();
+    this.materialTexture.destroy();
+    this.lightField.destroy();
+  }
+}
+
 export class Renderer {
   readonly stats: RenderStats = {
     gpuMs: 0,
@@ -115,9 +299,9 @@ export class Renderer {
   grassDensity = 1;
   quality: Quality = "high";
   readonly library = new MeshLibrary();
-  readonly particles: ParticleRenderer;
-  readonly rain: RainRenderer;
-  readonly life: LifeRenderer;
+  particles: ParticleRenderer | null = null;
+  rain: RainRenderer | null = null;
+  life: LifeRenderer | null = null;
 
   private layouts: Layouts;
   private frameData = new Float32Array(F.size);
@@ -136,10 +320,10 @@ export class Renderer {
   private water: WaterRenderer;
   private sky: SkyRenderer;
   private post: PostRenderer;
-  private models: ModelRenderer;
+  private models: ModelRenderer | null = null;
   private bodyModels: BodyModels;
   private bodies = new ModelBatch(new InstanceBatch());
-  private decals: FloatseeDecals;
+  private decals: FloatseeDecals | null = null;
   private floraModels: FloraModels;
   private faunaModels: FaunaModels;
   private fishModels: FishModel[];
@@ -147,7 +331,7 @@ export class Renderer {
   private groundCover = new ModelBatch(new InstanceBatch(), 70, 1);
   private floraVersion = -1;
   private floraBuiltAt = 0;
-  private crops: CropRenderer;
+  private crops: CropRenderer | null = null;
   private cropLooks = new CropLooks();
   private cropLooksVersion = -1;
   private viewTargets: SceneTargets | null = null;
@@ -159,57 +343,15 @@ export class Renderer {
   private lightweightTier: boolean;
   private stampStarted = false;
 
-  constructor(private device: GPUDevice, private world: World, options: RendererOptions = {}) {
-    const lightweight = options.lightweight ?? false;
-    const samples = lightweight ? 1 : 4;
+  constructor(
+    private device: GPUDevice,
+    private world: World,
+    private compiled: RendererPipelines,
+    resources: WorldResources,
+  ) {
+    const { lightweight } = compiled;
     this.lightweightTier = lightweight;
-
-    const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE;
-    this.layouts = {
-      frame: device.createBindGroupLayout({
-        entries: [
-          { binding: 0, visibility: VF, buffer: {} },
-          {
-            binding: 1,
-            visibility: VF,
-            texture: { sampleType: "depth", viewDimension: "2d-array" },
-          },
-          { binding: 2, visibility: VF, sampler: { type: "comparison" } },
-          { binding: 3, visibility: VF, texture: { sampleType: "float", viewDimension: "3d" } },
-          { binding: 4, visibility: VF, sampler: { type: "filtering" } },
-          { binding: 5, visibility: VF, texture: { sampleType: "float" } },
-          { binding: 6, visibility: VF, sampler: { type: "filtering" } },
-          {
-            binding: 7,
-            visibility: GPUShaderStage.FRAGMENT,
-            texture: { viewDimension: "2d-array" },
-          },
-          { binding: 8, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
-        ],
-      }),
-      shadowFrame: device.createBindGroupLayout({
-        entries: [{
-          binding: 0,
-          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-          buffer: {},
-        }],
-      }),
-      scene: device.createBindGroupLayout({
-        entries: [
-          { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
-          { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
-          {
-            binding: 2,
-            visibility: GPUShaderStage.FRAGMENT,
-            texture: { sampleType: "depth", multisampled: samples > 1, viewDimension: "2d" },
-          },
-          { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
-        ],
-      }),
-      colorFormat: "rgba16float",
-      depthFormat: "depth24plus",
-      samples,
-    };
+    this.layouts = compiled.layouts;
 
     this.frameBuffer = device.createBuffer({
       size: this.frameData.byteLength,
@@ -253,23 +395,27 @@ export class Renderer {
       entries: [{ binding: 0, resource: { buffer: this.frameBuffer } }],
     });
 
-    this.surface = new SurfaceTexture(device, world);
-    this.terrain = new TerrainRenderer(device, world, this.surface, this.layouts);
-    this.grass = new GrassRenderer(device, this.surface, this.layouts, lightweight);
-    this.water = new WaterRenderer(device, this.surface, this.layouts);
-    this.sky = new SkyRenderer(device, this.layouts);
-    this.post = new PostRenderer(device, this.layouts);
+    this.surface = resources.surface;
+    this.terrain = new TerrainRenderer(device, world, this.surface, compiled.terrain);
+    this.grass = new GrassRenderer(device, this.surface, lightweight, compiled.grass);
+    this.water = new WaterRenderer(device, this.surface, compiled.water);
+    this.sky = new SkyRenderer(compiled.sky);
+    this.post = new PostRenderer(device, this.layouts, compiled.post);
     this.bodyModels = new BodyModels(this.library);
     this.floraModels = new FloraModels(this.library);
     this.faunaModels = new FaunaModels(this.library);
     this.fishModels = defineFishModels(this.library);
-    this.models = new ModelRenderer(device, this.layouts, this.library);
-    this.decals = new FloatseeDecals(device, this.layouts);
-    this.crops = new CropRenderer(device, this.layouts);
-    this.particles = new ParticleRenderer(device, this.layouts);
-    this.rain = new RainRenderer(device, this.surface, this.layouts);
-    this.life = new LifeRenderer(device, this.surface, this.layouts);
+    if (compiled.models) this.models = new ModelRenderer(device, this.library, compiled.models);
+    if (compiled.decals) this.decals = new FloatseeDecals(device, compiled.decals);
+    if (compiled.crops) this.crops = new CropRenderer(device, compiled.crops);
+    if (compiled.particles) this.particles = new ParticleRenderer(device, compiled.particles);
+    if (compiled.rain) this.rain = new RainRenderer(device, this.surface, compiled.rain);
+    if (compiled.life) this.life = new LifeRenderer(device, this.surface, compiled.life);
     this.timer = device.features.has("timestamp-query") ? new GpuTimer(device) : null;
+  }
+
+  setPremeshed(premeshed: PremeshedChunks) {
+    this.terrain.setPremeshed(premeshed);
   }
 
   destroy() {
@@ -286,13 +432,13 @@ export class Renderer {
     this.water.destroy();
     this.lightField.destroy();
     this.post.destroy();
-    this.models.destroy();
-    this.decals.destroy();
+    this.models?.destroy();
+    this.decals?.destroy();
     this.bodies.destroy();
     this.flora.destroy();
     this.groundCover.destroy();
-    this.crops.destroy();
-    this.particles.destroy();
+    this.crops?.destroy();
+    this.particles?.destroy();
     this.timer?.destroy();
   }
 
@@ -307,10 +453,13 @@ export class Renderer {
   ) {
     const { device } = this;
     const low = this.quality === "low";
-    const depthEffects = low ? null : (this.depthEffects ??= {
-      depthDown: new DepthDown(device, this.layouts),
-      ao: new AmbientOcclusion(device, this.layouts),
-      shafts: new LightShafts(device, this.layouts),
+    const effectPipelines = this.compiled.depthDown && this.compiled.ao && this.compiled.shafts
+      ? this.compiled
+      : null;
+    const depthEffects = low || !effectPipelines ? null : (this.depthEffects ??= {
+      depthDown: new DepthDown(device, effectPipelines.depthDown!),
+      ao: new AmbientOcclusion(device, effectPipelines.ao!),
+      shafts: new LightShafts(device, effectPipelines.shafts!),
     });
     const targets = capture
       ? (this.shotTargets = this.ensureSceneTargets(this.shotTargets, out, depthEffects))
@@ -480,16 +629,16 @@ export class Renderer {
     this.fieldmap.update(this.surface, scene.props, scene.tick);
     this.stats.fieldMapMs = performance.now() - fieldStart;
     this.cropLooks.update(scene.crops, scene.cropsVersion, scene.catalog);
-    this.crops.update(this.cropLooks.blades, this.cropLooks.version);
+    this.crops?.update(this.cropLooks.blades, this.cropLooks.version);
     this.bodies.instances.clear();
-    this.decals.clear();
+    this.decals?.clear();
     buildBodies(
       scene.agents,
       time,
       this.bodies.instances,
       this.bodyModels,
       scene.catalog,
-      this.decals,
+      this.decals ?? undefined,
       scene.animals,
       scene.weather.rain,
       scene.fires,
@@ -500,13 +649,13 @@ export class Renderer {
     if (scene.objects) {
       buildObjects(scene.objects, scene.bodies, this.bodies.instances, this.floraModels);
     }
-    this.models.upload(this.bodies);
-    this.decals.upload();
+    this.models?.upload(this.bodies);
+    this.decals?.upload();
     this.updateFlora(scene, time);
     this.stats.bodyInstances = this.bodies.instances.count;
     this.stats.floraInstances = this.flora.instances.count + this.groundCover.instances.count;
     this.stats.estVramMB = this.estimateVramMB();
-    this.particles.update(
+    this.particles?.update(
       scene.objects,
       scene.bodies,
       scene.agents,
@@ -587,7 +736,7 @@ export class Renderer {
   ) {
     const skip = this.debug;
     const lodDist = LOD_DISTANCES[this.quality];
-    if (!skip.has("props")) {
+    if (!skip.has("props") && this.models) {
       const cull = encoder.beginComputePass({
         label: "models-cull",
         timestampWrites: this.firstStamp() as GPUComputePassTimestampWrites | undefined,
@@ -614,8 +763,8 @@ export class Renderer {
     shadowPass.setBindGroup(0, this.plainFrameBindGroup);
     if (!skip.has("shadow")) {
       this.terrain.drawShadow(shadowPass, this.shadows.nearPlanes);
-      this.models.drawShadow(shadowPass, this.bodies);
-      if (!skip.has("props")) this.models.drawShadow(shadowPass, this.flora, 1);
+      this.models?.drawShadow(shadowPass, this.bodies);
+      if (!skip.has("props")) this.models?.drawShadow(shadowPass, this.flora, 1);
     }
     shadowPass.end();
 
@@ -633,7 +782,7 @@ export class Renderer {
       farPass.setBindGroup(0, this.shadows.farFrameBindGroup);
       if (!skip.has("shadow")) {
         this.terrain.drawShadow(farPass, this.shadows.farPlanes);
-        if (!skip.has("props")) this.models.drawShadow(farPass, this.flora, 2);
+        if (!skip.has("props")) this.models?.drawShadow(farPass, this.flora, 2);
       }
       farPass.end();
     }
@@ -646,14 +795,14 @@ export class Renderer {
     pass.setBindGroup(0, this.frameBindGroup);
     if (!skip.has("terrain")) this.terrain.draw(pass, this.planes);
     if (!skip.has("bodies")) {
-      this.models.draw(pass, this.bodies);
-      this.decals.draw(pass);
+      this.models?.draw(pass, this.bodies);
+      this.decals?.draw(pass);
     }
     if (!skip.has("props")) {
-      this.models.draw(pass, this.flora);
-      this.models.draw(pass, this.groundCover);
+      this.models?.draw(pass, this.flora);
+      this.models?.draw(pass, this.groundCover);
     }
-    this.crops.draw(pass);
+    this.crops?.draw(pass);
     if (!skip.has("grass")) this.grass.draw(pass);
     if (!skip.has("sky")) this.sky.draw(pass, this.plainFrameBindGroup);
   }
@@ -669,11 +818,11 @@ export class Renderer {
       this.water.draw(pass, this.planes, sceneGroup, this.quality === "high");
     }
     if (!skip.has("rain") && (scene.weather.rain ?? 0) >= 0.01) {
-      this.rain.drawDrops(pass, this.plainFrameBindGroup, this.quality);
+      this.rain?.drawDrops(pass, this.plainFrameBindGroup, this.quality);
       pass.setBindGroup(0, this.frameBindGroup);
     }
-    if (!skip.has("fire")) this.particles.draw(pass);
-    if (!skip.has("life")) this.life.draw(pass, this.quality);
+    if (!skip.has("fire")) this.particles?.draw(pass);
+    if (!skip.has("life")) this.life?.draw(pass, this.quality);
   }
 
   private updateFlora(scene: SceneState, time: number) {
@@ -698,8 +847,51 @@ export class Renderer {
       this.floraModels,
       { data: scene.crops, looks, age },
     );
-    this.models.upload(this.flora);
-    this.models.upload(this.groundCover);
+    this.models?.upload(this.flora);
+    this.models?.upload(this.groundCover);
+  }
+
+  async compileDeferredPipelines(outputFormats: readonly GPUTextureFormat[]): Promise<void> {
+    const compiled = this.compiled;
+    const { water } = compiled;
+    const high = true;
+    await Promise.all([
+      water.columns.compileRest(),
+      water.ocean.compileRest(),
+      compiled.ao?.march.compileRest(),
+      compiled.shafts?.march.compileRest(),
+      compiled.depthDown ??
+        compileDepthDown(this.device, compiled.layouts).then((p) => compiled.depthDown = p),
+      compiled.ao ?? compileAo(this.device, compiled.layouts, high).then((p) => compiled.ao = p),
+      compiled.shafts ??
+        compileShafts(this.device, compiled.layouts, high).then((p) => compiled.shafts = p),
+      compiled.models ??
+        compileModels(this.device, compiled.layouts).then((p) => compiled.models = p),
+      compiled.decals ??
+        compileDecals(this.device, compiled.layouts).then((p) => compiled.decals = p),
+      compiled.crops ?? compileCrops(this.device, compiled.layouts).then((p) => compiled.crops = p),
+      compiled.particles ??
+        compileParticles(this.device, compiled.layouts).then((p) => compiled.particles = p),
+      compiled.rain ?? compileRain(this.device, compiled.layouts).then((p) => compiled.rain = p),
+      compiled.life ?? compileLife(this.device, compiled.layouts).then((p) => compiled.life = p),
+      ...outputFormats.map((format) => this.post.precompile(format)),
+    ]);
+    if (compiled.models && !this.models) {
+      this.models = new ModelRenderer(this.device, this.library, compiled.models);
+    }
+    if (compiled.decals && !this.decals) {
+      this.decals = new FloatseeDecals(this.device, compiled.decals);
+    }
+    if (compiled.crops && !this.crops) this.crops = new CropRenderer(this.device, compiled.crops);
+    if (compiled.particles && !this.particles) {
+      this.particles = new ParticleRenderer(this.device, compiled.particles);
+    }
+    if (compiled.rain && !this.rain) {
+      this.rain = new RainRenderer(this.device, this.surface, compiled.rain);
+    }
+    if (compiled.life && !this.life) {
+      this.life = new LifeRenderer(this.device, this.surface, compiled.life);
+    }
   }
 
   private estimateVramMB(): number {

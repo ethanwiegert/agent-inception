@@ -141,6 +141,61 @@ function artKey(art: FloatseeArt): string {
   return cached;
 }
 
+export interface DecalPipelines {
+  layout: GPUBindGroupLayout;
+  pipeline: GPURenderPipeline;
+}
+
+export async function compileDecals(device: GPUDevice, layouts: Layouts): Promise<DecalPipelines> {
+  const layout = device.createBindGroupLayout({
+    entries: [
+      {
+        binding: 0,
+        visibility: GPUShaderStage.VERTEX,
+        buffer: { type: "read-only-storage" },
+      },
+      {
+        binding: 1,
+        visibility: GPUShaderStage.FRAGMENT,
+        texture: { sampleType: "float", viewDimension: "2d-array" },
+      },
+      { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
+    ],
+  });
+  const module = device.createShaderModule({ code: decalShader, label: "floatsee-decals" });
+  const pipeline = await device.createRenderPipelineAsync({
+    label: "floatsee-decals",
+    layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, layout] }),
+    vertex: {
+      module,
+      entryPoint: "vs",
+      buffers: [{
+        arrayStride: 8 * 4,
+        attributes: [
+          { shaderLocation: 0, offset: 0, format: "float32x3" },
+          { shaderLocation: 1, offset: 12, format: "float32x3" },
+          { shaderLocation: 2, offset: 24, format: "float32x2" },
+        ],
+      }],
+    },
+    fragment: {
+      module,
+      entryPoint: "fs",
+      targets: [{ format: layouts.colorFormat, blend: PREMULTIPLIED_BLEND }],
+    },
+    primitive: { topology: "triangle-list", cullMode: "back" },
+    depthStencil: {
+      format: layouts.depthFormat,
+      depthWriteEnabled: false,
+      depthCompare: "less-equal",
+      depthBias: -2,
+      depthBiasSlopeScale: -1,
+    },
+    multisample: { count: layouts.samples },
+  });
+  return { layout, pipeline };
+}
+
 export class FloatseeDecals {
   private pipeline: GPURenderPipeline;
   private bindLayout: GPUBindGroupLayout;
@@ -168,7 +223,9 @@ export class FloatseeDecals {
   private drawCounts: [number, number, number] = [0, 0, 0];
   private drawOffsets: [number, number, number] = [0, 0, 0];
 
-  constructor(private device: GPUDevice, layouts: Layouts) {
+  constructor(private device: GPUDevice, compiled: DecalPipelines) {
+    this.pipeline = compiled.pipeline;
+    this.bindLayout = compiled.layout;
     const geom = buildDecalGeometry();
     this.slices = geom.slices;
     this.vertexBuffer = createDataBuffer(device, geom.vertices, GPUBufferUsage.VERTEX);
@@ -186,58 +243,11 @@ export class FloatseeDecals {
       addressModeV: "clamp-to-edge",
     });
 
-    this.bindLayout = device.createBindGroupLayout({
-      entries: [
-        {
-          binding: 0,
-          visibility: GPUShaderStage.VERTEX,
-          buffer: { type: "read-only-storage" },
-        },
-        {
-          binding: 1,
-          visibility: GPUShaderStage.FRAGMENT,
-          texture: { sampleType: "float", viewDimension: "2d-array" },
-        },
-        { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
-      ],
-    });
     this.instBuffer = device.createBuffer({
       size: this.instCapacity * DECAL_FLOATS * 4,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     this.bindGroup = this.makeBindGroup();
-
-    const module = device.createShaderModule({ code: decalShader, label: "floatsee-decals" });
-    this.pipeline = device.createRenderPipeline({
-      label: "floatsee-decals",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, this.bindLayout] }),
-      vertex: {
-        module,
-        entryPoint: "vs",
-        buffers: [{
-          arrayStride: 8 * 4,
-          attributes: [
-            { shaderLocation: 0, offset: 0, format: "float32x3" },
-            { shaderLocation: 1, offset: 12, format: "float32x3" },
-            { shaderLocation: 2, offset: 24, format: "float32x2" },
-          ],
-        }],
-      },
-      fragment: {
-        module,
-        entryPoint: "fs",
-        targets: [{ format: layouts.colorFormat, blend: PREMULTIPLIED_BLEND }],
-      },
-      primitive: { topology: "triangle-list", cullMode: "back" },
-      depthStencil: {
-        format: layouts.depthFormat,
-        depthWriteEnabled: false,
-        depthCompare: "less-equal",
-        depthBias: -2,
-        depthBiasSlopeScale: -1,
-      },
-      multisample: { count: layouts.samples },
-    });
 
     this.canvas = document.createElement("canvas");
     this.canvas.width = TEX_SIZE;

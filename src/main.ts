@@ -25,8 +25,17 @@ import { Overlay } from "./overlay.ts";
 import { createFrameStats } from "./perf.ts";
 import { pref, setPref } from "./prefs.ts";
 import { newSecret, relayFor } from "../relay/core.ts";
+import { MeshPool } from "./mesh_pool.ts";
 import { LOOKS } from "./render/look.ts";
-import { type Quality, Renderer, type RenderTarget } from "./render/renderer.ts";
+import { bakeMaterialTiles } from "./render/materials.ts";
+import {
+  compileRendererPipelines,
+  type Quality,
+  Renderer,
+  type RendererPipelines,
+  type RenderTarget,
+  WorldResources,
+} from "./render/renderer.ts";
 import { createShareStudio } from "./sharestudio.ts";
 import { FIRE_STRIDE } from "./sim/protocol.ts";
 import { mcpTools, TOOL_DEFS } from "./sim/tooldefs.ts";
@@ -61,11 +70,26 @@ applyDocumentLocale();
 onLocaleChange(applyDocumentLocale);
 if (!config.headless) createSupportLinks();
 
-const gpu = await GpuSession.create(canvas, {
+const gpuSession = GpuSession.create(canvas, {
   devHost: config.devHost,
   headless: config.headless,
   mobile: config.mobile,
 });
+const client = new SimClient(config.seed, config.startSlot, config.size);
+const meshPool = new MeshPool();
+bakeMaterialTiles();
+const gpu = await gpuSession;
+const startupMs = {
+  gpu: performance.now(),
+  world: 0,
+  renderer: 0,
+  firstFrame: 0,
+  firstFrameDone: 0,
+  pipelines: 0,
+  meshing: 0,
+  resources: 0,
+  pipelineDetails: {} as Record<string, number>,
+};
 
 const governor = new FrameGovernor(
   canvas,
@@ -89,6 +113,8 @@ let linkState: LinkState = "connecting";
 let link: Link | null = null;
 let ephemeral = false;
 let renderer: Renderer | null = null;
+let rendererBuild = 0;
+let pipelines = compilePipelines();
 let camera: Camera | null = null;
 let shareStudio: ReturnType<typeof createShareStudio> | null = null;
 let readyMs = 0;
@@ -96,7 +122,6 @@ let lastPanel = 0;
 let lastFrame = 0;
 let lastChronicleDay = -1;
 
-const client = new SimClient(config.seed, config.startSlot, config.size);
 if (config.speed !== undefined) client.send({ type: "speed", speed: config.speed });
 if (config.timeOfDay !== undefined) client.send({ type: "setTime", timeOfDay: config.timeOfDay });
 if (config.weatherPreset !== null) {
@@ -125,14 +150,66 @@ function applyQualityToRenderer() {
   renderer.grassDensity = grassForQuality(governor.quality, config.fixedGrass, gpu.softwareGpu);
 }
 
-function createRenderer(world: NonNullable<SimClient["world"]>): Renderer {
-  const instance = new Renderer(gpu.device, world, {
+function compilePipelines(): Promise<RendererPipelines> {
+  return compileRendererPipelines(gpu.device, {
     lightweight: config.mobile || gpu.softwareGpu,
+    outputFormat: gpu.format,
+    quality: "low",
   });
+}
+
+function createRenderer(
+  world: NonNullable<SimClient["world"]>,
+  compiled: RendererPipelines,
+  resources: WorldResources,
+): Renderer {
+  const instance = new Renderer(gpu.device, world, compiled, resources);
   instance.debug = config.debugFlags;
-  instance.quality = governor.quality;
+  instance.quality = "low";
   instance.grassDensity = grassForQuality(governor.quality, config.fixedGrass, gpu.softwareGpu);
   return instance;
+}
+
+function reportPipelineError(e: unknown) {
+  const message = e instanceof Error ? e.message : String(e);
+  gpu.gpuErrors.push(message);
+  console.error(message);
+}
+
+async function rebuildRenderer(world: NonNullable<SimClient["world"]>) {
+  const build = ++rendererBuild;
+  renderer?.destroy();
+  renderer = null;
+  const meshing = meshPool.mesh(world);
+  void meshing.then(() => startupMs.meshing ||= performance.now());
+  const resources = new WorldResources(gpu.device, world, config.mobile || gpu.softwareGpu);
+  resources.prepare(client.props, client.tick);
+  startupMs.resources ||= performance.now();
+  let compiled: RendererPipelines;
+  try {
+    compiled = await pipelines;
+    startupMs.pipelines ||= performance.now();
+    Object.assign(startupMs.pipelineDetails, compiled.compileMs);
+  } catch (e) {
+    resources.destroy();
+    reportPipelineError(e);
+    return;
+  }
+  if (build !== rendererBuild || client.world !== world || gpu.recovering) {
+    resources.destroy();
+    return;
+  }
+  const instance = createRenderer(world, compiled, resources);
+  if (build !== rendererBuild || client.world !== world || gpu.recovering) {
+    instance.destroy();
+    return;
+  }
+  renderer = instance;
+  readyMs ||= performance.now();
+  startupMs.renderer ||= readyMs;
+  void meshing.then((premeshed) => {
+    if (renderer === instance) instance.setPremeshed(premeshed);
+  });
 }
 
 function resetFrameTiming() {
@@ -147,6 +224,7 @@ onLocaleChange(() => {
 
 gpu.setCallbacks({
   onBeforeRecover() {
+    rendererBuild++;
     renderer?.destroy();
     renderer = null;
     governor.stepDownForRecovery();
@@ -155,7 +233,8 @@ gpu.setCallbacks({
   onRecovered() {
     resetFrameTiming();
     resize();
-    if (client.world) renderer = createRenderer(client.world);
+    pipelines = compilePipelines();
+    if (client.world) void rebuildRenderer(client.world);
     overlay.log(t("feed.world"), t("gpu.recovered"));
   },
 });
@@ -339,9 +418,8 @@ client.onReady = (world, caughtUp, notice) => {
   }
   void worldManager.refresh();
   if (!link) void startLink();
-  renderer?.destroy();
-  renderer = createRenderer(world);
-  readyMs ||= performance.now();
+  startupMs.world ||= performance.now();
+  void rebuildRenderer(world);
   if (!camera) {
     camera = new Camera([world.sizeX, world.sizeZ], (x, z) => client.world!.heightAt(x, z));
     camera.attach(canvas);
@@ -389,7 +467,7 @@ client.onEvent = (event) => {
       }
       break;
     case "signal":
-      renderer?.particles.spark(event.from, event.to, event.on, now / 1000);
+      renderer?.particles?.spark(event.from, event.to, event.on, now / 1000);
       break;
   }
 };
@@ -400,6 +478,7 @@ Object.assign(globalThis, {
       ...stats.summary(),
       ...renderer?.stats,
       readyMs,
+      startupMs,
       renderScale: governor.renderScale,
       quality: governor.quality,
       softwareGpu: gpu.softwareGpu,
@@ -590,5 +669,17 @@ function frame(now: number) {
   stats.tick(now);
   draw(now, target);
   gpu.liveFrames?.track();
+  if (!startupMs.firstFrame) markFirstFrame();
+}
+
+function markFirstFrame() {
+  startupMs.firstFrame = performance.now();
+  void gpu.device.queue.onSubmittedWorkDone().then(() => {
+    startupMs.firstFrameDone = performance.now();
+    const current = renderer;
+    current?.compileDeferredPipelines(["rgba8unorm"]).then(() => {
+      if (renderer === current) applyQualityToRenderer();
+    }).catch(reportPipelineError);
+  });
 }
 requestAnimationFrame(frame);

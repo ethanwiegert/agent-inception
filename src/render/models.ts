@@ -359,6 +359,78 @@ export class ModelBatch {
   }
 }
 
+export interface ModelPipelines {
+  culling: { pipeline: GPUComputePipeline; layout: GPUBindGroupLayout } | null;
+  layout: GPUBindGroupLayout;
+  pipeline: GPURenderPipeline;
+  shadowPipeline: GPURenderPipeline;
+}
+
+export async function compileModels(device: GPUDevice, layouts: Layouts): Promise<ModelPipelines> {
+  let culling: Promise<ModelPipelines["culling"]> = Promise.resolve(null);
+  if (device.features.has("indirect-first-instance")) {
+    const C = GPUShaderStage.COMPUTE;
+    const storage = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({
+      binding,
+      visibility: C,
+      buffer: { type },
+    });
+    const layout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: C, buffer: {} },
+        storage(1, "read-only-storage"),
+        storage(2, "read-only-storage"),
+        storage(3, "read-only-storage"),
+        storage(4, "storage"),
+        storage(5, "storage"),
+      ],
+    });
+    culling = device.createComputePipelineAsync({
+      label: "models-cull",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+      compute: {
+        module: device.createShaderModule({ code: cullShader, label: "models-cull" }),
+        entryPoint: "main",
+      },
+    }).then((pipeline) => ({ layout, pipeline }));
+  }
+  const layout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } },
+      { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: {} },
+    ],
+  });
+  const module = device.createShaderModule({ code: modelShader, label: "models" });
+  const pipeline = device.createRenderPipelineAsync({
+    label: "models",
+    layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, layout] }),
+    vertex: { module, entryPoint: "vs", buffers: [vertexLayout] },
+    fragment: { module, entryPoint: "fs", targets: [{ format: layouts.colorFormat }] },
+    primitive: { topology: "triangle-list", cullMode: "back" },
+    depthStencil: { format: layouts.depthFormat, depthWriteEnabled: true, depthCompare: "less" },
+    multisample: { count: layouts.samples },
+  });
+  const shadowPipeline = device.createRenderPipelineAsync({
+    label: "models-shadow",
+    layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.shadowFrame, layout] }),
+    vertex: { module, entryPoint: "vsShadow", buffers: [vertexLayout] },
+    primitive: { topology: "triangle-list", cullMode: "back" },
+    depthStencil: {
+      format: "depth32float",
+      depthWriteEnabled: true,
+      depthCompare: "less",
+      depthBias: 2,
+      depthBiasSlopeScale: 2.5,
+    },
+  });
+  return {
+    culling: await culling,
+    layout,
+    pipeline: await pipeline,
+    shadowPipeline: await shadowPipeline,
+  };
+}
+
 export class ModelRenderer {
   readonly layout: GPUBindGroupLayout;
   private pipeline: GPURenderPipeline;
@@ -371,65 +443,15 @@ export class ModelRenderer {
   private radii: GPUBuffer | null = null;
   private cullBind: { layout: GPUBindGroupLayout; radii: GPUBuffer } | null = null;
 
-  constructor(private device: GPUDevice, layouts: Layouts, readonly library: MeshLibrary) {
-    if (device.features.has("indirect-first-instance")) {
-      const C = GPUShaderStage.COMPUTE;
-      const storage = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({
-        binding,
-        visibility: C,
-        buffer: { type },
-      });
-      const layout = device.createBindGroupLayout({
-        entries: [
-          { binding: 0, visibility: C, buffer: {} },
-          storage(1, "read-only-storage"),
-          storage(2, "read-only-storage"),
-          storage(3, "read-only-storage"),
-          storage(4, "storage"),
-          storage(5, "storage"),
-        ],
-      });
-      this.culling = {
-        layout,
-        pipeline: device.createComputePipeline({
-          label: "models-cull",
-          layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-          compute: {
-            module: device.createShaderModule({ code: cullShader, label: "models-cull" }),
-            entryPoint: "main",
-          },
-        }),
-      };
-    }
-    this.layout = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } },
-        { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: {} },
-      ],
-    });
-    const module = device.createShaderModule({ code: modelShader, label: "models" });
-    this.pipeline = device.createRenderPipeline({
-      label: "models",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, this.layout] }),
-      vertex: { module, entryPoint: "vs", buffers: [vertexLayout] },
-      fragment: { module, entryPoint: "fs", targets: [{ format: layouts.colorFormat }] },
-      primitive: { topology: "triangle-list", cullMode: "back" },
-      depthStencil: { format: layouts.depthFormat, depthWriteEnabled: true, depthCompare: "less" },
-      multisample: { count: layouts.samples },
-    });
-    this.shadowPipeline = device.createRenderPipeline({
-      label: "models-shadow",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.shadowFrame, this.layout] }),
-      vertex: { module, entryPoint: "vsShadow", buffers: [vertexLayout] },
-      primitive: { topology: "triangle-list", cullMode: "back" },
-      depthStencil: {
-        format: "depth32float",
-        depthWriteEnabled: true,
-        depthCompare: "less",
-        depthBias: 2,
-        depthBiasSlopeScale: 2.5,
-      },
-    });
+  constructor(
+    private device: GPUDevice,
+    readonly library: MeshLibrary,
+    compiled: ModelPipelines,
+  ) {
+    this.culling = compiled.culling;
+    this.layout = compiled.layout;
+    this.pipeline = compiled.pipeline;
+    this.shadowPipeline = compiled.shadowPipeline;
   }
 
   private syncLibrary() {

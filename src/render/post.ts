@@ -172,8 +172,90 @@ export interface Bloom {
   levels: GPUBindGroup[];
 }
 
+export interface PostPipelines {
+  layout: GPUBindGroupLayout;
+  module: GPUShaderModule;
+  pipelineLayout: GPUPipelineLayout;
+  bloomLayout: GPUBindGroupLayout;
+  bloomFirst: GPURenderPipeline;
+  bloomDown: GPURenderPipeline;
+  bloomUp: GPURenderPipeline;
+  outputs: Map<GPUTextureFormat, GPURenderPipeline>;
+}
+
+function outputDescriptor(
+  module: GPUShaderModule,
+  layout: GPUPipelineLayout,
+  format: GPUTextureFormat,
+): GPURenderPipelineDescriptor {
+  return {
+    label: `post-${format}`,
+    layout,
+    vertex: { module, entryPoint: "vs" },
+    fragment: { module, entryPoint: "fs", targets: [{ format }] },
+  };
+}
+
+export async function compilePost(
+  device: GPUDevice,
+  layouts: Layouts,
+  outputFormat: GPUTextureFormat,
+): Promise<PostPipelines> {
+  const FRAGMENT = GPUShaderStage.FRAGMENT;
+  const layout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: FRAGMENT, texture: { sampleType: "unfilterable-float" } },
+      { binding: 1, visibility: FRAGMENT, texture: {} },
+      { binding: 2, visibility: FRAGMENT, sampler: {} },
+      { binding: 3, visibility: FRAGMENT, texture: { sampleType: "float" } },
+    ],
+  });
+  const module = device.createShaderModule({ code: postShader, label: "post" });
+  const pipelineLayout = device.createPipelineLayout({
+    bindGroupLayouts: [layouts.shadowFrame, layout],
+  });
+
+  const bloomLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: FRAGMENT, texture: {} },
+      { binding: 1, visibility: FRAGMENT, sampler: {} },
+    ],
+  });
+  const bloomModule = device.createShaderModule({ code: bloomShader, label: "bloom" });
+  const bloomPipelineLayout = device.createPipelineLayout({
+    bindGroupLayouts: [layouts.shadowFrame, bloomLayout],
+  });
+  const createBloomPipeline = (entryPoint: string, blend?: GPUBlendState) =>
+    device.createRenderPipelineAsync({
+      label: `bloom-${entryPoint}`,
+      layout: bloomPipelineLayout,
+      vertex: { module: bloomModule, entryPoint: "vs" },
+      fragment: {
+        module: bloomModule,
+        entryPoint,
+        targets: [{ format: layouts.colorFormat, blend }],
+      },
+    });
+  const bloomFirst = createBloomPipeline("fsFirst");
+  const bloomDown = createBloomPipeline("fsDown");
+  const bloomUp = createBloomPipeline("fsUp", ADDITIVE_BLEND);
+  const output = device.createRenderPipelineAsync(
+    outputDescriptor(module, pipelineLayout, outputFormat),
+  );
+  return {
+    layout,
+    module,
+    pipelineLayout,
+    bloomLayout,
+    bloomFirst: await bloomFirst,
+    bloomDown: await bloomDown,
+    bloomUp: await bloomUp,
+    outputs: new Map([[outputFormat, await output]]),
+  };
+}
+
 export class PostRenderer {
-  private pipelines = new Map<GPUTextureFormat, GPURenderPipeline>();
+  private pipelines: Map<GPUTextureFormat, GPURenderPipeline>;
   private layout: GPUBindGroupLayout;
   private module: GPUShaderModule;
   private pipelineLayout: GPUPipelineLayout;
@@ -185,42 +267,16 @@ export class PostRenderer {
   private whiteTexture: GPUTexture | null = null;
   private whiteView: GPUTextureView | null = null;
 
-  constructor(private device: GPUDevice, private layouts: Layouts) {
-    const FRAGMENT = GPUShaderStage.FRAGMENT;
-    this.layout = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: FRAGMENT, texture: { sampleType: "unfilterable-float" } },
-        { binding: 1, visibility: FRAGMENT, texture: {} },
-        { binding: 2, visibility: FRAGMENT, sampler: {} },
-        { binding: 3, visibility: FRAGMENT, texture: { sampleType: "float" } },
-      ],
-    });
-    this.module = device.createShaderModule({ code: postShader, label: "post" });
-    this.pipelineLayout = device.createPipelineLayout({
-      bindGroupLayouts: [layouts.shadowFrame, this.layout],
-    });
-
+  constructor(private device: GPUDevice, private layouts: Layouts, compiled: PostPipelines) {
+    this.layout = compiled.layout;
+    this.module = compiled.module;
+    this.pipelineLayout = compiled.pipelineLayout;
+    this.bloomLayout = compiled.bloomLayout;
+    this.bloomFirst = compiled.bloomFirst;
+    this.bloomDown = compiled.bloomDown;
+    this.bloomUp = compiled.bloomUp;
+    this.pipelines = compiled.outputs;
     this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
-    this.bloomLayout = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: FRAGMENT, texture: {} },
-        { binding: 1, visibility: FRAGMENT, sampler: {} },
-      ],
-    });
-    const module = device.createShaderModule({ code: bloomShader, label: "bloom" });
-    const bloomPipelineLayout = device.createPipelineLayout({
-      bindGroupLayouts: [layouts.shadowFrame, this.bloomLayout],
-    });
-    const createBloomPipeline = (entryPoint: string, blend?: GPUBlendState) =>
-      device.createRenderPipeline({
-        label: `bloom-${entryPoint}`,
-        layout: bloomPipelineLayout,
-        vertex: { module, entryPoint: "vs" },
-        fragment: { module, entryPoint, targets: [{ format: layouts.colorFormat, blend }] },
-      });
-    this.bloomFirst = createBloomPipeline("fsFirst");
-    this.bloomDown = createBloomPipeline("fsDown");
-    this.bloomUp = createBloomPipeline("fsUp", ADDITIVE_BLEND);
   }
 
   bloomFor(scene: GPUTextureView, width: number, height: number): Bloom {
@@ -324,15 +380,20 @@ export class PostRenderer {
     this.whiteView = null;
   }
 
+  async precompile(format: GPUTextureFormat): Promise<void> {
+    if (this.pipelines.has(format)) return;
+    const pipeline = await this.device.createRenderPipelineAsync(
+      outputDescriptor(this.module, this.pipelineLayout, format),
+    );
+    if (!this.pipelines.has(format)) this.pipelines.set(format, pipeline);
+  }
+
   private pipelineFor(format: GPUTextureFormat): GPURenderPipeline {
     let pipeline = this.pipelines.get(format);
     if (!pipeline) {
-      pipeline = this.device.createRenderPipeline({
-        label: `post-${format}`,
-        layout: this.pipelineLayout,
-        vertex: { module: this.module, entryPoint: "vs" },
-        fragment: { module: this.module, entryPoint: "fs", targets: [{ format }] },
-      });
+      pipeline = this.device.createRenderPipeline(
+        outputDescriptor(this.module, this.pipelineLayout, format),
+      );
       this.pipelines.set(format, pipeline);
     }
     return pipeline;
