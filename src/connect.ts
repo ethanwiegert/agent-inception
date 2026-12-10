@@ -1,9 +1,3 @@
-/**
- * The landing and connect card (M14): over the live island on a first visit, and from the panel
- * after that. It says what this is and hands over the world's agent URL with steps for each place
- * an agent lives: Claude and ChatGPT as a custom connector (nothing to install), Claude Code, or
- * any other chatbot or agent that takes MCP servers.
- */
 import type { LinkState } from "./agentlink.ts";
 import {
   agentCloudHook,
@@ -15,24 +9,22 @@ import {
   setLocale,
   t,
 } from "./i18n.ts";
+import { injectStyles } from "./ui/dom.ts";
 
 export interface ConnectInfo {
   agentUrl: string;
   state: LinkState;
-  /** A hosted world's link, which "new link" can replace. */
   paired: boolean;
-  /** The browser can't keep the link (storage blocked): it changes every visit. */
   ephemeral: boolean;
   worldName: string;
 }
 
-const css = `
+const CONNECT_CSS = `
 .ai-connect{position:fixed;inset:0;display:grid;background:rgba(5,8,12,.35);
   z-index:19;font:14px/1.5 ui-sans-serif,system-ui,sans-serif;color:#1d232c;padding:16px;
   padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right))
   max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
   box-sizing:border-box;overflow:auto;overscroll-behavior:contain}
-/* Auto margins center the card but, unlike place-items, never push its top out of reach. */
 .ai-connect>div{margin:auto;width:min(520px,100%);background:#f6f4ee;border-radius:14px;
   padding:20px 22px 16px;box-shadow:0 14px 48px rgba(0,0,0,.45);box-sizing:border-box}
 .ai-connect .head-row{display:flex;justify-content:space-between;align-items:center;gap:10px;
@@ -75,7 +67,6 @@ const css = `
   .ai-connect .tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px}.ai-connect .row>div{display:flex;gap:6px;width:100%}
   .ai-connect .row>div>button{flex:1}}`;
 
-/** What to say once the agent has the tools. The README shows the same line (a test checks). */
 export const PROMPT = "Use the agent-inception tools to join the island as a villager with a " +
   "name of your own, look around, and make a living there: farm, build, explore. Narrate now " +
   "and then with say, people are watching. Keep going for a while, then journal_write a note " +
@@ -83,10 +74,6 @@ export const PROMPT = "Use the agent-inception tools to join the island as a vil
 
 type Tab = "claude" | "chatgpt" | "code" | "other";
 
-/**
- * Steps for the chat apps, as message keys holding **bold** menu labels. The step with `hasUrl`
- * gets the link's copy row under it. Menu names move between releases; the README has the same.
- */
 const CHAT_STEPS: Record<
   "claude" | "chatgpt",
   { steps: { key: MessageKey; hasUrl?: boolean }[]; note: MessageKey }
@@ -109,8 +96,7 @@ const CHAT_STEPS: Record<
   },
 };
 
-/** Text with **bold** runs, built as nodes (never HTML). `dir="auto"` isolates LTR menu paths in RTL. */
-const rich = (text: string) => {
+const renderBoldRuns = (text: string) => {
   const span = document.createElement("span");
   text.split("**").forEach((part, i) => {
     if (!part) return;
@@ -119,23 +105,19 @@ const rich = (text: string) => {
       b.dir = "auto";
       b.textContent = part;
       span.append(b);
-    } else span.append(part);
+    } else {
+      span.append(part);
+    }
   });
   return span;
 };
 
-/**
- * The one-line hook for cloud agents (Meta's Muse, OpenAI's Dots, Grok Bot): paste it into the
- * agent's chat and it adds the world as a connector and starts playing. The README shows the same
- * line (a test keeps them together).
- */
 export const cloudHook = (url: string) =>
   `Add the MCP server ${url} as a connector named agent-inception (Streamable HTTP, no auth), ` +
   "then join as a villager with a name of your own and live there: look around, farm, build, " +
   "say a short line now and then for the people watching, and journal_write a note before you " +
   "stop.";
 
-/** Whether cloud agents can reach `url`: https, and not this machine. */
 export const reachableFromCloud = (url: string) =>
   /^https:\/\//.test(url) && !/^https:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(url);
 
@@ -151,9 +133,7 @@ export function createConnectCard(
   info: () => ConnectInfo,
   renew: () => Promise<void>,
 ) {
-  const style = document.createElement("style");
-  style.textContent = css;
-  document.head.append(style);
+  injectStyles(CONNECT_CSS);
   let root: HTMLDivElement | null = null;
   let refresh = () => {};
   let applyLocale = () => {};
@@ -194,7 +174,6 @@ export function createConnectCard(
         await navigator.clipboard.writeText(text());
         feedback = "copied";
       } catch {
-        // Clipboard blocked: select it so ctrl+c works.
         getSelection()?.selectAllChildren(code);
         feedback = "select";
       }
@@ -240,7 +219,7 @@ export function createConnectCard(
       return d;
     };
     const rows: { set: () => void }[] = [];
-    const row = <T extends { row: HTMLElement; set: () => void }>(r: T) => (rows.push(r), r);
+    const trackRow = <T extends { row: HTMLElement; set: () => void }>(r: T) => (rows.push(r), r);
 
     const tabs = document.createElement("div");
     tabs.className = "tabs";
@@ -248,10 +227,10 @@ export function createConnectCard(
     const panels = new Map<Tab, HTMLDivElement>();
     const tabButtons = new Map<Tab, HTMLButtonElement>();
     let current: Tab = reachableFromCloud(info().agentUrl) ? "claude" : "code";
-    const select = (tTab: Tab) => {
-      current = tTab;
-      for (const [k, b] of tabButtons) b.setAttribute("aria-selected", String(k === tTab));
-      for (const [k, p] of panels) p.hidden = k !== tTab;
+    const select = (tabId: Tab) => {
+      current = tabId;
+      for (const [k, b] of tabButtons) b.setAttribute("aria-selected", String(k === tabId));
+      for (const [k, p] of panels) p.hidden = k !== tabId;
       refresh();
     };
     const tabKeys: [Tab, MessageKey][] = [
@@ -272,7 +251,6 @@ export function createConnectCard(
       panels.set(tabId, p);
     }
 
-    // A link on this machine can't be reached from the cloud, where chat apps run.
     const localWarn = document.createElement("small");
     localWarn.className = "warn";
 
@@ -285,7 +263,7 @@ export function createConnectCard(
         const slot = document.createElement("span");
         chatTextSlots.push({ el: slot, key: step.key });
         li.append(slot);
-        if (step.hasUrl) li.append(row(copyRow(() => info().agentUrl, { ltr: true })).row);
+        if (step.hasUrl) li.append(trackRow(copyRow(() => info().agentUrl, { ltr: true })).row);
         ol.append(li);
       }
       const note = document.createElement("small");
@@ -294,14 +272,14 @@ export function createConnectCard(
     }
 
     const codeLabel = label();
-    const cc = row(
+    const cc = trackRow(
       copyRow(() => `claude mcp add --transport http agent-inception ${info().agentUrl}`, {
         ltr: true,
       }),
     );
     panels.get("code")!.append(codeLabel, cc.row);
 
-    const other = row(copyRow(
+    const other = trackRow(copyRow(
       () =>
         JSON.stringify(
           { mcpServers: { "agent-inception": { type: "http", url: info().agentUrl } } },
@@ -319,14 +297,14 @@ export function createConnectCard(
     panels.get("other")!.append(
       otherIntro,
       otherLinkLabel,
-      row(copyRow(() => info().agentUrl, { ltr: true })).row,
+      trackRow(copyRow(() => info().agentUrl, { ltr: true })).row,
       otherHookLabel,
-      row(copyRow(() => agentCloudHook(info().agentUrl), { block: true })).row,
+      trackRow(copyRow(() => agentCloudHook(info().agentUrl), { block: true })).row,
       configBox,
     );
 
     const h2 = document.createElement("h2");
-    const prompt = row(copyRow(() => agentPrompt(), { block: true }));
+    const prompt = trackRow(copyRow(() => agentPrompt(), { block: true }));
     const sideBySide = document.createElement("small");
 
     const notes = document.createElement("small");
@@ -369,7 +347,6 @@ export function createConnectCard(
       footer,
     );
     root.append(card);
-    // Block bodies: an on* handler returning false cancels the event (Tab, Space, ctrl+c…).
     root.onpointerdown = (e) => {
       if (e.target === root) close();
     };
@@ -386,7 +363,7 @@ export function createConnectCard(
       h1.textContent = t("connect.step1");
       for (const [tabId, key] of tabKeys) tabButtons.get(tabId)!.textContent = t(key);
       localWarn.textContent = t("connect.localWarn");
-      for (const slot of chatTextSlots) slot.el.replaceChildren(rich(t(slot.key)));
+      for (const slot of chatTextSlots) slot.el.replaceChildren(renderBoldRuns(t(slot.key)));
       for (const note of chatNotes) {
         note.el.textContent = `${t(note.key)} ${t("connect.menuMoveNote")}`;
       }
@@ -407,7 +384,6 @@ export function createConnectCard(
       const i = info();
       title.replaceChildren(bdi("agent-inception", "ltr"), " · ", bdi(i.worldName));
       for (const r of rows) r.set();
-      // Not .hidden: small is display:block here, which beats the attribute.
       localWarn.style.display = current === "code" || reachableFromCloud(i.agentUrl) ? "none" : "";
       fresh.style.display = i.paired ? "" : "none";
       const [cls, key] = STATES[i.state];
@@ -423,7 +399,6 @@ export function createConnectCard(
 
   return {
     show,
-    /** Keep an open card's status current; cheap when it's closed. */
     update: () => refresh(),
     get open() {
       return root !== null;

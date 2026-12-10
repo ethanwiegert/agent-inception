@@ -28,7 +28,6 @@ const err = (r: CallResult, includes: string) => {
   assert(r.text.includes(includes), r.text);
 };
 
-/** A villager beside a flat, clear patch of meadow, `w` × `d` columns, south of them. */
 function site(w = 8, d = 8, seed = 1337) {
   const sim = new Sim(seed, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   ok(run(sim, "a", "join", { name: "Fern" }));
@@ -51,7 +50,6 @@ function site(w = 8, d = 8, seed = 1337) {
   throw new Error("no flat site");
 }
 
-/** Put an Object in the world with its Design origin at `pos`. */
 function spawn(sim: Sim, design: number, pos: Vec3): WorldObject {
   const o: WorldObject = {
     id: sim.objects.nextId(),
@@ -79,8 +77,6 @@ const burning = (sim: Sim): number => sim.wildfire.burning.size;
 const rule = (sim: Sim, name: string, content: unknown) =>
   run(sim, "a", "catalog_add", { kind: "rule", name, description: "", content });
 
-// ---------------------------------------------------------------- light
-
 Deno.test("a lamp lights the night around it; walls stop the light; use switches it off", () => {
   const { sim, fern, x, z, g } = site();
   sim.setTimeOfDay(0.95);
@@ -91,7 +87,7 @@ Deno.test("a lamp lights the night around it; walls stop the light; use switches
     `lit beside the post: ${sim.lightAt(x + 3, g, z + 4)}`,
   );
   assert(sim.lightAt(x + 3, g, z + 14) < 0.05, "dark far away");
-  // A wall two blocks high on the far side of the post shades what's behind it.
+
   for (let dx = -3; dx <= 3; dx++) {
     for (let y = g; y < g + 4; y++) sim.setBlock(x + 3 + dx, y, z + 5, Block.Cobble);
   }
@@ -104,7 +100,7 @@ Deno.test("a lamp lights the night around it; walls stop the light; use switches
   ok(run(sim, "a", "use", { x: x + 3, z: z + 3 }));
   assert(post.devices?.[2]?.on === false, "switched off");
   assert(sim.lightAt(x + 3, g, z + 4) < 0.05, "dark once it's off");
-  // By day, the light is daylight whatever the lamp does.
+
   sim.setTimeOfDay(0.5);
   assert(sim.lightAt(x + 3, g, z + 10) > 0.4, "daylight");
 });
@@ -173,7 +169,7 @@ Deno.test("glowing blocks light a room unless they're buried; light conditions i
   const glass = sim.blocks.byName("lantern glass")!.id;
   sim.setBlock(x + 2, g, z + 2, glass);
   assert(sim.lightAt(x + 2, g, z + 4) > 0.2, "a glowing block lights its neighbours");
-  // Bury it.
+
   for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]]) {
     sim.setBlock(x + 2 + dx, g + dy, z + 2 + dz, Block.Stone);
   }
@@ -187,7 +183,7 @@ Deno.test("glowing blocks light a room unless they're buried; light conditions i
   assert(ok(run(sim, "a", "say", { text: "hoot" })).includes("Too dark to see!"), "dark: it fires");
   sim.setTimeOfDay(0.5);
   assert(!ok(run(sim, "a", "say", { text: "hoot" })).includes("Too dark"), "daylight: it doesn't");
-  // light conditions need a place.
+
   err(
     rule(sim, "bad light", { when: { every: 30 }, if: { light_above: 0.5 }, do: [{ say: "x" }] }),
     "needs a villager and a place",
@@ -212,13 +208,11 @@ Deno.test("lamplit fields: at night only wheat in the light grows faster", () =>
   steps(sim, 2);
   const crop = (dx: number) => sim.crops.get(z * sim.world.sizeX + x + dx)!;
   const before = [crop(0).planted, crop(7).planted];
-  // The nature Rule fires every half hour of game time.
+
   steps(sim, Math.ceil(sim.ticksPerDay / 48) + 2);
   assert(crop(0).planted < before[0], "the lamplit crop grew");
   assert(crop(7).planted === before[1], "the dark one didn't");
 });
-
-// ---------------------------------------------------------------- fire
 
 Deno.test("fire spreads through planks, burns them away, and never touches grass or stone", () => {
   const { sim, fern, x, z, g } = site();
@@ -253,13 +247,13 @@ Deno.test("douse puts fires out; heavy cloud does too; tame flames never spread"
   assert(burning(sim) === 0, `all out: ${burning(sim)}`);
   assert(sim.world.get(x + 6, g, z + 3) === Block.Planks, "the far planks were saved");
   err(run(sim, "a", "douse", { x, z }), "Nothing is burning");
-  // Rain: a Rule can bring heavy cloud.
+
   ok(run(sim, "a", "ignite", { x: x + 6, z: z + 3 }));
   sim.weatherOverride = { clouds: 1, until: sim.tick + 20 * 120 };
   steps(sim, 20 * 30);
   assert(burning(sim) === 0, "heavy cloud put it out");
   sim.weatherOverride = null;
-  // A torch beside a plank wall burns forever and lights nothing else.
+
   spawn(sim, byName(sim, "torch"), [x + 3, g, z + 4]);
   steps(sim, 20 * 60);
   assert(burning(sim) === 0, "tame flames don't spread");
@@ -269,7 +263,7 @@ Deno.test("douse puts fires out; heavy cloud does too; tame flames never spread"
 
 Deno.test("one fire burns only so much, and a world only so much at once", () => {
   const { sim, fern, x, z, g } = site(12, 12);
-  // A solid plank floor 12 × 12: plenty to burn.
+
   for (let dz = 0; dz < 12; dz++) {
     for (let dx = 0; dx < 12; dx++) sim.setBlock(x + dx, g - 1, z + dz, Block.Planks);
   }
@@ -291,7 +285,7 @@ Deno.test("one fire burns only so much, and a world only so much at once", () =>
 
 Deno.test("villagers step out of fire and walk round it; animals bolt", () => {
   const { sim, fern, x, z, g } = site();
-  // A plank strip across the way, lit, with Fern standing on it.
+
   for (let dz = 0; dz < 8; dz++) sim.setBlock(x + 4, g - 1, z + dz, Block.Planks);
   fern.x = x + 4.5, fern.z = z + 3.5, fern.y = g;
   sim.wildfire.light(
@@ -317,7 +311,7 @@ Deno.test("Rules: ignited and burned fire for a villager's fire; a Rule's fire d
   assert(text.includes("Fire!"), text);
   steps(sim, 20 * 60);
   assert(sim.rules.stat(sim.catalog.byName("ashes")!.id).fired >= 1, "burned fired");
-  // A Rule that lights fires: what it burns fires no Rules.
+
   for (let dx = 0; dx < 2; dx++) sim.setBlock(x + 2 + dx, g, z + 5, Block.Planks);
   ok(rule(sim, "spark", {
     when: { event: "said", what: "spark" },
@@ -325,7 +319,7 @@ Deno.test("Rules: ignited and burned fire for a villager's fire; a Rule's fire d
   }));
   const before = sim.rules.stat(sim.catalog.byName("ashes")!.id).fired;
   fern.x = x + 2.5, fern.z = z + 4.5, fern.y = g;
-  // The event's block is under Fern's feet: put a plank there to catch.
+
   sim.setBlock(x + 2, g - 1, z + 4, Block.Planks);
   ok(run(sim, "a", "say", { text: "spark" }));
   assert(burning(sim) >= 1, "the Rule lit it");
@@ -349,7 +343,7 @@ Deno.test("Objects that burn are gone; carried, wet and stone ones don't catch; 
   fern.x = x + 0.5, fern.z = z + 0.5, fern.y = g;
   ok(run(sim, "a", "ignite", { x: x + 4, z: z + 3 }));
   assert([...sim.wildfire.burning.values()].some((b) => b.kind === "object"), "the cart burns");
-  // Save mid-fire and carry on in the loaded world.
+
   const loaded = Sim.load(sim.save(0));
   assert(burning(loaded) === burning(sim), "fire saved");
   steps(loaded, 20 * 40);
@@ -359,8 +353,6 @@ Deno.test("Objects that burn are gone; carried, wet and stone ones don't catch; 
   err(run(sim, "a", "ignite", { x: x + 6, z: z + 6 }), "doesn't burn");
 });
 
-// ---------------------------------------------------------------- signals
-
 Deno.test("a lever on a channel opens a gate tuned to it, within range only", () => {
   const { sim, fern, x, z, g } = site(10, 10);
   const gate = spawn(sim, byName(sim, "garden gate"), [x + 2, g, z + 5]);
@@ -368,7 +360,7 @@ Deno.test("a lever on a channel opens a gate tuned to it, within range only", ()
   const lever = spawn(sim, byName(sim, "signal lever"), [x + 6, g, z + 2]);
   steps(sim, 30);
   fern.x = x + 3.5, fern.z = z + 3.5, fern.y = g;
-  // The gate isn't on a channel yet: tune it, and the far one too.
+
   const tuned = ok(run(sim, "a", "use", { x: x + 3, z: z + 5, channel: "Gate" }));
   assert(tuned.includes('channel "gate"'), tuned);
   far.channels = { 3: "gate" };
@@ -385,7 +377,7 @@ Deno.test("a lever on a channel opens a gate tuned to it, within range only", ()
   const seen = ok(run(sim, "a", "look"));
   assert(seen.includes('lever off (channel "gate")'), seen);
   assert(seen.includes('gate shut (channel "gate")'), seen);
-  // Untune.
+
   ok(run(sim, "a", "use", { x: x + 3, z: z + 5, channel: "" }));
   assert(!gate.channels, "back to no channel");
 });
@@ -411,7 +403,7 @@ Deno.test("Rules send signals (nature lights its lanterns at dusk); the signal t
   const { sim, fern, x, z, g } = site();
   const post = spawn(sim, byName(sim, "lantern post"), [x + 2, g, z + 2]);
   steps(sim, 5);
-  sim.setTimeOfDay(0.27); // after 6:30, nature put the lanterns out
+  sim.setTimeOfDay(0.27);
   steps(sim, Math.ceil(sim.ticksPerDay * 0.02));
   assert(post.devices?.[2]?.on === false, "out by day");
   sim.setTimeOfDay(19.2 / 24 - 0.01);
@@ -509,12 +501,12 @@ Deno.test("playtest 0008: whole tiles, real areas, costs, nearest ground, and pl
   const seen = ok(run(sim, "a", "look", { radius: 40 }));
   assert(seen.startsWith("(radius is 3-12: mapping 12.)"), seen.split("\n")[0]);
   assert(/Nearest within 40 tiles: .*(sand|stone|water) at x=/.test(seen), seen);
-  // A flat plate is walked over, not under.
+
   spawn(sim, byName(sim, "pressure plate"), [x + 2, g, z + 2]);
   steps(sim, 5);
   fern.x = x + 0.5, fern.z = z + 0.5, fern.y = g;
   assert(ok(run(sim, "a", "look")).includes("pressure plate (walk over)"));
-  // Relighting what burns says it's already burning.
+
   sim.setBlock(x + 4, g, z + 1, Block.Planks);
   ok(run(sim, "a", "ignite", { x: x + 4, z: z + 1 }));
   err(run(sim, "a", "ignite", { x: x + 4, z: z + 1 }), "is already burning at");

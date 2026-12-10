@@ -9,6 +9,7 @@ import {
 } from "./midday.ts";
 
 const WORLD = "0:7";
+const OGG_MAGIC = [0x4f, 0x67, 0x67, 0x53] as const;
 
 interface Step {
   day?: number;
@@ -21,8 +22,7 @@ interface Step {
   world?: string;
 }
 
-/** Runs samples in order. A start latches `playing` until a step sets `playing: false`. */
-function run(steps: Step[]) {
+function runSteps(steps: Step[]) {
   const state = freshMidday();
   const starts: number[] = [];
   let playing = false;
@@ -49,16 +49,16 @@ function run(steps: Step[]) {
 }
 
 Deno.test("the song waits for noon, then starts once that day", () => {
-  const morning = run([{ time: 0.3 }, { time: 0.49 }]);
+  const morning = runSteps([{ time: 0.3 }, { time: 0.49 }]);
   assertEquals(morning.starts, []);
 
-  const noon = run([{ time: 0.49 }, { time: NOON }, { time: NOON + 0.01 }, { time: 0.7 }]);
+  const noon = runSteps([{ time: 0.49 }, { time: NOON }, { time: NOON + 0.01 }, { time: 0.7 }]);
   assertEquals(noon.starts, [1]);
   assertEquals(noon.state.playedDay, 1);
 });
 
 Deno.test("the next day's noon starts again after the previous play has ended", () => {
-  const { starts } = run([
+  const { starts } = runSteps([
     { time: NOON },
     { day: 1, time: 0.8, playing: false },
     { day: 2, time: 0.4, playing: false },
@@ -73,12 +73,11 @@ Deno.test("a fast clock does not stack a play on every noon the song is still co
   for (let day = 1; day <= 6; day++) {
     for (let time = 0.2; time < 0.9; time += 0.01) steps.push({ day, time });
   }
-  // The first noon latches playing for the whole run: later noons must not start.
-  const fast = run(steps);
+  const fast = runSteps(steps);
   assertEquals(fast.starts, [1]);
   assertEquals(fast.state.playedDay, 6);
 
-  const released = run([
+  const released = runSteps([
     ...steps,
     { day: 6, time: 0.95, playing: false },
     { day: 7, time: 0.4, playing: false },
@@ -88,11 +87,11 @@ Deno.test("a fast clock does not stack a play on every noon the song is still co
 });
 
 Deno.test("scrubbing across one or many noons plays once and spends the days landed on", () => {
-  const one = run([{ time: 0.3, now: 0 }, { time: 0.8, now: 40, gap: 40 }]);
+  const one = runSteps([{ time: 0.3, now: 0 }, { time: 0.8, now: 40, gap: 40 }]);
   assertEquals(one.starts, [1]);
   assertEquals(one.state.playedDay, 1);
 
-  const many = run([
+  const many = runSteps([
     { day: 1, time: 0.3, now: 0 },
     { day: 4, time: 0.8, now: 50, gap: 50 },
     { day: 4, time: 0.85, playing: false },
@@ -102,7 +101,7 @@ Deno.test("scrubbing across one or many noons plays once and spends the days lan
 });
 
 Deno.test("a skip that lands before the next noon does not play at dawn", () => {
-  const { starts, state } = run([
+  const { starts, state } = runSteps([
     { day: 1, time: 0.3, now: 0 },
     { day: 3, time: 0.2, now: 30, gap: 30 },
     { day: 3, time: NOON, playing: false },
@@ -112,7 +111,7 @@ Deno.test("a skip that lands before the next noon does not play at dawn", () => 
 });
 
 Deno.test("time spent away does not start the song unless the clock is still near noon", () => {
-  const night = run([
+  const night = runSteps([
     { day: 1, time: 0.3, now: 0 },
     { day: 4, time: 0.8, now: 60_000, gap: 60_000 },
     { day: 4, time: 0.9 },
@@ -120,17 +119,17 @@ Deno.test("time spent away does not start the song unless the clock is still nea
   assertEquals(night.starts, []);
   assertEquals(night.state.playedDay, 4);
 
-  const stillMidday = run([
+  const stillMidday = runSteps([
     { day: 1, time: 0.3, now: 0 },
     { day: 3, time: NOON + 0.01, now: 60_000, gap: 60_000 },
   ]);
   assertEquals(stillMidday.starts, [3]);
 
-  const justOver = run([
+  const justOver = runSteps([
     { time: 0.3, now: 0 },
     { time: 0.8, now: SCRUB_MS, gap: SCRUB_MS },
   ]);
-  const tooLong = run([
+  const tooLong = runSteps([
     { time: 0.3, now: 0 },
     { time: 0.8, now: SCRUB_MS + 1, gap: SCRUB_MS + 1 },
   ]);
@@ -139,13 +138,13 @@ Deno.test("time spent away does not start the song unless the clock is still nea
 });
 
 Deno.test("no gesture yet waits through the grace, then gives the noon up", () => {
-  const caught = run([
+  const caught = runSteps([
     { time: NOON + 0.01, audible: false, now: 0 },
     { time: NOON + 0.02, audible: true, now: 1_000 },
   ]);
   assertEquals(caught.starts, [1]);
 
-  const missed = run([
+  const missed = runSteps([
     { time: NOON + 0.01, audible: false, now: 0 },
     { time: 0.7, audible: false, now: 1_000 },
     { time: 0.72, audible: true, now: 2_000 },
@@ -155,7 +154,7 @@ Deno.test("no gesture yet waits through the grace, then gives the noon up", () =
 });
 
 Deno.test("mute spends a scrubbed noon instead of playing it when sound comes back", () => {
-  const { starts, state } = run([
+  const { starts, state } = runSteps([
     { time: 0.3, audible: false, now: 0 },
     { time: 0.8, audible: false, now: 40, gap: 40 },
     { time: 0.82, audible: true, now: 80 },
@@ -165,21 +164,21 @@ Deno.test("mute spends a scrubbed noon instead of playing it when sound comes ba
 });
 
 Deno.test("a noon that arrives before the file decodes still starts once the buffer is ready", () => {
-  const readyInTime = run([
+  const readyInTime = runSteps([
     { time: NOON, ready: false, now: 0 },
     { time: NOON + 0.01, ready: false, now: 1_000 },
     { time: NOON + 0.02, ready: true, now: 2_000 },
   ]);
   assertEquals(readyInTime.starts, [1]);
 
-  const decodedLate = run([
+  const decodedLate = runSteps([
     { time: NOON, ready: false, now: 0 },
     { time: 0.7, ready: true, now: DECODE_HOLD_MS + 50, gap: DECODE_HOLD_MS + 50 },
   ]);
   assertEquals(decodedLate.starts, []);
   assertEquals(decodedLate.state.playedDay, 1);
 
-  const scrub = run([
+  const scrub = runSteps([
     { time: 0.3, now: 0 },
     { time: 0.8, ready: false, now: 30, gap: 30 },
     { time: 0.82, ready: true, now: 400, gap: 370 },
@@ -188,21 +187,21 @@ Deno.test("a noon that arrives before the file decodes still starts once the buf
 });
 
 Deno.test("joining after noon does not play until the next one, and joining at noon does", () => {
-  const late = run([{ day: 5, time: 0.8 }, { day: 5, time: 0.9 }, { day: 6, time: NOON }]);
+  const late = runSteps([{ day: 5, time: 0.8 }, { day: 5, time: 0.9 }, { day: 6, time: NOON }]);
   assertEquals(late.starts, [6]);
 
-  const onTime = run([{ day: 2, time: NOON + 0.01 }]);
+  const onTime = runSteps([{ day: 2, time: NOON + 0.01 }]);
   assertEquals(onTime.starts, [2]);
 });
 
 Deno.test("a different world, or a day that rewinds, is a new clock", () => {
-  const swapped = run([
+  const swapped = runSteps([
     { day: 4, time: 0.8, world: "a" },
     { day: 1, time: NOON + 0.01, world: "b" },
   ]);
   assertEquals(swapped.starts, [1]);
 
-  const rewound = run([{ day: 4, time: 0.8 }, { day: 1, time: NOON + 0.01 }]);
+  const rewound = runSteps([{ day: 4, time: 0.8 }, { day: 1, time: NOON + 0.01 }]);
   assertEquals(rewound.starts, [1]);
 });
 
@@ -220,8 +219,5 @@ Deno.test("the manifest points at the opus file that ships with the page", async
   assertEquals(manifest.music, []);
   const bytes = await Deno.readFile(new URL("midday.ogg", dir));
   assertEquals(bytes.length, 1_221_939);
-  assertEquals(bytes[0], 0x4f); // OggS
-  assertEquals(bytes[1], 0x67);
-  assertEquals(bytes[2], 0x67);
-  assertEquals(bytes[3], 0x53);
+  assertEquals([...bytes.subarray(0, 4)], [...OGG_MAGIC]);
 });

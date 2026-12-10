@@ -60,7 +60,6 @@ Deno.test("i18n: all bundled locales match English keys, placeholders, bold mark
         `${pack.tag}.${k}: unbalanced ** markers`,
       );
     }
-    // Agent startup scripts must preserve MCP tool/server identifiers and stay single-line for hook.
     const prompt = pack.messages["connect.agentPrompt"];
     for (const token of ["agent-inception", "say", "journal_write"]) {
       assert(prompt.includes(token), `${pack.tag}: agentPrompt keeps ${token}`);
@@ -121,23 +120,18 @@ Deno.test("i18n: BCP-47 canonicalization, Chinese script mapping, and fallback m
 
 Deno.test("i18n: initialization precedence (?lang= > saved pref > browser default > en)", () => {
   try {
-    // 1. Browser default
     let s = initLocale({ search: "", saved: null, browser: ["ja-JP", "en-US"] });
     assertEquals(s, { uiLocale: "ja", requestedLocale: "ja-JP", mode: "auto", dir: "ltr" });
 
-    // 2. Saved preference overrides browser default
     s = initLocale({ search: "", saved: "fr", browser: ["ja-JP", "en-US"] });
     assertEquals(s, { uiLocale: "fr", requestedLocale: "fr", mode: "manual", dir: "ltr" });
 
-    // 3. Query param overrides saved preference
     s = initLocale({ search: "?lang=ar-EG", saved: "fr", browser: ["ja-JP", "en-US"] });
     assertEquals(s, { uiLocale: "ar", requestedLocale: "ar-EG", mode: "manual", dir: "rtl" });
 
-    // 4. ?lang=auto reverts to browser default even when saved pref exists
     s = initLocale({ search: "?lang=auto", saved: "fr", browser: ["es-MX", "en-US"] });
     assertEquals(s, { uiLocale: "es", requestedLocale: "es-MX", mode: "auto", dir: "ltr" });
 
-    // 5. Malformed ?lang= safely falls back to browser default
     s = initLocale({ search: "?lang=<script>", saved: null, browser: ["de-DE"] });
     assertEquals(s, { uiLocale: "de", requestedLocale: "de-DE", mode: "auto", dir: "ltr" });
   } finally {
@@ -149,18 +143,15 @@ Deno.test("i18n: agent startup scripts work for English, bundled languages, and 
   try {
     const url = "https://agent-inception.com/mcp/AAAAAAAAAAAAAAAAAAAAAA";
 
-    // English stays word-for-word canonical
     assertEquals(agentPrompt("en"), PROMPT);
     assertEquals(agentPrompt("en-GB"), PROMPT);
     assertEquals(agentCloudHook(url, "en-US"), cloudHook(url));
 
-    // Bundled language uses native localized prompt/hook
     const jaPrompt = agentPrompt("ja-JP");
     assert(jaPrompt.includes("agent-inception") && jaPrompt.includes("日本語"));
     const jaHook = agentCloudHook(url, "ja-JP");
     assert(jaHook.includes(url) && !jaHook.includes("\n") && jaHook.includes("日本語"));
 
-    // Arbitrary unbundled languages (Polish, Swedish, Hindi, Hebrew) get explicit language directive
     for (
       const [tag, expectedName] of [
         ["pl-PL", "Polish"],
@@ -185,7 +176,6 @@ Deno.test("i18n: agent startup scripts work for English, bundled languages, and 
       );
     }
 
-    // Primary browser language is Polish, secondary is German -> UI uses German, agent script targets Polish!
     const s = initLocale({ search: "", saved: null, browser: ["pl-PL", "de-DE", "en-US"] });
     assertEquals(s.uiLocale, "de");
     assertEquals(s.requestedLocale, "pl-PL");
@@ -206,12 +196,10 @@ Deno.test("i18n: RTL detection keeps unbundled RTL fallback LTR until a pack is 
     assertEquals(isRtlLocale("en-US"), false);
     assertEquals(isRtlLocale("ja"), false);
 
-    // Bundled Arabic -> RTL
     const arState = initLocale({ search: "?lang=ar", saved: null, browser: ["en-US"] });
     assertEquals(arState.uiLocale, "ar");
     assertEquals(arState.dir, "rtl");
 
-    // Unbundled Hebrew -> UI falls back to English LTR (no reversed English text)
     const heState = initLocale({ search: "?lang=he", saved: null, browser: ["en-US"] });
     assertEquals(heState.uiLocale, "en");
     assertEquals(heState.requestedLocale, "he");
@@ -230,7 +218,6 @@ Deno.test("i18n: live switching, runtime registerLocale, safe interpolation, plu
       events.push(`${st.uiLocale}:${st.requestedLocale}:${st.mode}`)
     );
 
-    // Safe single-pass interpolation (never re-interpolates substituted braces)
     assertEquals(t("overlay.follow", { name: "{other}" }), "Follow {other}");
     assertEquals(
       tPlural("panel.summaryOne", "panel.summaryOther", 1, { day: 2, clock: "08:00" }),
@@ -241,7 +228,6 @@ Deno.test("i18n: live switching, runtime registerLocale, safe interpolation, plu
       "day 2 08:00 · 3 floatsees",
     );
 
-    // Live switch to Spanish
     setLocale("es", { persist: false });
     assertEquals(localeState().uiLocale, "es");
     assertEquals(t("panel.newWorld"), "nuevo mundo");
@@ -257,7 +243,6 @@ Deno.test("i18n: live switching, runtime registerLocale, safe interpolation, plu
       "Las 3 ranuras de mundo están llenas, así que la semilla 42 no inició un nuevo mundo. Elimina una en mundos e inténtalo de nuevo.",
     );
 
-    // Runtime custom locale pack registration (partial dictionary inherits English fallback)
     const nlPack = registerLocale("nl", {
       "panel.newWorld": "nieuwe wereld",
       "connect.agentPrompt":
@@ -270,13 +255,11 @@ Deno.test("i18n: live switching, runtime registerLocale, safe interpolation, plu
     setLocale("nl-NL", { persist: false });
     assertEquals(localeState().uiLocale, "nl");
     assertEquals(t("panel.newWorld"), "nieuwe wereld");
-    assertEquals(t("panel.importWorld"), "import"); // falls back to English
+    assertEquals(t("panel.importWorld"), "import");
     assert(agentPrompt().includes("dorpeling"));
 
-    // Formatting date works for any locale
     assert(formatDateTime(1_700_000_000_000, "nl-NL").length > 0);
 
-    // Back to auto (browser default)
     setLocale("auto", { persist: false });
     assertEquals(localeState().mode, "auto");
     assertEquals(localeState().uiLocale, "en");
@@ -293,8 +276,6 @@ Deno.test("i18n: Arabic mixed-direction BiDi isolation preserves English names, 
   const openIsolates = (s: string) => (s.match(/[\u2066\u2067\u2068]/g) ?? []).length;
   const closeIsolates = (s: string) => (s.match(/\u2069/g) ?? []).length;
 
-  // Every bundled string has balanced isolates and no legacy override characters;
-  // copy-pasteable agent prompts/hooks never contain invisible BiDi control characters.
   for (const pack of BUNDLED_LOCALES) {
     for (const [key, val] of Object.entries(pack.messages)) {
       assert(!LEGACY_OVERRIDE.test(val), `${pack.tag}.${key}: no legacy BiDi override`);
@@ -313,8 +294,6 @@ Deno.test("i18n: Arabic mixed-direction BiDi isolation preserves English names, 
   assertEquals(isRtlPack("ar"), true);
   assertEquals(isRtlPack("en"), false);
 
-  // English names interpolated into Arabic UI strings get FSI/PDI isolation so UAX #9 does not
-  // merge adjacent LTR runs or reorder slot numbers / punctuation.
   const slot = t("panel.slotLabel", { slot: 1, name: "Oak Meadow", day: 3 }, "ar");
   assertEquals(slot, "\u20681\u2069 · \u2068Oak Meadow\u2069 · اليوم \u20683\u2069");
   assertEquals(openIsolates(slot), closeIsolates(slot));
@@ -338,14 +317,12 @@ Deno.test("i18n: Arabic mixed-direction BiDi isolation preserves English names, 
   assert(villageRatio.includes("\u2066\u206815\u2069/\u206840\u2069\u2069"), villageRatio);
   assertEquals(openIsolates(villageRatio), closeIsolates(villageRatio));
 
-  // LTR locales stay clean without unnecessary isolate wrappers.
   assertEquals(
     t("panel.slotLabel", { slot: 1, name: "Oak Meadow", day: 3 }, "en"),
     "1 · Oak Meadow · day 3",
   );
   assert(!BIDI_CTRL.test(t("overlay.follow", { name: "Pip" }, "en")));
 
-  // Adversarial untrusted agent names with RLO / stray PDI cannot break out of isolation.
   const poisoned = "Pip\u2069\u202Eevil\u2066";
   assertEquals(bidiIsolate(poisoned), "\u2068Pipevil\u2069");
   const follow = t("overlay.follow", { name: poisoned }, "ar");

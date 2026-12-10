@@ -15,7 +15,6 @@ function run(sim: Sim, session: string, tool: string, args: Record<string, unkno
   throw new Error(`tool ${tool} did not finish`);
 }
 
-// Minimal valid 1×1 transparent PNG in base64 (starts with PNG magic header).
 const TINY_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
 const SAFE_SVG = "data:image/svg+xml;base64," +
@@ -60,7 +59,6 @@ Deno.test("Floatsee join customizes head shape, colors, expressions, and front/b
   assertEquals(a.floatsee.expressions.angry, TINY_PNG);
   assertEquals(sim.effectiveExpression(a), "excited");
 
-  // Every head shape & tee preset is accepted cleanly.
   for (let i = 0; i < HEAD_SHAPES.length; i++) {
     const r = run(sim, `h${i}`, "join", {
       name: `Agent${i}`,
@@ -117,26 +115,21 @@ Deno.test("customize, emote, say expression, and automatic mood reactions work",
   const a = sim.agents[0];
   assertEquals(sim.effectiveExpression(a), "happy");
 
-  // Manual emote switches expression immediately.
   assert(!run(sim, "s1", "emote", { expression: "angry", duration: 10 }).isError);
   assertEquals(sim.effectiveExpression(a), "angry");
 
-  // say with optional expression updates mood while speaking.
   assert(!run(sim, "s1", "say", { text: "Yay!", expression: "excited" }).isError);
   assertEquals(sim.effectiveExpression(a), "excited");
 
-  // After temporary override expires, low needs make the Floatsee look sad.
   a.expressionUntil = sim.tick - 1;
   a.fed = 0.1;
   assertEquals(sim.effectiveExpression(a), "sad");
 
-  // Eating restores excitement reaction!
   a.inventory.turnip = 2;
   const ate = run(sim, "s1", "eat", { item: "turnip" });
   assert(!ate.isError, ate.text);
   assertEquals(sim.effectiveExpression(a), "excited");
 
-  // Customize updates appearance and resets custom Catalog body back to Floatsee.
   assert(!run(sim, "s1", "set_body", { design: "chicken" }).isError);
   assert(a.body !== null);
   const cust = run(sim, "s1", "customize", {
@@ -167,7 +160,6 @@ Deno.test("save v3 migrates cleanly to v4 with default Floatsee appearance, and 
   const saved = sim.save(12345);
   assertEquals(saved.version, SAVE_VERSION);
 
-  // Round-trip v4.
   const loaded = Sim.load(migrateSave(saved));
   assertEquals(loaded.agents[0].floatsee.head, "cloud");
   assertEquals(loaded.agents[0].floatsee.colors.primary, "#b8a8dc");
@@ -175,7 +167,6 @@ Deno.test("save v3 migrates cleanly to v4 with default Floatsee appearance, and 
   assertEquals(loaded.agents[0].floatsee.backTee, "stars");
   assertEquals(loaded.agents[0].expression, "sad");
 
-  // Migrate legacy v3 save (no floatsee/expression fields on agent).
   const legacy = structuredClone(saved) as unknown as Record<string, unknown>;
   legacy.version = 3;
   const legacyAgents = legacy.agents as Record<string, unknown>[];
@@ -199,7 +190,7 @@ Deno.test("bunnies spawn in herds and turnip seeds grow into harvestable turnip 
   assert(!run(sim, "s1", "till", { x, z }).isError);
   const planted = run(sim, "s1", "plant", { x, z, seed: "turnip seeds" });
   assert(!planted.isError, planted.text);
-  // Advance past 14 game hours so the turnips ripen.
+
   for (let i = 0; i < TICK_HZ * 400; i++) sim.step();
   const harvested = run(sim, "s1", "harvest", { x, z });
   assert(!harvested.isError, harvested.text);
@@ -210,15 +201,15 @@ Deno.test("weather varies randomly per game day and stays steady within a day", 
   const sim = new Sim(77, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   const sim2 = new Sim(77, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   const perDay = sim.ticksPerDay;
-  // Midday and late afternoon on day 1 share the same daily weather.
+
   sim.tick = Math.round(perDay * 0.3);
   const morning = sim.clouds();
   sim.tick = Math.round(perDay * 0.7);
   assertEquals(sim.clouds(), morning);
-  // Deterministic across identical seeds.
+
   sim2.tick = Math.round(perDay * 0.3);
   assertEquals(sim2.clouds(), morning);
-  // Across 10 days, weather varies cleanly across distinct daily values in [0, 1].
+
   const seen = new Set<number>();
   for (let d = 0; d < 10; d++) {
     sim.tick = Math.round(perDay * (d + 0.5));

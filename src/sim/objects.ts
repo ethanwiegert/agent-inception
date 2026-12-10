@@ -1,200 +1,331 @@
 import {
-  type Catalog,
+  type CatalogLookup,
   type DesignContent,
   type DesignPart,
   jointKind,
+  rigOf,
   shapeOf,
   type Vec3,
-} from "./catalog.ts";
-import { type BodyState, poseBoxes, type Quat, yawQuat } from "./physics.ts";
+} from "./catalog_types.ts";
+import { partAxes, type Quat, quatMatrix, yawQuat } from "./physics_math.ts";
+import type { BodyState } from "./physics_shapes.ts";
 import { solid, type World } from "./world.ts";
 
-/**
- * Objects: Designs built from Parts. An Object is built at its Design's first cell, turned in
- * quarter turns, and costs each part's volume in that part's Material; from then on it is a rigid
- * body (physics.ts) and rests in any pose. For walking every part is rasterized to the tiles it
- * covers, whatever its pose: a low top (up to a block above the ground) is stood on, anything
- * taller is walked around, and parts two blocks or more above the ground leave room to walk
- * underneath. Bodies stacked on one column add up. The moving pieces of a jointed Object (a door,
- * a gate, a wheel) are never stood on: a closed door is a wall until someone opens it.
- */
-
-/**
- * A built Object: a rigid body (physics.ts) that remembers where it was built. `x`, `y`, `z` and
- * `turn` are where `build` put it up (so building again there knows it's done); `pos` and `rot`
- * are where it is now.
- */
 export interface WorldObject extends BodyState {
-  /** West-north corner of the turned Design when built, and the height its bottom stood at. */
   x: number;
   y: number;
   z: number;
-  /** Quarter turns clockwise seen from above (east toward south) it was built with, 0-3. */
   turn: number;
-  /** Who built it. */
   by: string;
-  /** While carried: how it's turned relative to the villager carrying it. */
   heldTurn?: Quat;
-  /**
-   * Its devices' state, by part index in its Design: a lamp or flame shines unless `on` is false;
-   * a lever or plate is on only when `on` is true.
-   */
   devices?: Record<number, DeviceState>;
-  /** Channels its parts were tuned to with `use`, by part index; otherwise its Design's. */
   channels?: Record<number, string>;
 }
 
 export interface DeviceState {
   on: boolean;
-  /** Who flipped the lever or stands on the plate. */
   by?: string;
 }
 
-/** Tops lower than this over the ground are flat (a rug): no lift, nothing in the way. */
-const FLAT = 0.05;
-/** How far a part must reach into a tile to cover it. */
-const COVER = 0.2;
-/** A part whose bottom is this high over the ground leaves room to walk under it. */
-const HEADROOM = 2;
-/** Volume of each shape as a share of its bounding box. */
-const FILL: Record<string, number> = {
+export interface ObjectBox {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  z0: number;
+  z1: number;
+  piece: number;
+  tx0: number;
+  tx1: number;
+  tz0: number;
+  tz1: number;
+  marked: boolean;
+}
+
+const FLAT_LIFT_THRESHOLD = 0.05;
+const TILE_COVER_MARGIN = 0.2;
+const WALK_UNDER_HEADROOM = 2;
+const TILE_EDGE_MARGIN = 0.2;
+const DEG_TO_RAD = Math.PI / 180;
+
+const SHAPE_FILL_FACTOR: Record<string, number> = {
   box: 1,
   sphere: Math.PI / 6,
   cylinder: Math.PI / 4,
   cone: Math.PI / 12,
 };
 
-const DEG = Math.PI / 180;
+export const PART_TICKS = 10;
 
-/** A part's bounding box in Design space, after its own turn and tilt: [min, max]. */
-export function partBounds(p: DesignPart): [Vec3, Vec3] {
-  const ct = Math.cos(p.tilt * DEG), st = Math.sin(p.tilt * DEG);
-  const cy = Math.cos(p.turn * DEG), sy = Math.sin(p.turn * DEG);
-  const lo: Vec3 = [Infinity, Infinity, Infinity], hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+export function partBounds(part: DesignPart): [Vec3, Vec3] {
+  const cosTilt = Math.cos(part.tilt * DEG_TO_RAD);
+  const sinTilt = Math.sin(part.tilt * DEG_TO_RAD);
+  const cosTurn = Math.cos(part.turn * DEG_TO_RAD);
+  const sinTurn = Math.sin(part.turn * DEG_TO_RAD);
+  const lo: Vec3 = [Infinity, Infinity, Infinity];
+  const hi: Vec3 = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < 8; i++) {
-    const vx = (i & 1 ? 0.5 : -0.5) * p.size[0];
-    const vy = (i & 2 ? 0.5 : -0.5) * p.size[1];
-    const vz = (i & 4 ? 0.5 : -0.5) * p.size[2];
-    // The renderer's turn·tilt (render/designs.ts): tilt about x, then turn about y.
-    const ty = ct * vy - st * vz, tz = st * vy + ct * vz;
-    const x = cy * vx + sy * tz, z = -sy * vx + cy * tz;
-    const v: Vec3 = [p.at[0] + x, p.at[1] + ty, p.at[2] + z];
-    for (let k = 0; k < 3; k++) lo[k] = Math.min(lo[k], v[k]), hi[k] = Math.max(hi[k], v[k]);
+    const vx = (i & 1 ? 0.5 : -0.5) * part.size[0];
+    const vy = (i & 2 ? 0.5 : -0.5) * part.size[1];
+    const vz = (i & 4 ? 0.5 : -0.5) * part.size[2];
+    const tiltedY = cosTilt * vy - sinTilt * vz;
+    const tiltedZ = sinTilt * vy + cosTilt * vz;
+    const x = part.at[0] + cosTurn * vx + sinTurn * tiltedZ;
+    const y = part.at[1] + tiltedY;
+    const z = part.at[2] - sinTurn * vx + cosTurn * tiltedZ;
+    if (x < lo[0]) lo[0] = x;
+    if (y < lo[1]) lo[1] = y;
+    if (z < lo[2]) lo[2] = z;
+    if (x > hi[0]) hi[0] = x;
+    if (y > hi[1]) hi[1] = y;
+    if (z > hi[2]) hi[2] = z;
   }
   return [lo, hi];
 }
 
-/** Columns × rows a Design spans before turning: its block grid and its parts, at least 1 × 1. */
-export function designSpan(d: DesignContent): [number, number] {
-  let w = 1, dd = 1;
-  if (d.blocks) {
-    for (const layer of d.blocks.layers) {
-      dd = Math.max(dd, layer.length);
-      for (const row of layer) w = Math.max(w, [...row].length);
+export function designSpan(design: DesignContent): [number, number] {
+  let width = 1;
+  let depth = 1;
+  if (design.blocks) {
+    for (const layer of design.blocks.layers) {
+      depth = Math.max(depth, layer.length);
+      for (const row of layer) width = Math.max(width, [...row].length);
     }
   }
-  for (const p of d.parts) {
-    const [, hi] = partBounds(p);
-    w = Math.max(w, Math.ceil(hi[0] - 1e-6)), dd = Math.max(dd, Math.ceil(hi[2] - 1e-6));
+  for (const part of design.parts) {
+    const [, hi] = partBounds(part);
+    width = Math.max(width, Math.ceil(hi[0] - 1e-6));
+    depth = Math.max(depth, Math.ceil(hi[2] - 1e-6));
   }
-  return [w, dd];
+  return [width, depth];
 }
 
-/**
- * A point (x, z) of a `span` Design turned `turn` quarter turns within its bounds, so the turned
- * Design still starts at its west-north corner.
- */
 export function turnPoint(
   x: number,
   z: number,
   turn: number,
   span: [number, number],
 ): [number, number] {
-  const [w, d] = span;
+  const [width, depth] = span;
   switch (turn & 3) {
     case 1:
-      return [d - z, x];
+      return [depth - z, x];
     case 2:
-      return [w - x, d - z];
+      return [width - x, depth - z];
     case 3:
-      return [z, w - x];
+      return [z, width - x];
     default:
       return [x, z];
   }
 }
 
-/** What building a Design's parts costs: each part's volume in its Material, at least 1. */
-export function partCost(d: DesignContent): Map<string, number> {
+export function partCost(design: DesignContent): Map<string, number> {
   const cost = new Map<string, number>();
-  for (const p of d.parts) {
-    const v = p.size[0] * p.size[1] * p.size[2] * (FILL[shapeOf(p.part)] ?? 1);
-    cost.set(p.material, (cost.get(p.material) ?? 0) + Math.max(1, Math.ceil(v - 1e-6)));
+  for (const part of design.parts) {
+    const fill = SHAPE_FILL_FACTOR[shapeOf(part.part)] ?? 1;
+    const volume = part.size[0] * part.size[1] * part.size[2] * fill;
+    cost.set(part.material, (cost.get(part.material) ?? 0) + Math.max(1, Math.ceil(volume - 1e-6)));
   }
   return cost;
 }
 
-/**
- * One part's box in the world: x0, x1, y0, y1, z0, z1, the piece it's on (0: the root), and once
- * it's marked, the tiles it covers (tx0, tx1, tz0, tz1).
- */
-type Box = [number, number, number, number, number, number, number?, ...number[]];
-/** A thin part this close to a tile's edge is on the edge, between two tiles. */
-const EDGE = 0.2;
+export function designCost(design: DesignContent): Map<string, number> {
+  const cost = new Map<string, number>();
+  if (design.blocks) {
+    for (const layer of design.blocks.layers) {
+      for (const row of layer) {
+        for (const ch of row) {
+          const material = design.blocks.palette[ch];
+          if (material) cost.set(material, (cost.get(material) ?? 0) + 1);
+        }
+      }
+    }
+  }
+  for (const [material, count] of partCost(design)) {
+    cost.set(material, (cost.get(material) ?? 0) + count);
+  }
+  return cost;
+}
+
+export function costText(cost: Map<string, number>): string {
+  return [...cost].map(([material, count]) => `${count} ${material}`).join(", ");
+}
+
+interface CompiledRasterPart {
+  piece: number;
+  atX: number;
+  atY: number;
+  atZ: number;
+  ux: number;
+  uy: number;
+  uz: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  wx: number;
+  wy: number;
+  wz: number;
+}
+
+interface CompiledRasterDesign {
+  parts: CompiledRasterPart[];
+  hasMovingPieces: boolean;
+}
+
+const rasterCache = new WeakMap<DesignContent, CompiledRasterDesign>();
+
+function compileRasterDesign(design: DesignContent): CompiledRasterDesign {
+  const cached = rasterCache.get(design);
+  if (cached) return cached;
+  const pieceOf = rigOf(design).pieceOf;
+  const parts: CompiledRasterPart[] = [];
+  let hasMovingPieces = false;
+  for (let i = 0; i < design.parts.length; i++) {
+    const part = design.parts[i];
+    if (jointKind(part.part)) continue;
+    const piece = pieceOf[i];
+    if (piece > 0) hasMovingPieces = true;
+    const axes = partAxes(part.turn, part.tilt);
+    const hx = part.size[0] * 0.5;
+    const hy = part.size[1] * 0.5;
+    const hz = part.size[2] * 0.5;
+    parts.push({
+      piece,
+      atX: part.at[0],
+      atY: part.at[1],
+      atZ: part.at[2],
+      ux: axes[0] * hx,
+      uy: axes[3] * hx,
+      uz: axes[6] * hx,
+      vx: axes[1] * hy,
+      vy: axes[4] * hy,
+      vz: axes[7] * hy,
+      wx: axes[2] * hz,
+      wy: axes[5] * hz,
+      wz: axes[8] * hz,
+    });
+  }
+  const compiled: CompiledRasterDesign = { parts, hasMovingPieces };
+  rasterCache.set(design, compiled);
+  return compiled;
+}
+
+function edgeShift(mid: number, isTaken: (tile: number) => boolean): number {
+  const tile = Math.floor(mid);
+  const frac = mid - tile;
+  const adjacent = frac < TILE_EDGE_MARGIN
+    ? tile - 1
+    : frac > 1 - TILE_EDGE_MARGIN
+    ? tile + 1
+    : tile;
+  return adjacent !== tile && isTaken(adjacent) && !isTaken(tile) ? adjacent : tile;
+}
+
+function allInRange(from: number, to: number, pred: (i: number) => boolean): boolean {
+  for (let i = from; i <= to; i++) {
+    if (!pred(i)) return false;
+  }
+  return true;
+}
+
+function assignSpan(
+  box: ObjectBox,
+  walled?: (tx: number, tz: number) => boolean,
+) {
+  let tx0 = Math.floor(box.x0 + TILE_COVER_MARGIN);
+  let tx1 = Math.ceil(box.x1 - TILE_COVER_MARGIN) - 1;
+  let tz0 = Math.floor(box.z0 + TILE_COVER_MARGIN);
+  let tz1 = Math.ceil(box.z1 - TILE_COVER_MARGIN) - 1;
+  const thinX = tx1 < tx0;
+  const thinZ = tz1 < tz0;
+  if (thinX) tx0 = tx1 = Math.floor((box.x0 + box.x1) * 0.5);
+  if (thinZ) tz0 = tz1 = Math.floor((box.z0 + box.z1) * 0.5);
+  if (walled && thinX) {
+    tx0 = tx1 = edgeShift(
+      (box.x0 + box.x1) * 0.5,
+      (t) => allInRange(tz0, tz1, (tz) => walled(t, tz)),
+    );
+  }
+  if (walled && thinZ) {
+    tz0 = tz1 = edgeShift(
+      (box.z0 + box.z1) * 0.5,
+      (t) => allInRange(tx0, tx1, (tx) => walled(tx, t)),
+    );
+  }
+  box.tx0 = tx0;
+  box.tx1 = tx1;
+  box.tz0 = tz0;
+  box.tz1 = tz1;
+  box.marked = true;
+}
 
 export class Objects {
   readonly list: WorldObject[] = [];
   private readonly byId = new Map<number, WorldObject>();
-  /** Bumps when Objects are added or removed (the page gets the list again). */
   version = 0;
-  private boxes = new Map<number, Box[]>();
-  private tiles = new Map<number, number[]>();
-  /** Column → ids of the Objects over it. */
-  private columns = new Map<number, number[]>();
+  private readonly boxes = new Map<number, ObjectBox[]>();
+  private readonly tiles = new Map<number, number[]>();
+  private readonly columns = new Map<number, number[]>();
+  private readonly rootRot = new Float64Array(9);
+  private readonly pieceRots: Float64Array[] = [];
+  private readonly takenScratch = new Set<number>();
+  private readonly keysScratch = new Set<number>();
 
-  /**
-   * Whether `o` stays put under a villager's feet (fixed, or heavy). Others are walked around:
-   * stepping onto a light crate would just kick it away. The sim sets this from physics.
-   */
   steady: (o: WorldObject) => boolean = () => true;
 
-  constructor(readonly world: World, public catalog: Catalog) {}
+  constructor(readonly world: World, public catalog: CatalogLookup) {}
 
   get(id: number): WorldObject | undefined {
     return this.byId.get(id);
   }
 
-  /** The Object covering tile (x, z) (the highest one, if several are stacked), if any. */
+  nameOf(o: WorldObject): string {
+    return this.catalog.get(o.design)?.name ?? "Object";
+  }
+
   at(x: number, z: number): WorldObject | undefined {
-    const w = this.world;
-    if (x < 0 || z < 0 || x >= w.sizeX || z >= w.sizeZ) return undefined;
-    const id = w.objectAt[z * w.sizeX + x];
+    const world = this.world;
+    if (!world.inColumn(x, z)) return undefined;
+    const id = world.objectAt[z * world.sizeX + x];
     return id ? this.get(id) : undefined;
   }
 
-  /** Every Object over tile (x, z), highest first. */
   allAt(x: number, z: number): WorldObject[] {
-    const w = this.world;
-    if (x < 0 || z < 0 || x >= w.sizeX || z >= w.sizeZ) return [];
-    const ids = this.columns.get(z * w.sizeX + x) ?? [];
-    const top = (id: number) => Math.max(...(this.boxes.get(id) ?? []).map((b) => b[3]));
-    return ids.map((id) => this.get(id)!).filter(Boolean).sort((a, b) => top(b.id) - top(a.id));
+    const world = this.world;
+    if (!world.inColumn(x, z)) return [];
+    const ids = this.columns.get(z * world.sizeX + x);
+    if (!ids?.length) return [];
+    const out: WorldObject[] = [];
+    for (const id of ids) {
+      const obj = this.get(id);
+      if (obj) out.push(obj);
+    }
+    out.sort((a, b) => this.highestY(b.id) - this.highestY(a.id));
+    return out;
   }
 
-  /** The Object `o` rests on: the highest other top just under its bottom over a shared tile. */
   restsOn(o: WorldObject): WorldObject | undefined {
-    const bottom = Math.min(...(this.boxes.get(o.id) ?? []).map((b) => b[2]));
-    if (!isFinite(bottom)) return undefined;
-    let best: WorldObject | undefined, bestTop = -Infinity;
+    const ownBoxes = this.boxes.get(o.id);
+    if (!ownBoxes?.length) return undefined;
+    let bottom = Infinity;
+    for (const b of ownBoxes) {
+      if (b.y0 < bottom) bottom = b.y0;
+    }
+    if (!Number.isFinite(bottom)) return undefined;
+    const sizeX = this.world.sizeX;
+    let best: WorldObject | undefined;
+    let bestTop = -Infinity;
     for (const key of this.tiles.get(o.id) ?? []) {
-      const tx = key % this.world.sizeX, tz = Math.floor(key / this.world.sizeX);
+      const tx = key % sizeX;
+      const tz = Math.floor(key / sizeX);
       for (const id of this.columns.get(key) ?? []) {
         if (id === o.id) continue;
-        const top = Math.max(
-          ...(this.boxes.get(id) ?? []).filter((b) => Objects.covers(b, tx, tz)).map((b) => b[3]),
-          -Infinity,
-        );
+        let top = -Infinity;
+        for (const box of this.boxes.get(id) ?? []) {
+          if (Objects.covers(box, tx, tz) && box.y1 > top) top = box.y1;
+        }
         if (top <= bottom + 0.25 && bottom - top <= 0.3 && top > bestTop) {
-          best = this.get(id)!;
+          best = this.get(id);
           bestTop = top;
         }
       }
@@ -202,106 +333,80 @@ export class Objects {
     return best;
   }
 
-  /** The top of the highest Object over tile (x, z), other than `except`; -Infinity if none. */
   topAt(x: number, z: number, except = 0): number {
-    const w = this.world;
-    if (x < 0 || z < 0 || x >= w.sizeX || z >= w.sizeZ) return -Infinity;
+    const world = this.world;
+    if (!world.inColumn(x, z)) return -Infinity;
     let top = -Infinity;
-    for (const id of this.columns.get(z * w.sizeX + x) ?? []) {
+    for (const id of this.columns.get(z * world.sizeX + x) ?? []) {
       if (id === except) continue;
-      for (const b of this.boxes.get(id) ?? []) {
-        if (Objects.covers(b, x, z)) top = Math.max(top, b[3]);
+      for (const box of this.boxes.get(id) ?? []) {
+        if (Objects.covers(box, x, z) && box.y1 > top) top = box.y1;
       }
     }
     return top;
   }
 
   design(o: WorldObject): DesignContent | null {
-    const e = this.catalog.get(o.design);
-    return e?.kind === "design" ? e.content as DesignContent : null;
+    const entry = this.catalog.get(o.design);
+    return entry?.kind === "design" ? entry.content as DesignContent : null;
   }
 
-  /** The world boxes of Design `d`'s parts placed at (x, y, z) turned `turn`. */
-  static boxes(d: DesignContent, x: number, y: number, z: number, turn: number): Box[] {
-    const span = designSpan(d);
-    return d.parts.map((p) => {
-      const [lo, hi] = partBounds(p);
-      const a = turnPoint(lo[0], lo[2], turn, span), b = turnPoint(hi[0], hi[2], turn, span);
-      return [
-        x + Math.min(a[0], b[0]),
-        x + Math.max(a[0], b[0]),
-        y + lo[1],
-        y + hi[1],
-        z + Math.min(a[1], b[1]),
-        z + Math.max(a[1], b[1]),
-      ];
+  static boxes(
+    design: DesignContent,
+    x: number,
+    y: number,
+    z: number,
+    turn: number,
+  ): ObjectBox[] {
+    const span = designSpan(design);
+    return design.parts.map((part) => {
+      const [lo, hi] = partBounds(part);
+      const a = turnPoint(lo[0], lo[2], turn, span);
+      const b = turnPoint(hi[0], hi[2], turn, span);
+      const box: ObjectBox = {
+        x0: x + Math.min(a[0], b[0]),
+        x1: x + Math.max(a[0], b[0]),
+        y0: y + lo[1],
+        y1: y + hi[1],
+        z0: z + Math.min(a[1], b[1]),
+        z1: z + Math.max(a[1], b[1]),
+        piece: 0,
+        tx0: 0,
+        tx1: -1,
+        tz0: 0,
+        tz1: -1,
+        marked: false,
+      };
+      assignSpan(box);
+      return box;
     });
   }
 
-  /**
-   * The tiles one box covers, [tx0, tx1, tz0, tz1]: those it reaches well into, or for a thin
-   * one, the tile its middle is over. A thin one on a tile's edge (an open door against its wall)
-   * is in the way on whichever side `walled` says is already taken, if only one is.
-   */
-  static span(
-    b: Box,
-    walled?: (tx: number, tz: number) => boolean,
-  ): [number, number, number, number] {
-    const [x0, x1, , , z0, z1] = b;
-    let tx0 = Math.floor(x0 + COVER), tx1 = Math.ceil(x1 - COVER) - 1;
-    let tz0 = Math.floor(z0 + COVER), tz1 = Math.ceil(z1 - COVER) - 1;
-    const thinX = tx1 < tx0, thinZ = tz1 < tz0;
-    if (thinX) tx0 = tx1 = Math.floor((x0 + x1) / 2);
-    if (thinZ) tz0 = tz1 = Math.floor((z0 + z1) / 2);
-    const edge = (m: number, taken: (t: number) => boolean) => {
-      const t = Math.floor(m), f = m - t;
-      const o = f < EDGE ? t - 1 : f > 1 - EDGE ? t + 1 : t;
-      return o !== t && taken(o) && !taken(t) ? o : t;
-    };
-    const all = (a: number, b: number, f: (i: number) => boolean) => {
-      for (let i = a; i <= b; i++) if (!f(i)) return false;
-      return true;
-    };
-    if (walled && thinX) {
-      tx0 = tx1 = edge((x0 + x1) / 2, (t) => all(tz0, tz1, (tz) => walled(t, tz)));
-    }
-    if (walled && thinZ) {
-      tz0 = tz1 = edge((z0 + z1) / 2, (t) => all(tx0, tx1, (tx) => walled(tx, t)));
-    }
-    return [tx0, tx1, tz0, tz1];
+  static covers(box: ObjectBox, tx: number, tz: number): boolean {
+    if (!box.marked) assignSpan(box);
+    return tx >= box.tx0 && tx <= box.tx1 && tz >= box.tz0 && tz <= box.tz1;
   }
 
-  /** The tiles a box covers: as marked, or as it would be on its own. */
-  static marked(b: Box): [number, number, number, number] {
-    return b.length > 7 ? [b[7]!, b[8]!, b[9]!, b[10]!] : Objects.span(b);
-  }
-
-  /** Whether box `b` covers tile (tx, tz). */
-  static covers(b: Box, tx: number, tz: number): boolean {
-    const [tx0, tx1, tz0, tz1] = Objects.marked(b);
-    return tx >= tx0 && tx <= tx1 && tz >= tz0 && tz <= tz1;
-  }
-
-  /** Tile keys a set of part boxes covers. */
-  static cover(world: World, boxes: Box[]): number[] {
+  static cover(world: World, boxes: readonly ObjectBox[]): number[] {
     const keys = new Set<number>();
-    for (const b of boxes) {
-      const [tx0, tx1, tz0, tz1] = Objects.marked(b);
+    const { sizeX, sizeZ } = world;
+    for (const box of boxes) {
+      if (!box.marked) assignSpan(box);
+      const tx0 = Math.max(0, box.tx0);
+      const tx1 = Math.min(sizeX - 1, box.tx1);
+      const tz0 = Math.max(0, box.tz0);
+      const tz1 = Math.min(sizeZ - 1, box.tz1);
       for (let tz = tz0; tz <= tz1; tz++) {
-        for (let tx = tx0; tx <= tx1; tx++) {
-          if (tx >= 0 && tz >= 0 && tx < world.sizeX && tz < world.sizeZ) {
-            keys.add(tz * world.sizeX + tx);
-          }
-        }
+        const row = tz * sizeX;
+        for (let tx = tx0; tx <= tx1; tx++) keys.add(row + tx);
       }
     }
     return [...keys];
   }
 
-  /** Where a Design built at (x, y, z) turned `turn` has its origin, and how it's turned. */
-  static buildPose(d: DesignContent, x: number, y: number, z: number, turn: number) {
-    const [tx, tz] = turnPoint(0, 0, turn, designSpan(d));
-    return { pos: [x + tx, y, z + tz] as Vec3, rot: yawQuat(-turn * Math.PI / 2) };
+  static buildPose(design: DesignContent, x: number, y: number, z: number, turn: number) {
+    const [tx, tz] = turnPoint(0, 0, turn, designSpan(design));
+    return { pos: [x + tx, y, z + tz] as Vec3, rot: yawQuat((-turn * Math.PI) / 2) };
   }
 
   add(o: WorldObject) {
@@ -312,15 +417,14 @@ export class Objects {
   }
 
   remove(o: WorldObject) {
-    const i = this.list.indexOf(o);
-    if (i < 0) return;
-    this.list.splice(i, 1);
+    const index = this.list.indexOf(o);
+    if (index < 0) return;
+    this.list.splice(index, 1);
     this.byId.delete(o.id);
     this.clear(o);
     this.version++;
   }
 
-  /** Replace everything (load, or the page mirroring the worker's list). */
   reset(list: WorldObject[]) {
     for (const o of [...this.list]) this.clear(o);
     this.list.length = 0;
@@ -332,10 +436,9 @@ export class Objects {
       if (o.devices) copy.devices = structuredClone(o.devices);
       if (o.channels) copy.channels = { ...o.channels };
       if (!copy.pos || !copy.rot) {
-        // Saved before Objects moved: where it was built, settling from there.
-        const d = this.catalog.get(o.design)?.content as DesignContent | undefined;
-        const pose = d?.parts
-          ? Objects.buildPose(d, o.x, o.y, o.z, o.turn)
+        const design = this.catalog.get(o.design)?.content as DesignContent | undefined;
+        const pose = design?.parts
+          ? Objects.buildPose(design, o.x, o.y, o.z, o.turn)
           : { pos: [o.x, o.y, o.z] as Vec3, rot: yawQuat(0) };
         Object.assign(copy, pose, { vel: [0, 0, 0], spin: [0, 0, 0], asleep: false });
       }
@@ -347,102 +450,234 @@ export class Objects {
   }
 
   nextId(): number {
-    return this.list.reduce((m, o) => Math.max(m, o.id), 0) + 1;
+    let maxId = 0;
+    for (const o of this.list) {
+      if (o.id > maxId) maxId = o.id;
+    }
+    return maxId + 1;
   }
 
-  /** Mark the tiles `o` covers where it is now (none while it's carried). */
   raster(o: WorldObject) {
-    this.clear(o);
-    const d = this.design(o);
-    if (!d || o.held) return;
-    // Pins and rails are hardware: too small to stand on or be stopped by.
-    const boxes = (poseBoxes(d, o.pos, o.rot, o.pieces) as Box[]).filter((_, i) =>
-      !jointKind(d.parts[i].part)
-    );
-    // The fixed parts first; then the moving ones, which lean on what's walled already.
-    const w = this.world, taken = new Set<number>();
-    for (const b of boxes) {
-      if (b[6]) continue;
-      const span = Objects.span(b);
-      b.length = 7, b.push(...span);
-      for (let tz = span[2]; tz <= span[3]; tz++) {
-        for (let tx = span[0]; tx <= span[1]; tx++) taken.add(tz * w.sizeX + tx);
+    const design = this.design(o);
+    if (!design || o.held) {
+      this.clear(o);
+      return;
+    }
+    const compiled = compileRasterDesign(design);
+    const parts = compiled.parts;
+    const partCount = parts.length;
+    let boxes = this.boxes.get(o.id);
+    if (!boxes || boxes.length !== partCount) {
+      boxes = new Array<ObjectBox>(partCount);
+      for (let i = 0; i < partCount; i++) {
+        boxes[i] = {
+          x0: 0,
+          x1: 0,
+          y0: 0,
+          y1: 0,
+          z0: 0,
+          z1: 0,
+          piece: 0,
+          tx0: 0,
+          tx1: -1,
+          tz0: 0,
+          tz1: -1,
+          marked: false,
+        };
+      }
+      this.boxes.set(o.id, boxes);
+    }
+
+    const rootR = quatMatrix(o.rot, this.rootRot);
+    const pieces = o.pieces;
+    if (compiled.hasMovingPieces && pieces?.length) {
+      while (this.pieceRots.length < pieces.length) this.pieceRots.push(new Float64Array(9));
+      for (let k = 0; k < pieces.length; k++) {
+        quatMatrix(pieces[k].rot, this.pieceRots[k]);
       }
     }
-    for (const b of boxes) {
-      if (!b[6]) continue;
-      const y = Math.floor(b[2] + 0.5);
-      const span = Objects.span(
-        b,
-        (tx, tz) =>
-          taken.has(tz * w.sizeX + tx) || (w.inBounds(tx, y, tz) && solid(w.get(tx, y, tz))),
-      );
-      b.length = 7, b.push(...span);
+
+    const rootPos = o.pos;
+    for (let i = 0; i < partCount; i++) {
+      const part = parts[i];
+      const pose = part.piece > 0 ? pieces?.[part.piece - 1] : undefined;
+      const pos = pose ? pose.pos : rootPos;
+      const R = pose ? this.pieceRots[part.piece - 1] : rootR;
+      const cx = pos[0] + R[0] * part.atX + R[1] * part.atY + R[2] * part.atZ;
+      const cy = pos[1] + R[3] * part.atX + R[4] * part.atY + R[5] * part.atZ;
+      const cz = pos[2] + R[6] * part.atX + R[7] * part.atY + R[8] * part.atZ;
+      const ex = Math.abs(R[0] * part.ux + R[1] * part.uy + R[2] * part.uz) +
+        Math.abs(R[0] * part.vx + R[1] * part.vy + R[2] * part.vz) +
+        Math.abs(R[0] * part.wx + R[1] * part.wy + R[2] * part.wz);
+      const ey = Math.abs(R[3] * part.ux + R[4] * part.uy + R[5] * part.uz) +
+        Math.abs(R[3] * part.vx + R[4] * part.vy + R[5] * part.vz) +
+        Math.abs(R[3] * part.wx + R[4] * part.wy + R[5] * part.wz);
+      const ez = Math.abs(R[6] * part.ux + R[7] * part.uy + R[8] * part.uz) +
+        Math.abs(R[6] * part.vx + R[7] * part.vy + R[8] * part.vz) +
+        Math.abs(R[6] * part.wx + R[7] * part.wy + R[8] * part.wz);
+      const box = boxes[i];
+      box.x0 = cx - ex;
+      box.x1 = cx + ex;
+      box.y0 = cy - ey;
+      box.y1 = cy + ey;
+      box.z0 = cz - ez;
+      box.z1 = cz + ez;
+      box.piece = part.piece;
     }
-    const keys = Objects.cover(this.world, boxes);
-    this.boxes.set(o.id, boxes);
-    this.tiles.set(o.id, keys);
-    for (const key of keys) {
+
+    const world = this.world;
+    const { sizeX, sizeZ } = world;
+    if (!compiled.hasMovingPieces) {
+      for (let i = 0; i < partCount; i++) assignSpan(boxes[i]);
+    } else {
+      const taken = this.takenScratch;
+      taken.clear();
+      for (let i = 0; i < partCount; i++) {
+        const box = boxes[i];
+        if (box.piece) continue;
+        assignSpan(box);
+        for (let tz = box.tz0; tz <= box.tz1; tz++) {
+          const row = tz * sizeX;
+          for (let tx = box.tx0; tx <= box.tx1; tx++) taken.add(row + tx);
+        }
+      }
+      for (let i = 0; i < partCount; i++) {
+        const box = boxes[i];
+        if (!box.piece) continue;
+        const y = Math.floor(box.y0 + 0.5);
+        assignSpan(
+          box,
+          (tx, tz) =>
+            taken.has(tz * sizeX + tx) ||
+            (world.inBounds(tx, y, tz) && solid(world.get(tx, y, tz))),
+        );
+      }
+    }
+
+    const newKeys = this.keysScratch;
+    newKeys.clear();
+    for (let i = 0; i < partCount; i++) {
+      const box = boxes[i];
+      const tx0 = Math.max(0, box.tx0);
+      const tx1 = Math.min(sizeX - 1, box.tx1);
+      const tz0 = Math.max(0, box.tz0);
+      const tz1 = Math.min(sizeZ - 1, box.tz1);
+      for (let tz = tz0; tz <= tz1; tz++) {
+        const row = tz * sizeX;
+        for (let tx = tx0; tx <= tx1; tx++) newKeys.add(row + tx);
+      }
+    }
+
+    const oldKeys = this.tiles.get(o.id);
+    if (oldKeys && oldKeys.length === newKeys.size) {
+      let unchanged = true;
+      for (let i = 0; i < oldKeys.length; i++) {
+        if (!newKeys.has(oldKeys[i])) {
+          unchanged = false;
+          break;
+        }
+      }
+      if (unchanged) {
+        for (let i = 0; i < oldKeys.length; i++) this.column(oldKeys[i]);
+        return;
+      }
+    }
+
+    if (oldKeys) {
+      for (let i = 0; i < oldKeys.length; i++) {
+        const key = oldKeys[i];
+        if (newKeys.has(key)) continue;
+        const ids = this.columns.get(key);
+        if (!ids) continue;
+        const idx = ids.indexOf(o.id);
+        if (idx >= 0) ids.splice(idx, 1);
+        if (!ids.length) this.columns.delete(key);
+        this.column(key);
+      }
+    }
+
+    const storedKeys: number[] = [];
+    for (const key of newKeys) {
+      storedKeys.push(key);
       let ids = this.columns.get(key);
-      if (!ids) this.columns.set(key, ids = []);
-      ids.push(o.id);
+      if (!ids) {
+        ids = [o.id];
+        this.columns.set(key, ids);
+      } else if (!ids.includes(o.id)) {
+        ids.push(o.id);
+      }
       this.column(key);
     }
+    this.tiles.set(o.id, storedKeys);
   }
 
-  /** The ground under column (x, z) changed: re-mark what stands there. */
   refresh(x: number, z: number) {
-    const w = this.world;
-    if (x < 0 || z < 0 || x >= w.sizeX || z >= w.sizeZ) return;
-    this.column(z * w.sizeX + x);
+    const world = this.world;
+    if (!world.inColumn(x, z)) return;
+    this.column(z * world.sizeX + x);
+  }
+
+  private highestY(id: number): number {
+    let maxY = -Infinity;
+    for (const box of this.boxes.get(id) ?? []) {
+      if (box.y1 > maxY) maxY = box.y1;
+    }
+    return maxY;
   }
 
   private clear(o: WorldObject) {
     const keys = this.tiles.get(o.id);
     this.tiles.delete(o.id);
     this.boxes.delete(o.id);
-    for (const key of keys ?? []) {
+    if (!keys) return;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
       const ids = this.columns.get(key);
       if (!ids) continue;
-      const i = ids.indexOf(o.id);
-      if (i >= 0) ids.splice(i, 1);
+      const idx = ids.indexOf(o.id);
+      if (idx >= 0) ids.splice(idx, 1);
       if (!ids.length) this.columns.delete(key);
       this.column(key);
     }
   }
 
-  /** One column from every Object over it: stood on (lift), in the way (solid), or just under. */
   private column(key: number) {
-    const w = this.world, ids = this.columns.get(key);
+    const world = this.world;
+    const ids = this.columns.get(key);
     if (!ids?.length) {
-      w.objectAt[key] = 0, w.objSolid[key] = 0, w.objLift[key] = 0;
+      world.objectAt[key] = 0;
+      world.objSolid[key] = 0;
+      world.objLift[key] = 0;
       return;
     }
-    const tx = key % w.sizeX, tz = Math.floor(key / w.sizeX);
-    let lift = -Infinity, topId = ids[0], loose = false;
-    for (const id of ids) {
-      const o = this.get(id);
-      for (const b of this.boxes.get(id) ?? []) {
-        const [, , y0, y1] = b;
-        if (!Objects.covers(b, tx, tz)) continue;
-        // Measured from the floor it stands over: inside a house, its floor, not its roof.
-        const floor = w.floorBelow(tx, tz, Math.floor(y0 + 0.01));
-        const ground = (floor < 0 ? w.top[key] : floor) + 1;
-        if (y0 - ground >= HEADROOM || y1 <= ground) continue; // overhead, or buried
-        if (y1 - ground > lift) lift = y1 - ground, topId = id;
-        if (y1 - ground > FLAT && o && (b[6] || !this.steady(o))) loose = true;
+    const tx = key % world.sizeX;
+    const tz = Math.floor(key / world.sizeX);
+    let lift = -Infinity;
+    let topId = ids[0];
+    let loose = false;
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      const obj = this.get(id);
+      const objBoxes = this.boxes.get(id);
+      if (!objBoxes) continue;
+      for (let j = 0; j < objBoxes.length; j++) {
+        const box = objBoxes[j];
+        if (tx < box.tx0 || tx > box.tx1 || tz < box.tz0 || tz > box.tz1) continue;
+        const floor = world.floorBelow(tx, tz, Math.floor(box.y0 + 0.01));
+        const ground = (floor < 0 ? world.top[key] : floor) + 1;
+        if (box.y0 - ground >= WALK_UNDER_HEADROOM || box.y1 <= ground) continue;
+        const height = box.y1 - ground;
+        if (height > lift) {
+          lift = height;
+          topId = id;
+        }
+        if (height > FLAT_LIFT_THRESHOLD && obj && (box.piece || !this.steady(obj))) {
+          loose = true;
+        }
       }
     }
-    w.objectAt[key] = topId;
-    w.objSolid[key] = lift > 1 || loose ? 1 : 0;
-    w.objLift[key] = lift > FLAT && lift <= 1 ? lift : 0;
+    world.objectAt[key] = topId;
+    world.objSolid[key] = lift > 1 || loose ? 1 : 0;
+    world.objLift[key] = lift > FLAT_LIFT_THRESHOLD && lift <= 1 ? lift : 0;
   }
-}
-
-/** Ticks to put up or take apart one part. */
-export const PART_TICKS = 10;
-
-/** Short "2 planks, 1 stone" text for a cost. */
-export function costText(cost: Map<string, number>): string {
-  return [...cost].map(([m, n]) => `${n} ${m}`).join(", ");
 }

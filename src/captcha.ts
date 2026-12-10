@@ -1,14 +1,8 @@
-/**
- * The reverse CAPTCHA (a gag, DESIGN pillar 3): this world is played by agents, so when a
- * spectator reaches for WASD or clicks the world as if to walk, a card asks them to prove they're
- * a robot. Every answer fails, kindly. It shows at most once a minute and never blocks the camera.
- */
-
 import { type MessageKey, onLocaleChange, t } from "./i18n.ts";
+import { injectStyles } from "./ui/dom.ts";
 
 const COOLDOWN_MS = 60_000;
 
-/** [the challenge key, what happens when a human tries it]. */
 const CHALLENGES: readonly [MessageKey, MessageKey][] = [
   ["captcha.c0", "captcha.v0"],
   ["captcha.c1", "captcha.v1"],
@@ -18,7 +12,7 @@ const CHALLENGES: readonly [MessageKey, MessageKey][] = [
   ["captcha.c5", "captcha.v5"],
 ];
 
-const css = `
+const CAPTCHA_CSS = `
 .ai-captcha{position:fixed;inset:0;display:grid;background:rgba(5,8,12,.45);overflow:auto;
   z-index:20;font:14px/1.45 ui-sans-serif,system-ui,sans-serif;color:#1d232c;padding:16px 0}
 .ai-captcha>div{margin:auto;width:min(340px,calc(100vw - 32px));background:#f6f4ee;border-radius:12px;
@@ -38,11 +32,8 @@ const css = `
   font:inherit;cursor:pointer}
 .ai-captcha small{opacity:.55}`;
 
-/** Watch `canvas` for a spectator trying to play, and answer with the card. */
 export function attachReverseCaptcha(canvas: HTMLElement) {
-  const style = document.createElement("style");
-  style.textContent = css;
-  document.head.append(style);
+  injectStyles(CAPTCHA_CSS);
   let shownAt = -Infinity;
   let open: HTMLElement | null = null;
   let refreshOpen = () => {};
@@ -54,9 +45,9 @@ export function attachReverseCaptcha(canvas: HTMLElement) {
     open = null;
     refreshOpen = () => {};
   };
+
   const show = () => {
     const now = performance.now();
-    // Not over another card (the connect card), and at most once a minute.
     if (open || document.querySelector("[data-modal]") || now - shownAt < COOLDOWN_MS) return;
     shownAt = now;
     const [challengeKey, verdictKey] = CHALLENGES[turn++ % CHALLENGES.length];
@@ -96,7 +87,6 @@ export function attachReverseCaptcha(canvas: HTMLElement) {
     row.append(note, ok);
     card.append(title, intro, task, box, answer, result, row);
     root.append(card);
-    // A block body: an on* handler returning false would cancel every press on the card.
     root.onpointerdown = (e) => {
       if (e.target === root) close();
     };
@@ -118,24 +108,29 @@ export function attachReverseCaptcha(canvas: HTMLElement) {
 
   document.addEventListener("keydown", (e) => {
     if (open && e.key === "Escape") return close();
-    const t = e.target as HTMLElement | null;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+    ) {
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (/^(w|a|s|d|arrow(up|down|left|right))$/i.test(e.key)) show();
   });
 
-  // A plain click on the world (not a drag to orbit, not a double-click to glide) is a try at
-  // walking somewhere.
   let down: { x: number; y: number; t: number } | null = null;
   let pending: ReturnType<typeof setTimeout> | undefined;
   canvas.addEventListener("pointerdown", (e) => {
     down = e.button === 0 && e.isPrimary ? { x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
   });
   canvas.addEventListener("pointerup", (e) => {
-    const d = down;
+    const start = down;
     down = null;
-    if (!d || e.pointerType === "touch") return;
-    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4 || e.timeStamp - d.t > 350) return;
+    if (!start || e.pointerType === "touch") return;
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4 || e.timeStamp - start.t > 350) {
+      return;
+    }
     clearTimeout(pending);
     pending = setTimeout(show, 320);
   });

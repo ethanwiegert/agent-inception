@@ -92,11 +92,8 @@ Deno.test("chronicle: eviction drops oldest routine frames before preserving mil
     { id: 4, at: 400, label: "Boat launched", jpeg: "", kind: "boat_launch" },
     { id: 5, at: 500, label: "Day 3", jpeg: "", kind: "daily" },
   ];
-  // Cap 3 -> must evict 2 oldest routine frames (id 1 and 3), keeping both milestones + Day 3.
   assertEquals(pickEvictions(frames, 3), [1, 3]);
-  // Cap 5 -> nothing evicted.
   assertEquals(pickEvictions(frames, 5), []);
-  // Cap 1 -> drops all routine frames first, then oldest milestone (id 2), keeping newest milestone (id 4).
   assertEquals(pickEvictions(frames, 1), [1, 3, 5, 2]);
 });
 

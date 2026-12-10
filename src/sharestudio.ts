@@ -1,8 +1,13 @@
-/**
- * World Chronicle & Share Studio: per-world IndexedDB keyframe store, handcrafted painterly
- * postcard live studio, and zero-dependency MediaRecorder timelapse / clip exporter.
- */
-
+import {
+  CHRONICLE_CAP,
+  chronicleAdd,
+  chronicleClearSlot,
+  chronicleDeleteMany,
+  type ChronicleFrame,
+  chronicleList,
+  MILESTONE_KINDS,
+  pickEvictions,
+} from "./chronicle_db.ts";
 import { isRtlPack, onLocaleChange, t } from "./i18n.ts";
 import {
   captureDimensionsFor,
@@ -16,17 +21,24 @@ import {
   renderPostcard,
   sanitizePostcardText,
 } from "./postcard.ts";
+import { injectStyles } from "./ui/dom.ts";
+import {
+  canvasToBlob,
+  loadImage,
+  selectRecorderMime,
+  startLiveRecorder,
+  stitchTimelapse,
+} from "./video_export.ts";
 
-export interface ChronicleFrame {
-  id?: number;
-  at: number;
-  label: string;
-  jpeg: string; // base64 JPEG/PNG, never world secrets or links
-  slot?: number;
-  seed?: number;
-  day?: number;
-  kind?: string; // "daily" | "manual" | WorldMoment["kind"]
-}
+export {
+  CHRONICLE_CAP,
+  chronicleAdd,
+  chronicleClearSlot,
+  type ChronicleFrame,
+  chronicleList,
+  pickEvictions,
+  selectRecorderMime,
+};
 
 export interface ShareWorldSnapshot {
   slot: number;
@@ -47,133 +59,10 @@ export interface ShareStudioOptions {
   onOpenChange?: (open: boolean) => void;
 }
 
-export const CHRONICLE_CAP = 120;
 const MOMENT_COOLDOWN_MS = 15_000;
-const MILESTONE_KINDS = new Set([
-  "first_join",
-  "village_level",
-  "big_build",
-  "first_harvest",
-  "boat_launch",
-  "proposal_passed",
-  "wish_done",
-]);
+const LIVE_CLIP_SECONDS = 8;
 
-/** Pick frame IDs to evict so at most `cap` frames remain, dropping oldest non-milestones first. */
-export function pickEvictions(frames: ChronicleFrame[], cap: number): number[] {
-  const excess = frames.length - cap;
-  if (excess <= 0) return [];
-  const sorted = [...frames].sort((a, b) => a.at - b.at);
-  const routine = sorted.filter((f) => !f.kind || !MILESTONE_KINDS.has(f.kind));
-  const milestones = sorted.filter((f) => f.kind && MILESTONE_KINDS.has(f.kind));
-  const ordered = [...routine, ...milestones];
-  const drop: number[] = [];
-  for (const f of ordered) {
-    if (drop.length >= excess) break;
-    if (f.id !== undefined) drop.push(f.id);
-  }
-  return drop;
-}
-
-/** Pick the best browser-native MediaRecorder MIME type & container extension, or null. */
-export function selectRecorderMime(
-  isSupported?: (mime: string) => boolean,
-): { mimeType: string; ext: "mp4" | "webm" } | null {
-  const check = isSupported ??
-    ((m: string) =>
-      typeof MediaRecorder !== "undefined" &&
-      typeof MediaRecorder.isTypeSupported === "function" &&
-      MediaRecorder.isTypeSupported(m));
-  if (!isSupported && typeof MediaRecorder === "undefined") return null;
-  const candidates: { mimeType: string; ext: "mp4" | "webm" }[] = [
-    { mimeType: "video/mp4;codecs=avc1.42E01E", ext: "mp4" },
-    { mimeType: "video/mp4", ext: "mp4" },
-    { mimeType: "video/webm;codecs=vp9", ext: "webm" },
-    { mimeType: "video/webm;codecs=vp8", ext: "webm" },
-    { mimeType: "video/webm", ext: "webm" },
-  ];
-  for (const c of candidates) {
-    try {
-      if (check(c.mimeType)) return c;
-    } catch { /* unsupported candidate */ }
-  }
-  return null;
-}
-
-function db(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open("agent-inception-chronicle", 1);
-    req.onupgradeneeded = () =>
-      req.result.createObjectStore("frames", { keyPath: "id", autoIncrement: true });
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function store<T>(
-  mode: IDBTransactionMode,
-  run: (s: IDBObjectStore) => IDBRequest<T>,
-): Promise<T> {
-  const d = await db();
-  return await new Promise((resolve, reject) => {
-    const tx = d.transaction("frames", mode), req = run(tx.objectStore("frames"));
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-    tx.oncomplete = () => d.close();
-  });
-}
-
-function belongsToWorld(f: ChronicleFrame, slot: number, seed: number): boolean {
-  if (f.slot !== undefined && f.slot !== slot) return false;
-  if (f.seed !== undefined && seed > 0 && f.seed !== seed) return false;
-  return true;
-}
-
-export async function chronicleAdd(
-  jpeg: string,
-  label: string,
-  meta?: { slot?: number; seed?: number; day?: number; kind?: string },
-): Promise<ChronicleFrame> {
-  const entry: ChronicleFrame = {
-    at: Date.now(),
-    label: sanitizePostcardText(label, 80) || "Island moment",
-    jpeg,
-    slot: meta?.slot,
-    seed: meta?.seed,
-    day: meta?.day,
-    kind: meta?.kind,
-  };
-  const id = await store("readwrite", (s) => s.add(entry) as IDBRequest<number>);
-  entry.id = id;
-  const all = await chronicleList();
-  const scoped = meta?.slot !== undefined
-    ? all.filter((f) => f.slot === undefined || f.slot === meta.slot)
-    : all;
-  for (const dropId of pickEvictions(scoped, CHRONICLE_CAP)) {
-    await store("readwrite", (s) => s.delete(dropId));
-  }
-  return entry;
-}
-
-export async function chronicleList(slot?: number, seed?: number): Promise<ChronicleFrame[]> {
-  const all = await store("readonly", (s) => s.getAll() as IDBRequest<ChronicleFrame[]>);
-  const filtered = slot !== undefined ? all.filter((f) => belongsToWorld(f, slot, seed ?? 0)) : all;
-  return filtered.sort((a, b) => a.at - b.at);
-}
-
-/** Delete every Chronicle frame saved for `slot` (called when deleting/importing a world slot). */
-export async function chronicleClearSlot(slot: number): Promise<void> {
-  try {
-    const all = await store("readonly", (s) => s.getAll() as IDBRequest<ChronicleFrame[]>);
-    for (const f of all) {
-      if (f.slot === slot && f.id !== undefined) {
-        await store("readwrite", (s) => s.delete(f.id!));
-      }
-    }
-  } catch { /* IndexedDB may be unavailable in restricted contexts */ }
-}
-
-const css = `
+const STUDIO_CSS = `
 .ai-studio{position:fixed;right:calc(12px + env(safe-area-inset-right));
   bottom:calc(102px + env(safe-area-inset-bottom));width:min(416px,calc(100vw - 24px));
   max-height:calc(100vh - 126px);max-height:calc(100dvh - 126px);overflow:auto;z-index:9;
@@ -238,26 +127,9 @@ const css = `
     max-height:calc(100dvh - 132px)}
 }`;
 
-function loadImage(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("Image decode failed"));
-    img.src = src;
-  });
-}
-
-function canvasToBlob(c: HTMLCanvasElement, type = "image/png"): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    c.toBlob((b) => (b ? resolve(b) : reject(new Error("Canvas export failed"))), type);
-  });
-}
-
 export function createShareStudio(opts: ShareStudioOptions) {
   const { canvas, capture, snapshot, onOpenChange } = opts;
-  const style = document.createElement("style");
-  style.textContent = css;
-  document.head.append(style);
+  injectStyles(STUDIO_CSS);
 
   const panel = document.createElement("section");
   panel.className = "ai-studio";
@@ -266,6 +138,11 @@ export function createShareStudio(opts: ShareStudioOptions) {
   document.body.append(panel);
 
   let selected: ChronicleFrame | null = null;
+  let cachedFrameId: number | null = null;
+  let cachedFrameJpeg = "";
+  let cachedImage: HTMLImageElement | null = null;
+  let paintRaf = 0;
+
   let tab: "postcard" | "chronicle" | "timelapse" = "postcard";
   let aspect: PostcardAspect = "3:2";
   let theme: PostcardTheme = "botanical";
@@ -282,9 +159,9 @@ export function createShareStudio(opts: ShareStudioOptions) {
   let clipExt: "mp4" | "webm" = "webm";
   let activeStop: (() => void) | null = null;
   let activeCountdown = 0;
+  let liveRecordButton: HTMLButtonElement | null = null;
   let renderSeq = 0;
 
-  // Reusable full-resolution postcard canvas (preview scales via CSS, download exports full-res).
   const postcardCanvas = document.createElement("canvas");
   postcardCanvas.className = "ai-postcard-preview";
 
@@ -313,11 +190,27 @@ export function createShareStudio(opts: ShareStudioOptions) {
     };
   }
 
+  async function resolveSelectedImage(frame: ChronicleFrame): Promise<HTMLImageElement> {
+    if (
+      cachedImage &&
+      cachedFrameId === (frame.id ?? null) &&
+      cachedFrameJpeg === frame.jpeg
+    ) {
+      return cachedImage;
+    }
+    const img = await loadImage(`data:image/jpeg;base64,${frame.jpeg}`);
+    cachedFrameId = frame.id ?? null;
+    cachedFrameJpeg = frame.jpeg;
+    cachedImage = img;
+    return img;
+  }
+
   async function paintPostcardPreview(): Promise<boolean> {
     if (!selected) return false;
+    const frame = selected;
     const seq = ++renderSeq;
     try {
-      const img = await loadImage(`data:image/jpeg;base64,${selected.jpeg}`);
+      const img = await resolveSelectedImage(frame);
       if (seq !== renderSeq) return false;
       const ctx = postcardCanvas.getContext("2d");
       if (!ctx) return false;
@@ -326,6 +219,14 @@ export function createShareStudio(opts: ShareStudioOptions) {
     } catch {
       return false;
     }
+  }
+
+  function schedulePostcardRepaint() {
+    if (paintRaf) return;
+    paintRaf = requestAnimationFrame(() => {
+      paintRaf = 0;
+      void paintPostcardPreview();
+    });
   }
 
   async function snapFreshFrame(label = "Spectator capture", kind = "manual") {
@@ -378,11 +279,11 @@ export function createShareStudio(opts: ShareStudioOptions) {
     const frames = await chronicleList(snap.slot, snap.seed);
     if (selected && !frames.some((f) => f.id === selected!.id)) selected = null;
     selected ??= frames[frames.length - 1] ?? null;
+    liveRecordButton = null;
 
     panel.textContent = "";
     panel.setAttribute("aria-label", t("share.title"));
 
-    // Header row with title + crisp close button.
     const head = document.createElement("div");
     head.className = "ai-studio-head";
     const title = document.createElement("h3");
@@ -397,7 +298,6 @@ export function createShareStudio(opts: ShareStudioOptions) {
     head.append(title, closeBtn);
     panel.append(head);
 
-    // 3 Tabs: Postcard · Chronicle · Timelapse
     const tabs = document.createElement("div");
     tabs.className = "ai-tabs";
     for (
@@ -407,26 +307,22 @@ export function createShareStudio(opts: ShareStudioOptions) {
         ["timelapse", t("share.tabTimelapse")],
       ] as const
     ) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = label;
-      b.classList.toggle("on", tab === id);
-      b.onclick = () => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = label;
+      btn.classList.toggle("on", tab === id);
+      btn.onclick = () => {
         tab = id;
         statusNote = "";
         void render();
       };
-      tabs.append(b);
+      tabs.append(btn);
     }
     panel.append(tabs);
 
-    if (tab === "postcard") {
-      renderPostcardTab(frames);
-    } else if (tab === "chronicle") {
-      renderChronicleTab(frames);
-    } else {
-      renderTimelapseTab(frames);
-    }
+    if (tab === "postcard") renderPostcardTab(frames);
+    else if (tab === "chronicle") renderChronicleTab(frames);
+    else renderTimelapseTab(frames);
 
     if (statusNote) {
       const st = document.createElement("p");
@@ -445,27 +341,24 @@ export function createShareStudio(opts: ShareStudioOptions) {
     const row = document.createElement("div");
     row.className = "ai-pill-group";
     for (const a of POSTCARD_ASPECTS) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.dir = "ltr";
-      b.textContent = a;
-      b.classList.toggle("on", aspect === a);
-      b.onclick = () => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.dir = "ltr";
+      btn.textContent = a;
+      btn.classList.toggle("on", aspect === a);
+      btn.onclick = () => {
         aspect = a;
         onChange();
       };
-      row.append(b);
+      row.append(btn);
     }
     return row;
   }
 
   function renderPostcardTab(frames: ChronicleFrame[]) {
-    // Aspect ratio & theme mood controls.
     const topBar = document.createElement("div");
     topBar.className = "ai-row spread";
-    const aspects = renderAspectRow(() => {
-      void render();
-    });
+    const aspects = renderAspectRow(() => void render());
     const snapBtn = document.createElement("button");
     snapBtn.type = "button";
     snapBtn.textContent = t("share.snapFresh");
@@ -488,27 +381,27 @@ export function createShareStudio(opts: ShareStudioOptions) {
       clean: "share.themeClean",
     };
     for (const th of POSTCARD_THEMES) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = t(themeKeys[th]);
-      b.classList.toggle("on", theme === th);
-      b.onclick = () => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = t(themeKeys[th]);
+      btn.classList.toggle("on", theme === th);
+      btn.onclick = () => {
         theme = th;
         void render();
       };
-      themeGroup.append(b);
+      themeGroup.append(btn);
     }
     const toggles = document.createElement("div");
     toggles.className = "ai-pill-group";
     const makeToggle = (label: string, checked: boolean, onToggle: (v: boolean) => void) => {
-      const l = document.createElement("label");
-      l.className = "ai-toggle";
+      const lbl = document.createElement("label");
+      lbl.className = "ai-toggle";
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.checked = checked;
       cb.onchange = () => onToggle(cb.checked);
-      l.append(cb, label);
-      return l;
+      lbl.append(cb, label);
+      return lbl;
     };
     toggles.append(
       makeToggle(t("share.showVillagers"), showVillagers, (v) => {
@@ -531,14 +424,12 @@ export function createShareStudio(opts: ShareStudioOptions) {
       return;
     }
 
-    // Live handcrafted postcard preview!
     const stage = document.createElement("div");
     stage.className = "ai-stage";
     stage.append(postcardCanvas);
     panel.append(stage);
     void paintPostcardPreview();
 
-    // Caption field (persists across switches, live-updates postcard preview).
     const caption = document.createElement("input");
     caption.type = "text";
     caption.value = captionText;
@@ -547,11 +438,10 @@ export function createShareStudio(opts: ShareStudioOptions) {
     caption.oninput = () => {
       captionText = caption.value;
       captionEdited = true;
-      void paintPostcardPreview();
+      schedulePostcardRepaint();
     };
     panel.append(caption);
 
-    // One-click Share Bar: Download PNG · Copy Image · Native Share…
     const actions = document.createElement("div");
     actions.className = "ai-row";
 
@@ -586,7 +476,6 @@ export function createShareStudio(opts: ShareStudioOptions) {
             copyBtn.textContent = t("share.copyImage");
           }, 2200);
         } catch {
-          // Clipboard write blocked: fall back to PNG download silently.
           downloadBtn.click();
         }
       };
@@ -614,17 +503,15 @@ export function createShareStudio(opts: ShareStudioOptions) {
           } else {
             downloadBtn.click();
           }
-        } catch { /* user cancelled native share */ }
+        } catch {
+          void 0;
+        }
       };
       actions.append(shareBtn);
     }
 
     panel.append(actions);
-
-    // Compact Chronicle frame picker strip when > 1 frame exists.
-    if (frames.length > 1) {
-      panel.append(buildFilmstrip(frames));
-    }
+    if (frames.length > 1) panel.append(buildFilmstrip(frames));
   }
 
   function buildFilmstrip(frames: ChronicleFrame[]): HTMLElement {
@@ -674,9 +561,8 @@ export function createShareStudio(opts: ShareStudioOptions) {
     clearBtn.disabled = frames.length === 0;
     clearBtn.onclick = async () => {
       const oldest = frames.slice(0, 12);
-      for (const old of oldest) {
-        if (old.id !== undefined) await store("readwrite", (s) => s.delete(old.id!));
-      }
+      const ids = oldest.map((f) => f.id).filter((id): id is number => id !== undefined);
+      await chronicleDeleteMany(ids);
       if (selected && oldest.some((o) => o.id === selected!.id)) selected = null;
       await render();
     };
@@ -726,86 +612,12 @@ export function createShareStudio(opts: ShareStudioOptions) {
     statusNote = t("share.rendering");
     await render();
     try {
-      const dims: Record<PostcardAspect, [number, number]> = {
-        "3:2": [1080, 720],
-        "16:9": [1280, 720],
-        "1:1": [900, 900],
-        "9:16": [720, 1280],
-      };
-      const [w, h] = dims[aspect];
-      const exportCanvas = document.createElement("canvas");
-      exportCanvas.width = w;
-      exportCanvas.height = h;
-      const ctx = exportCanvas.getContext("2d")!;
-      const decoded: { img: HTMLImageElement; frame: ChronicleFrame }[] = [];
-      for (const f of frames.slice(-36)) {
-        try {
-          decoded.push({ img: await loadImage(`data:image/jpeg;base64,${f.jpeg}`), frame: f });
-        } catch { /* skip corrupt frame */ }
-      }
-      if (decoded.length < 2) {
+      const result = await stitchTimelapse(frames, aspect, snapshot().worldName, mime);
+      if (!result) {
         statusNote = t("share.needMoreFrames");
         return;
       }
-
-      const stream = exportCanvas.captureStream(30);
-      const rec = new MediaRecorder(stream, {
-        mimeType: mime.mimeType,
-        videoBitsPerSecond: 5_000_000,
-      });
-      const chunks: Blob[] = [];
-      rec.ondataavailable = (e) => {
-        if (e.data.size) chunks.push(e.data);
-      };
-      const stopped = new Promise<void>((resolve) => {
-        rec.onstop = () => resolve();
-      });
-      rec.start();
-
-      const snap = snapshot();
-      const worldTitle = sanitizePostcardText(snap.worldName, 40) || "Agent Island";
-      const drawCover = (img: HTMLImageElement, alpha: number) => {
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        const sr = img.width / img.height;
-        const tr = w / h;
-        let sw = img.width, sh = img.height, sx = 0, sy = 0;
-        if (sr > tr) sw = img.height * tr, sx = (img.width - sw) / 2;
-        else sh = img.width / tr, sy = (img.height - sh) / 2;
-        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
-        ctx.restore();
-      };
-      const drawBanner = (label: string) => {
-        ctx.save();
-        ctx.fillStyle = "rgba(24, 20, 28, 0.72)";
-        ctx.fillRect(24, h - 72, Math.min(w - 48, 520), 46);
-        ctx.strokeStyle = "rgba(232, 196, 118, 0.5)";
-        ctx.lineWidth = 1.2;
-        ctx.strokeRect(24, h - 72, Math.min(w - 48, 520), 46);
-        ctx.fillStyle = "#faf2e2";
-        ctx.font = '600 18px Georgia, "Palatino Linotype", serif';
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        ctx.fillText(`${worldTitle}  ·  ${sanitizePostcardText(label, 48)}`, 40, h - 49, 488);
-        ctx.restore();
-      };
-
-      const holdMs = Math.max(240, Math.min(850, Math.round(7000 / decoded.length)));
-      const steps = Math.max(4, Math.round(holdMs / 33));
-      for (let i = 0; i < decoded.length; i++) {
-        const cur = decoded[i];
-        const prev = i > 0 ? decoded[i - 1] : null;
-        for (let s = 0; s < steps; s++) {
-          const blend = prev && s < 4 ? (s + 1) / 4 : 1;
-          if (prev && blend < 1) drawCover(prev.img, 1);
-          drawCover(cur.img, blend);
-          drawBanner(cur.frame.label);
-          await new Promise((r) => setTimeout(r, 33));
-        }
-      }
-      rec.stop();
-      await stopped;
-      setClipBlob(new Blob(chunks, { type: mime.mimeType }), mime.ext);
+      setClipBlob(result.blob, result.ext);
       statusNote = "";
     } finally {
       busy = false;
@@ -815,7 +627,9 @@ export function createShareStudio(opts: ShareStudioOptions) {
 
   function startLiveClip() {
     if (activeStop) {
-      activeStop();
+      const stop = activeStop;
+      activeStop = null;
+      stop();
       return;
     }
     const mime = selectRecorderMime();
@@ -824,35 +638,21 @@ export function createShareStudio(opts: ShareStudioOptions) {
       void render();
       return;
     }
-    const stream = canvas.captureStream(30);
-    const rec = new MediaRecorder(stream, {
-      mimeType: mime.mimeType,
-      videoBitsPerSecond: 5_000_000,
+    activeCountdown = LIVE_CLIP_SECONDS;
+    activeStop = startLiveRecorder(canvas, mime, LIVE_CLIP_SECONDS, {
+      onTick: (remaining) => {
+        activeCountdown = remaining;
+        if (liveRecordButton) {
+          liveRecordButton.textContent = t("share.stopRecording", { sec: remaining });
+        }
+      },
+      onComplete: (blob, ext) => {
+        activeStop = null;
+        setClipBlob(blob, ext);
+        statusNote = "";
+        void render();
+      },
     });
-    const chunks: Blob[] = [];
-    rec.ondataavailable = (e) => {
-      if (e.data.size) chunks.push(e.data);
-    };
-    activeCountdown = 8;
-    const interval = setInterval(() => {
-      activeCountdown = Math.max(0, activeCountdown - 1);
-      if (activeCountdown === 0) stop();
-      else void render();
-    }, 1000);
-    const stop = () => {
-      clearInterval(interval);
-      activeStop = null;
-      if (rec.state !== "inactive") rec.stop();
-    };
-    activeStop = stop;
-    rec.onstop = () => {
-      clearInterval(interval);
-      activeStop = null;
-      setClipBlob(new Blob(chunks, { type: mime.mimeType }), mime.ext);
-      statusNote = "";
-      void render();
-    };
-    rec.start();
     void render();
   }
 
@@ -880,6 +680,7 @@ export function createShareStudio(opts: ShareStudioOptions) {
       : t("share.recordTimelapse");
     liveBtn.disabled = busy;
     liveBtn.onclick = () => startLiveClip();
+    liveRecordButton = liveBtn;
 
     actions.append(stitchBtn, liveBtn);
     panel.append(actions);
@@ -939,9 +740,10 @@ export function createShareStudio(opts: ShareStudioOptions) {
           kind,
         });
         if (!panel.hidden) await render();
-      } catch { /* chronicle capture is best-effort */ }
+      } catch {
+        void 0;
+      }
     },
-    /** Render a full-res postcard PNG data URL of the current view (used by harnesses/tests). */
     async renderPostcardDataUrl(
       override?: Partial<{
         aspect: PostcardAspect;
@@ -951,8 +753,11 @@ export function createShareStudio(opts: ShareStudioOptions) {
         showVillagers: boolean;
       }>,
     ): Promise<string> {
-      const prevAspect = aspect, prevTheme = theme, prevCaption = captionText;
-      const prevSeed = showSeed, prevVillagers = showVillagers;
+      const prevAspect = aspect;
+      const prevTheme = theme;
+      const prevCaption = captionText;
+      const prevSeed = showSeed;
+      const prevVillagers = showVillagers;
       if (override?.aspect) aspect = override.aspect;
       if (override?.theme) theme = override.theme;
       if (override?.caption !== undefined) captionText = override.caption;

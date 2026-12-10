@@ -1,14 +1,9 @@
 import { frameWgsl } from "./frame.ts";
-import type { Layouts } from "./renderer.ts";
+import { ALPHA_BLEND } from "./gpu_util.ts";
+import type { Layouts, Quality } from "./renderer.ts";
 import type { SurfaceTexture } from "./surface.ts";
 
-/**
- * GPU rain: instanced streaks and tiny impact flecks in a camera-local volume. Placement,
- * wrapping and slant are all shader-driven (no CPU per-drop work). The shared surface texture's
- * top-solid height occludes rain under roofs, arches and ground; the renderer skips the pass
- * entirely when the weather is dry.
- */
-const shader = frameWgsl + /* wgsl */ `
+const rainShader = frameWgsl + `
 @group(1) @binding(0) var surface: texture_2d<u32>;
 
 struct Out {
@@ -58,7 +53,6 @@ fn surfaceTop(xz: vec2f) -> f32 {
   let cam = frame.cameraPos.xyz;
 
   if (splash) {
-    // A sparse subset of instances lives at the surface as brief expanding flecks.
     let sx = cam.x + wrapCentered(h0 * 173.0 + wind.x * t * 0.5 - cam.x, 38.0);
     let sz = cam.z + wrapCentered(h1 * 219.0 + wind.y * t * 0.5 - cam.z, 38.0);
     let top = surfaceTop(vec2f(sx, sz));
@@ -75,8 +69,7 @@ fn surfaceTop(xz: vec2f) -> f32 {
     let uy = select(-1.0, 1.0, (vi & 2u) != 0u);
     let size = mix(0.035, 0.16, phase) * (0.65 + h2 * 0.7);
     let p = center + side * ux * size + up2 * uy * size * 0.45;
-    return Out(frame.viewProj * vec4f(p, 1.0), vec2f(ux, uy),
-      rain * (1.0 - phase) * 0.45, 1.0);
+    return Out(frame.viewProj * vec4f(p, 1.0), vec2f(ux, uy), rain * (1.0 - phase) * 0.45, 1.0);
   }
 
   let speed = mix(10.0, 17.0, rain) * (0.82 + h2 * 0.36);
@@ -88,7 +81,6 @@ fn surfaceTop(xz: vec2f) -> f32 {
 
   let fall = normalize(vec3f(wind.x * 0.34, -1.0, wind.y * 0.34));
   let len = mix(0.45, 0.9, rain) * (0.75 + h3 * 0.5);
-  // Do not let the streak's lower end penetrate the roof/ground plane in its column.
   let clearance = sy - top;
   if (clearance < len * 0.45) { return culled(); }
   let center = vec3f(sx, sy, sz);
@@ -117,12 +109,11 @@ fn surfaceTop(xz: vec2f) -> f32 {
 `;
 
 export class RainRenderer {
-  private layout: GPUBindGroupLayout;
   private bindGroup: GPUBindGroup;
   private pipeline: GPURenderPipeline;
 
   constructor(device: GPUDevice, surface: SurfaceTexture, layouts: Layouts) {
-    this.layout = device.createBindGroupLayout({
+    const layout = device.createBindGroupLayout({
       entries: [{
         binding: 0,
         visibility: GPUShaderStage.VERTEX,
@@ -130,24 +121,18 @@ export class RainRenderer {
       }],
     });
     this.bindGroup = device.createBindGroup({
-      layout: this.layout,
+      layout,
       entries: [{ binding: 0, resource: surface.view }],
     });
-    const module = device.createShaderModule({ code: shader, label: "rain" });
+    const module = device.createShaderModule({ code: rainShader, label: "rain" });
     this.pipeline = device.createRenderPipeline({
       label: "rain",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.shadowFrame, this.layout] }),
+      layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.shadowFrame, layout] }),
       vertex: { module, entryPoint: "vs" },
       fragment: {
         module,
         entryPoint: "fs",
-        targets: [{
-          format: layouts.colorFormat,
-          blend: {
-            color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
-            alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
-          },
-        }],
+        targets: [{ format: layouts.colorFormat, blend: ALPHA_BLEND }],
       },
       primitive: { topology: "triangle-strip", cullMode: "none" },
       depthStencil: {
@@ -159,8 +144,7 @@ export class RainRenderer {
     });
   }
 
-  /** Draw with the frame-only bind group (`plainFrameBindGroup`). */
-  drawDrops(pass: GPURenderPassEncoder, frame: GPUBindGroup, quality: "low" | "medium" | "high") {
+  drawDrops(pass: GPURenderPassEncoder, frame: GPUBindGroup, quality: Quality) {
     pass.setPipeline(this.pipeline);
     pass.setBindGroup(0, frame);
     pass.setBindGroup(1, this.bindGroup);

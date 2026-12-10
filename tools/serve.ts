@@ -1,4 +1,3 @@
-/** Static file server for `web/` with `dist/` layered on top. */
 import {
   HOME_HEADERS,
   MARKDOWN_PAGE,
@@ -8,8 +7,11 @@ import {
   withOrigin,
 } from "../relay/site.ts";
 
-const roots = ["web", "dist"];
-const types: Record<string, string> = {
+export const GAME_PORT = 5173;
+export const BUNDLE_ENTRYPOINTS = ["src/main.ts", "src/worker.ts"] as const;
+
+const STATIC_ROOTS = ["web", "dist"] as const;
+const CONTENT_TYPES: Record<string, string> = {
   html: "text/html; charset=utf-8",
   js: "text/javascript",
   map: "application/json",
@@ -30,10 +32,16 @@ const types: Record<string, string> = {
 
 type Route = (req: Request) => Response | Promise<Response> | undefined;
 
-/** The dev server's port, where the game and its MCP bridge live. */
-export const GAME_PORT = 5173;
+export async function runBuild(): Promise<void> {
+  const build = await new Deno.Command(Deno.execPath(), {
+    args: ["task", "-q", "build"],
+  }).output();
+  if (!build.success) {
+    console.error(new TextDecoder().decode(build.stderr));
+    Deno.exit(1);
+  }
+}
 
-/** Whether `url` answers 2xx within two seconds. */
 export async function up(url: string): Promise<boolean> {
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(2000) });
@@ -44,27 +52,18 @@ export async function up(url: string): Promise<boolean> {
   }
 }
 
-/**
- * The game page's URL: `deno task dev` if it's up, else a fresh build served here on :5173 with
- * the MCP bridge (for `host` and `share`, which `who` names in the log).
- */
 export async function ensureGame(who: string): Promise<string> {
   const page = `http://localhost:${GAME_PORT}/`;
   if (await up(page)) return page;
   console.log(
     `${who}: no dev server on :${GAME_PORT}, building and serving dist/ with the MCP bridge`,
   );
-  const build = await new Deno.Command("deno", { args: ["task", "-q", "build"] }).output();
-  if (!build.success) {
-    console.error(new TextDecoder().decode(build.stderr));
-    Deno.exit(1);
-  }
+  await runBuild();
   const { createBridge } = await import("./bridge.ts");
   serve(GAME_PORT, createBridge().route);
   return page;
 }
 
-/** Serve static files; `route` gets first pick of each request. */
 export function serve(port: number, route?: Route): Deno.HttpServer<Deno.NetAddr> {
   return Deno.serve({ port, hostname: "127.0.0.1", onListen() {} }, async (req) => {
     const routed = route?.(req);
@@ -75,32 +74,34 @@ export function serve(port: number, route?: Route): Deno.HttpServer<Deno.NetAddr
     } catch {
       return new Response("bad path", { status: 400 });
     }
-    // Pages that name the site's own address get this server's, as the Worker does in production.
-    const site = SITE_PAGES.includes(path);
-    // The home page answers agents that prefer Markdown with llms.txt, as in production.
-    const home = path === "/";
-    const markdown = home && wantsMarkdown(req.headers.get("accept"));
-    if (markdown) path = MARKDOWN_PAGE;
+    const isSitePage = SITE_PAGES.includes(path);
+    const isHome = path === "/";
+    const isMarkdown = isHome && wantsMarkdown(req.headers.get("accept"));
+    if (isMarkdown) path = MARKDOWN_PAGE;
     if (path.endsWith("/")) path += "index.html";
     if (path.includes("..") || path.includes("\0")) {
       return new Response("bad path", { status: 400 });
     }
-    for (const root of roots) {
+    for (const root of STATIC_ROOTS) {
       try {
         const file = await Deno.readFile(root + path);
-        const body = site
+        const body = isSitePage
           ? withOrigin(new TextDecoder().decode(file), new URL(req.url).origin)
           : file;
         const ext = path.slice(path.lastIndexOf(".") + 1);
         return new Response(body, {
           headers: {
-            "content-type": markdown ? MARKDOWN_TYPE : types[ext] ?? "application/octet-stream",
+            "content-type": isMarkdown
+              ? MARKDOWN_TYPE
+              : CONTENT_TYPES[ext] ?? "application/octet-stream",
             "cache-control": "no-store",
             "x-content-type-options": "nosniff",
-            ...(home ? HOME_HEADERS : {}),
+            ...(isHome ? HOME_HEADERS : {}),
           },
         });
-      } catch { /* try next root */ }
+      } catch {
+        continue;
+      }
     }
     return new Response("not found", { status: 404 });
   });

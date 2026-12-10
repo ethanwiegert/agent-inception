@@ -27,7 +27,6 @@ const err = (r: CallResult, includes: string) => {
   assert(r.text.includes(includes), r.text);
 };
 
-/** A villager beside a flat, clear patch of meadow, `w` × `d` columns, south of them. */
 function site(w = 8, d = 8, seed = 1337) {
   const sim = new Sim(seed, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   ok(run(sim, "a", "join", { name: "Fern" }));
@@ -57,7 +56,6 @@ const box = (material: string, size: Vec3, at?: Vec3) => ({
   size,
 });
 
-/** Add a Design straight to the Catalog (no authoring limits in tests). */
 function design(sim: Sim, name: string, parts: unknown[], extra: Record<string, unknown> = {}) {
   return sim.catalog.add(
     { kind: "design", name, description: "test", content: { parts, ...extra } },
@@ -66,7 +64,6 @@ function design(sim: Sim, name: string, parts: unknown[], extra: Record<string, 
   ).id;
 }
 
-/** Put a body in the world with its Design origin at `pos`, turned `rot`, awake. */
 function spawn(sim: Sim, design: number, pos: Vec3, rot: Quat = yawQuat(0)): WorldObject {
   const o: WorldObject = {
     id: sim.objects.nextId(),
@@ -98,14 +95,14 @@ Deno.test("a dropped crate falls, lands on the ground and falls asleep there", (
   assert(o.asleep, "it went to sleep");
   assert(Math.abs(o.pos[1] - g) < 0.05, `rests on the ground: ${o.pos[1]} vs ${g}`);
   assert(lean(o.rot) < 0.05, "still upright");
-  // Walking: its tile is in the way now (a block-high top is stood on).
+
   const key = (z + 2) * sim.world.sizeX + x + 2;
   assert(sim.world.objectAt[key] === o.id);
 });
 
 Deno.test("a wide slab lands on a support under its center", () => {
   const { sim, x, z, h, g } = site(10, 10);
-  // Dig a pit under the whole slab footprint except one central pillar.
+
   for (let zz = z + 2; zz <= z + 7; zz++) {
     for (let xx = x + 2; xx <= x + 7; xx++) {
       if ((xx === x + 4 || xx === x + 5) && (zz === z + 4 || zz === z + 5)) continue;
@@ -115,7 +112,7 @@ Deno.test("a wide slab lands on a support under its center", () => {
   const slab = design(sim, "wide slab", [box("stone", [5, 0.3, 5])]);
   const o = spawn(sim, slab, [x + 2, g + 0.6, z + 2]);
   steps(sim, 160);
-  const expected = g; // origin at a bottom corner; the central pillar top is g.
+  const expected = g;
   assert(
     Math.abs(o.pos[1] - expected) < 0.08,
     `rests on central pillar: ${o.pos[1]} vs ${expected}, lean ${lean(o.rot)}`,
@@ -149,7 +146,7 @@ Deno.test("look marks a multi-tile Object once and says what rests on what", () 
   const sled = design(sim, "low sled", [box("planks", [1.8, 0.5, 0.9])]);
   const crate = design(sim, "crate", [box("planks", [0.8, 0.8, 0.8])]);
   const c = spawn(sim, sled, [x + 2, g, z + 2]);
-  // Half over the sled's edge: the crate tops one of its tiles and one plain one.
+
   const k = spawn(sim, crate, [x + 3.3, g + 0.55, z + 2.05]);
   ok(run(sim, "a", "walk_to", { x: x + 2, z }));
   steps(sim, 200);
@@ -158,7 +155,7 @@ Deno.test("look marks a multi-tile Object once and says what rests on what", () 
   const look = ok(run(sim, "a", "look", { radius: 12 }));
   assert(look.includes("on the low sled"), look);
   const rows = look.split("\n").filter((l) => /^ *\d+ /.test(l)).map((l) => l.slice(5, 30));
-  // Each Object covers two tiles but marks the map once, on the tile nearest its center.
+
   for (const name of ["low sled", "crate"]) {
     const mark = new RegExp(`Objects:.* (\\S) ${name}`).exec(look)?.[1];
     assert(mark, look);
@@ -185,7 +182,6 @@ Deno.test("a ball rolls on when shoved and down a slope; wood floats and stone s
   assert(Math.hypot(...o.spin) > 1, "it spins as it rolls");
 });
 
-/** A column of open water at least `deep` blocks deep, with the same around it. */
 function pond(sim: Sim, deep: number): [number, number, number] {
   const w = sim.world, cx = w.sizeX >> 1, cz = w.sizeZ >> 1;
   for (let r = 0; r < 120; r++) {
@@ -215,7 +211,7 @@ Deno.test("Objects float or sink by the density of what they're made of", () => 
   ]);
   steps(sim, 240);
   const surface = top + 1 - 0.12;
-  // Planks are 0.6 as dense as water: about 60% of the raft under the surface.
+
   const under = (surface - raft.pos[1]) / 0.4;
   assert(under > 0.45 && under < 0.75, `raft floats ${under} under`);
   assert(Math.abs(rock.pos[1] - (sim.world.heightAt(px + 2, pz) + 1)) < 0.05, "the stone sank");
@@ -252,7 +248,7 @@ Deno.test("push walks an Object along; too heavy won't budge, round things roll 
   assert(c[0] > x + 5.3 && c[0] < x + 6, `three tiles east: ${c[0] - x}`);
   assert(Math.abs(c[2] - (z + 3.5)) < 0.3, "kept its line");
   assert(lean(o.rot) < 0.1, "slid, didn't tip");
-  // A stone block of 2 × 2 × 1 (about 10 t) is beyond anyone; one of 1 × 1 × 1 (2.6 t) won't budge.
+
   const big = design(sim, "boulder block", [box("stone", [2, 2, 1])]);
   spawn(sim, big, [x + 1, g, z + 6]);
   steps(sim, 30);
@@ -266,7 +262,7 @@ Deno.test("push walks an Object along; too heavy won't budge, round things roll 
   const stuck = ok(run(sim, "a", "push", { x: x + 4, z: z + 6, toward: "east" }));
   assert(stuck.includes("won't budge"), stuck);
   assert(Math.abs(sim.physics.center(heavy)[0] - (x + 4.5)) < 0.15);
-  // A wooden ball keeps rolling after the push.
+
   const ball = design(sim, "ball", [{
     part: "sphere",
     material: "planks",
@@ -299,19 +295,19 @@ Deno.test("carry lifts a light Object overhead and put_down sets it anywhere, at
   ok(run(sim, "a", "walk_to", { x: x + 4, z: z + 7 }));
   const c = sim.physics.center(a);
   assert(Math.abs(c[0] - fern.x) < 0.01 && c[1] > fern.y + 2, "rides overhead");
-  // Stack it on the other crate, turned 45°.
+
   ok(run(sim, "a", "put_down", { x: x + 5, z: z + 5, turn: 45 }));
   assert(!a.held && !sim.carried(fern));
-  // Turned 45° from how it was built, whichever way the carrier faced.
+
   assert(Math.abs(Math.abs(a.rot[1]) - Math.sin(Math.PI / 8)) < 0.01, `turned 45°: ${a.rot}`);
   steps(sim, 80);
   assert(Math.abs(a.pos[1] - (b.pos[1] + 0.6)) < 0.06, `stacked: ${a.pos[1] - b.pos[1]}`);
   assert(lean(a.rot) < 0.1, "upright");
-  // From a stack you lift the top one.
+
   ok(run(sim, "a", "carry", { x: x + 5, z: z + 5 }));
   assert(a.held === fern.id && !b.held);
   ok(run(sim, "a", "put_down", { x: x + 6, z: z + 5 }));
-  // Too heavy to lift.
+
   const block = design(sim, "plank block", [box("planks", [1, 1, 1])]);
   spawn(sim, block, [x + 2, g, z + 6]);
   steps(sim, 30);
@@ -340,7 +336,7 @@ Deno.test("a rolling boulder knocks a villager over; they get up, carry on, and 
   assert(sim.tick < (fern.graceUntil ?? 0), "and can't be knocked over again for a while");
   const said = ok(run(sim, "a", "look"));
   assert(said.includes("Knocked over by Thistle's boulder"), said);
-  // A job started while down waits, then finishes.
+
   o.vel = [0, 0, 0];
   const walked = ok(run(sim, "a", "walk_to", { x: x + 7, z: z + 7 }));
   assert(walked.startsWith("You arrive"), walked);
@@ -370,10 +366,10 @@ Deno.test("Rules hear pushed, carried and landed, and impulse nudges bodies near
   const c = sim.physics.center(o);
   const lift = ok(run(sim, "a", "carry", { x: Math.floor(c[0]), z: Math.floor(c[2]) }));
   assert(lift.includes("up it goes"), lift);
-  // Dropped from overhead it lands, and the Rule bounces it once (not again: Rules don't chain).
+
   const fern = sim.agents[0];
   sim.release(fern, o);
-  o.pos[0] += 1.2; // beside her, not on her head
+  o.pos[0] += 1.2;
   let peak = 0, landed = 0;
   for (let i = 0; i < 80; i++) {
     sim.step();
@@ -382,7 +378,7 @@ Deno.test("Rules hear pushed, carried and landed, and impulse nudges bodies near
   }
   assert(landed === 1, `one bounce: ${landed}`);
   assert(peak > 2, "the Rule threw it up");
-  // impulse validation.
+
   const bad = (content: unknown, includes: string) => {
     let msg = "";
     try {
@@ -456,7 +452,7 @@ Deno.test("villagers walk around light Objects instead of kicking them, and stan
   const after = JSON.stringify([a.pos, b.pos].map((p) => p.map((v) => v.toFixed(2))));
   assert(before === after, `the stack stood: ${before} → ${after}`);
   err(run(sim, "a", "walk_to", { x: x + 3, z: z + 3 }), "light enough to kick away");
-  // A heavy stone slab is stood on, and doesn't budge.
+
   const slab = design(sim, "slab", [box("stone", [1, 0.3, 1])]);
   const s = spawn(sim, slab, [x + 5, g, z + 6]);
   steps(sim, 30);
@@ -471,26 +467,26 @@ Deno.test("villagers walk around light Objects instead of kicking them, and stan
 
 Deno.test("playtest 0006: arguments, fresh builds, posts and sunken balls", () => {
   const { sim, fern, x, z, g } = site();
-  // Unknown argument names are refused with the right ones (craft count, catalog_get name).
+
   err(
     run(sim, "a", "craft", { item: "planks", count: 3 }),
     'craft doesn\'t take "count". It takes',
   );
   err(run(sim, "a", "catalog_get", { name: "stone bench" }), "It takes entry");
-  // tiles outside 1-8 and null coordinates are refused, not clamped or read as 0.
+
   const crate = design(sim, "crate", [box("planks", [0.7, 0.7, 0.7], [0.5, 0.35, 0.5])]);
   spawn(sim, crate, [x + 2, g, z + 2]);
   steps(sim, 30);
   err(run(sim, "a", "push", { x: x + 2, z: z + 2, toward: "east", tiles: 99 }), "tiles is 1-8");
   err(run(sim, "a", "push", { x: null, z: z + 2, toward: "east" }), '"x" must be a number');
-  // A tall post pushed from a tile away: you step up to it and over it goes.
+
   const post = design(sim, "post", [box("planks", [0.2, 2.6, 0.2], [0.5, 1.3, 0.5])]);
   spawn(sim, post, [x + 5, g, z + 5]);
   steps(sim, 30);
   ok(run(sim, "a", "walk_to", { x: x + 5, z: z + 7 }));
   const over = ok(run(sim, "a", "push", { x: x + 5, z: z + 5, toward: "north" }));
   assert(over.includes("toppled over"), over);
-  // A ball that sank into the ground comes back up through the open top, not deeper.
+
   const ball = design(sim, "ball", [{
     part: "sphere",
     material: "planks",
@@ -500,7 +496,7 @@ Deno.test("playtest 0006: arguments, fresh builds, posts and sunken balls", () =
   const b = spawn(sim, ball, [x + 1, g - 0.7, z + 6]);
   steps(sim, 40);
   assert(sim.physics.center(b)[1] > g + 0.3, `climbed out: ${sim.physics.center(b)[1] - g}`);
-  // Building something doesn't count as it landing.
+
   sim.catalog.add(
     {
       kind: "rule",

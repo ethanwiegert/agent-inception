@@ -12,11 +12,10 @@ import {
 } from "./site.ts";
 import { RELAY_ORIGIN } from "./core.ts";
 import worker, { RoomObject } from "./worker.ts";
-import { mcpTools } from "../src/sim/tools.ts";
+import { mcpTools } from "../src/sim/tooldefs.ts";
 
 const repo = (path: string) => new URL(`../${path}`, import.meta.url);
 const read = (path: string) => Deno.readTextFileSync(repo(path));
-/** A site path's file in `web/`. */
 const webFile = (page: string) => `web${page === "/" ? "/index.html" : page}`;
 
 Deno.test("site: the address is the pinned one if it's valid, else the request's", () => {
@@ -34,7 +33,6 @@ Deno.test("site: the address is the pinned one if it's valid, else the request's
 
 Deno.test("site: exactly the pages the Worker fills in carry the address mark", () => {
   for (const page of SITE_PAGES) assert(hasOriginMark(read(webFile(page))), page);
-  // Any other file with the mark would be served unfilled in production.
   const filled = new Set(SITE_PAGES.map(webFile));
   const walk = (dir: string) => {
     for (const e of Deno.readDirSync(repo(dir))) {
@@ -46,7 +44,6 @@ Deno.test("site: exactly the pages the Worker fills in carry the address mark", 
     }
   };
   walk("web");
-  // And Cloudflare runs the Worker first for exactly those paths (else it serves the raw file).
   const first = read("wrangler.jsonc").match(/"run_worker_first":\s*(\[[^\]]*\])/);
   assert(first, "wrangler.jsonc has run_worker_first");
   assertEquals(JSON.parse(first[1]), SITE_PAGES);
@@ -63,7 +60,6 @@ Deno.test("site: filled-in pages carry the same security headers as web/_headers
   assertEquals(headers, SITE_HEADERS);
 });
 
-/** The Worker with a fake asset store holding `files`, and the requests it saw. */
 function site(files: Record<string, string>, siteUrl?: string) {
   const seen: Request[] = [];
   const env = {
@@ -104,13 +100,10 @@ Deno.test("worker: fills in the site's address on its pages, with the site's hea
   assertEquals(res.headers.get("etag"), null);
   assertEquals(res.headers.get("x-content-type-options"), "nosniff");
   assertEquals(res.headers.get("content-security-policy"), "frame-ancestors 'none'");
-  // HEAD asks the store for the file and answers without a body.
   const head = await get("/llms.txt", { method: "HEAD" });
   assertEquals([head.status, await head.text()], [200, ""]);
   assertEquals(seen.at(-1)!.method, "GET");
-  // Other files go straight through, untouched.
   assertEquals(await (await get("/main.js")).text(), `"${ORIGIN_MARK}"`);
-  // Redirects and misses pass through as they are.
   assertEquals((await get("/index.html")).status, 307);
   assertEquals((await get("/sitemap.xml")).status, 404);
 });
@@ -123,7 +116,9 @@ Deno.test("site: Markdown when the request prefers it, the page for browsers", (
       "text/html;q=0.5, TEXT/Markdown;q=0.8, */*;q=0.1",
       "text/markdown, text/html",
     ]
-  ) assert(wantsMarkdown(accept), accept);
+  ) {
+    assert(wantsMarkdown(accept), accept);
+  }
   for (
     const accept of [
       null,
@@ -135,7 +130,9 @@ Deno.test("site: Markdown when the request prefers it, the page for browsers", (
       "text/markdown;q=0.4, text/html;q=0.9",
       "text/markdown;q=nope",
     ]
-  ) assert(!wantsMarkdown(accept), String(accept));
+  ) {
+    assert(!wantsMarkdown(accept), String(accept));
+  }
 });
 
 Deno.test("worker: the home page answers agents in Markdown and says where it is", async () => {
@@ -148,7 +145,6 @@ Deno.test("worker: the home page answers agents in Markdown and says where it is
   assertEquals(await md.text(), "# agent-inception\n\nMCP: https://w.example/mcp/<code>");
   assertEquals(md.headers.get("content-type"), "text/markdown; charset=utf-8");
   assertEquals(new URL(seen.at(-1)!.url).pathname, "/llms.txt");
-  // A browser gets the page; both carry the Markdown link and vary on Accept for caches.
   const page = await get("/", { headers: { accept: "text/html,*/*;q=0.8" } });
   assertEquals(await page.text(), `<link rel="canonical" href="https://w.example/">`);
   assertEquals(page.headers.get("content-type"), "text/plain");
@@ -157,12 +153,10 @@ Deno.test("worker: the home page answers agents in Markdown and says where it is
     assertEquals(res.headers.get("link"), '</llms.txt>; rel="alternate"; type="text/markdown"');
     assertEquals(res.headers.get("x-content-type-options"), "nosniff");
   }
-  // HEAD negotiates too, with no body; only the home page has a Markdown form.
   const head = await get("/", { method: "HEAD", headers: { accept: "text/markdown" } });
   assertEquals([head.headers.get("content-type"), await head.text()], [MARKDOWN_TYPE, ""]);
   const llms = await get("/llms.txt", { headers: { accept: "text/markdown" } });
   assertEquals([llms.headers.get("vary"), llms.headers.get("link")], [null, null]);
-  // Other methods aren't negotiated: they reach the store as they came.
   await get("/", { method: "POST", headers: { accept: "text/markdown" } });
   assertEquals([seen.at(-1)!.method, new URL(seen.at(-1)!.url).pathname], ["POST", "/"]);
 });
@@ -177,7 +171,6 @@ Deno.test("worker: an MCP client without a world link learns where links come fr
     assert(text.includes("https://ai.example/llms.txt") && text.includes("/mcp/<code>"), text);
   }
   assertEquals((await get("/tab/not-a-code")).status, 404);
-  // None of them touched the asset store or a room.
   assertEquals(seen.length, 0);
   assertEquals(await (await get("/mcp/abcdefghijklmnopqrstuv")).text(), "room");
 });
@@ -194,7 +187,6 @@ Deno.test("worker: an itch embed may attach to a room; a random site is refused"
       put: (_key: string, _value: unknown) => Promise.resolve(),
     },
   };
-  // Cloudflare provides this global. The origin check returns before it is used on a refusal.
   const socket = () => ({ serializeAttachment() {} }) as unknown as WebSocket;
   (globalThis as unknown as { WebSocketPair: new () => { 0: WebSocket; 1: WebSocket } })
     .WebSocketPair = class {
@@ -266,10 +258,8 @@ Deno.test("worker: SITE_URL pins the canonical address", async () => {
 Deno.test("page: an itch embed can load the bundles and open the production socket", () => {
   const html = read("web/index.html");
   const host = new URL(RELAY_ORIGIN).host;
-  // Relative, so a game served from /html/<id>/ still finds its bundle.
   assert(html.includes('src="main.js"'));
   assert(!html.includes('src="/main.js"'));
-  // The meta policy has to name the relay. 'self' on the itch CDN is not the relay.
   assert(html.includes(`https://${host}`));
   assert(html.includes(`wss://${host}`));
   assert(!read("src/simclient.ts").includes('"/worker.js"'));
@@ -287,12 +277,12 @@ Deno.test("site: the page tells search engines, previews and agents what this is
       /<link rel="describedby" href="\/llms\.txt"/,
       /<link rel="alternate" href="\/llms\.txt" type="text\/markdown"/,
     ]
-  ) assert(tag.test(html), String(tag));
-  // The structured data is valid JSON (a typo would silently drop it).
+  ) {
+    assert(tag.test(html), String(tag));
+  }
   const ld = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
   assert(ld, "has JSON-LD");
   assertEquals(JSON.parse(ld[1]).url, "https://e.example/");
-  // The files it points at exist.
   for (const file of ["og.jpg", "favicon.svg", "apple-touch-icon.png", "llms.txt"]) {
     assert(Deno.statSync(repo(`web/${file}`)).isFile, file);
   }
@@ -300,10 +290,8 @@ Deno.test("site: the page tells search engines, previews and agents what this is
 
 Deno.test("site: llms.txt follows llmstxt.org, names every tool and links real files", () => {
   const text = read("web/llms.txt");
-  // An H1 with the name, then a blockquote summary.
   assert(/^# agent-inception\n\n> \S/.test(text));
   for (const { name } of mcpTools()) assert(text.includes(`\`${name}\``), `llms.txt names ${name}`);
-  // H2 sections are file lists: each item a markdown link, then optional notes.
   const sections = text.split(/^## /m).slice(1);
   assert(sections.some((s) => s.startsWith("Optional\n")), "has an Optional section");
   const raw = "https://raw.githubusercontent.com/ethanwiegert/agent-inception/main/";
@@ -311,7 +299,6 @@ Deno.test("site: llms.txt follows llmstxt.org, names every tool and links real f
     for (const line of section.split("\n").slice(1).filter((l) => l.trim())) {
       const link = line.match(/^- \[[^\]]+\]\(([^)]+)\)(: .+)?$/);
       assert(link, `file list item: ${line}`);
-      // Links into this repo point at files that exist (renaming one breaks the test, not agents).
       if (link[1].startsWith(raw)) {
         const path = link[1].slice(raw.length);
         assert(Deno.statSync(repo(path)).isFile, path);

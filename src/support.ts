@@ -1,17 +1,11 @@
-/**
- * The corner links: the source on GitHub, and a small Support button that opens a note with a
- * Ko-fi link. Top left, clear of the panel (top right), the feed (bottom left) and the camera
- * buttons (bottom right). Under the panel, which opens as a full-width sheet over them on a
- * phone, and under the connect card and the CAPTCHA gag, so those stay modal.
- */
-
 import { onLocaleChange, t } from "./i18n.ts";
+import { injectStyles } from "./ui/dom.ts";
 
 export const GITHUB_URL = "https://github.com/ethanwiegert/agent-inception";
 export const KOFI_URL = "https://ko-fi.com/ethanwiegert";
 
-/** Octicons `mark-github-16` (MIT, GitHub Inc.). */
-const GITHUB_MARK = "M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 " +
+const GITHUB_MARK_PATH =
+  "M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 " +
   "0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15" +
   ".08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03" +
   "-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95" +
@@ -19,7 +13,7 @@ const GITHUB_MARK = "M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.
   ".19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 " +
   "0 8c0-4.42 3.58-8 8-8Z";
 
-const css = `
+const SUPPORT_CSS = `
 .ai-support{position:fixed;left:calc(12px + env(safe-area-inset-left));
   top:calc(12px + env(safe-area-inset-top));z-index:4;display:flex;gap:6px;align-items:center;
   font:600 13px/1 ui-sans-serif,system-ui,sans-serif;user-select:none}
@@ -46,15 +40,10 @@ const css = `
 @media (pointer:coarse){.ai-support>a,.ai-support>button{height:40px;min-width:40px}
   .ai-support-pop{top:48px}.ai-support-pop a{padding:11px 12px}}
 @media (max-width:520px){.ai-support .label{display:none}.ai-support>button{padding:0}}
-/* On a phone the open panel is a full-width sheet over this corner: step out of its way. */
 @media (max-width:640px){body:has(.ai-panel:not(.closed)) .ai-support{visibility:hidden}}`;
 
-/** Mount the GitHub link and the Support button. Returns the root, for tests and teardown. */
 export function createSupportLinks() {
-  const style = document.createElement("style");
-  style.textContent = css;
-  document.head.append(style);
-
+  injectStyles(SUPPORT_CSS);
   const root = document.createElement("div");
   root.className = "ai-support";
 
@@ -70,7 +59,7 @@ export function createSupportLinks() {
   svg.setAttribute("viewBox", "0 0 16 16");
   svg.setAttribute("aria-hidden", "true");
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", GITHUB_MARK);
+  path.setAttribute("d", GITHUB_MARK_PATH);
   svg.append(path);
   gh.append(svg);
 
@@ -111,24 +100,23 @@ export function createSupportLinks() {
   onLocaleChange(applyLocale);
 
   let open = false;
-  const set = (on: boolean) => {
+  const setOpen = (on: boolean) => {
     open = on;
     pop.hidden = !on;
     toggle.setAttribute("aria-expanded", String(on));
   };
   toggle.onclick = () => {
-    set(!open);
+    setOpen(!open);
     if (open) kofi.focus();
   };
-  kofi.onclick = () => set(false);
+  kofi.onclick = () => setOpen(false);
   root.onkeydown = (e) => {
     if (e.key !== "Escape" || !open) return;
-    set(false);
+    setOpen(false);
     toggle.focus();
   };
-  // A press anywhere else (the world, the panel) closes it.
   addEventListener("pointerdown", (e) => {
-    if (open && !root.contains(e.target as Node)) set(false);
+    if (open && !root.contains(e.target as Node)) setOpen(false);
   }, true);
 
   root.append(gh, toggle, pop);

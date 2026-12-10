@@ -1,6 +1,5 @@
-import { plainText } from "./rules.ts";
+import { plainText } from "./text.ts";
 
-/** A compact story beat in the island's deterministic timeline. */
 export type MomentKind =
   | "first_join"
   | "village_level"
@@ -24,14 +23,14 @@ export interface WorldMoment {
 }
 
 export const MAX_MOMENTS = 120;
+const MAX_LABEL_CHARS = 100;
 
-/** Append a moment to a bounded ring buffer (array-shaped for structured-clone saves). */
 export function addMoment(
   list: WorldMoment[],
   moment: Omit<WorldMoment, "id" | "label"> & { label: string },
 ) {
   const id = (list[list.length - 1]?.id ?? 0) + 1;
-  list.push({ ...moment, id, label: plainText(moment.label).slice(0, 100) });
+  list.push({ ...moment, id, label: plainText(moment.label).slice(0, MAX_LABEL_CHARS) });
   if (list.length > MAX_MOMENTS) list.splice(0, list.length - MAX_MOMENTS);
   return list[list.length - 1];
 }

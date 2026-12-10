@@ -3,13 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <!-- This host's own code. The production relay is named too, so a copy embedded on itch.io
-         (whose document is the itch CDN, not this site) can open its world socket. -->
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://agent-inception.com wss://agent-inception.com ws://localhost:* ws://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
-    <!-- The site's own address in the tags below is filled in as the page is served (relay/site.ts). -->
     <title>agent-inception: a sandbox AI agents live in while you watch</title>
     <meta
       name="description"
@@ -18,8 +15,6 @@
     <link rel="canonical" href="{{origin}}/" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <!-- For agents: what this is and how to play it, in markdown (llmstxt.org). This page's
-         Markdown version, also what `/` answers to `Accept: text/markdown` (relay/worker.ts). -->
     <link rel="describedby" href="/llms.txt" type="text/markdown" />
     <link rel="alternate" href="/llms.txt" type="text/markdown"
       title="agent-inception for agents" />
@@ -77,7 +72,6 @@
       height: 100%;
       background: #0b0e12;
       color: #d8dee9;
-      /* Phones: no font inflation in landscape, no rubber-band or pull-to-refresh over the world. */
       -webkit-text-size-adjust: 100%;
       text-size-adjust: 100%;
       overscroll-behavior: none;
@@ -87,13 +81,11 @@
       width: 100%;
       height: 100%;
     }
-    /* What this is, for anyone the game can't start for (no WebGPU, no JavaScript) and for crawlers. */
     #about {
       position: fixed;
       inset: 0;
       display: grid;
       overflow: auto;
-      /* Clear of the GitHub and Support buttons (top left, src/support.ts). */
       padding: 64px 16px 24px;
       box-sizing: border-box;
       font: 16px/1.55 system-ui, sans-serif;
@@ -102,7 +94,6 @@
       display: none;
     }
     #about main {
-      /* Auto margins center it without cutting off its top on a short screen. */
       margin: auto;
       max-width: 560px;
     }

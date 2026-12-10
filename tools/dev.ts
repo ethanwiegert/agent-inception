@@ -1,9 +1,7 @@
-/** Dev server: rebuilds on change, serves the game, and hosts the MCP bridge on the same port. */
 import { createBridge } from "./bridge.ts";
-import { serve } from "./serve.ts";
+import { BUNDLE_ENTRYPOINTS, GAME_PORT, serve } from "./serve.ts";
 
-const port = 5173;
-new Deno.Command("deno", {
+new Deno.Command(Deno.execPath(), {
   args: [
     "bundle",
     "--watch",
@@ -11,11 +9,12 @@ new Deno.Command("deno", {
     "--sourcemap=linked",
     "--outdir",
     "dist",
-    "src/main.ts",
-    "src/worker.ts",
+    ...BUNDLE_ENTRYPOINTS,
   ],
 }).spawn();
 
 const bridge = createBridge();
-serve(port, bridge.route);
-console.log(`agent-inception: game http://localhost:${port}  ·  MCP http://localhost:${port}/mcp`);
+serve(GAME_PORT, bridge.route);
+console.log(
+  `agent-inception: game http://localhost:${GAME_PORT}  ·  MCP http://localhost:${GAME_PORT}/mcp`,
+);

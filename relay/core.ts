@@ -1,13 +1,3 @@
-/**
- * The relay's core (ADR 0001, 0006): a Room pipes MCP requests (Streamable HTTP with JSON
- * responses, no SSE) from agents to one game tab over a WebSocket, and the tab's answers back. The
- * tab owns the world and says which tools it has; the relay is only a pipe. Runtime-agnostic: the
- * dev bridge (Deno) and the hosted relay (a Cloudflare Durable Object) both run it. Zero
- * dependencies.
- *
- *   agent ──POST /mcp/<code>──▶ Room ──WebSocket──▶ game tab ──▶ sim worker
- */
-
 export const SERVER_INFO = { name: "agent-inception", version: "1.0.0" };
 export const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 export const INSTRUCTIONS = "You are a villager living on a small voxel island that people " +
@@ -20,56 +10,35 @@ export const INSTRUCTIONS = "You are a villager living on a small voxel island t
   "journal_write a note before you stop. If your connection resets and join says your name " +
   "is held, join again with the rejoin key your last join gave you.";
 
-/** Largest request body accepted (a big Design or Rule is the biggest legitimate one). */
 export const MAX_BODY = 1 << 20;
-/** WebSocket frames stay under this many characters; longer messages travel in parts. */
 export const FRAME = 256 * 1024;
-/** Longest a message may be in parts (a screenshot is a few hundred KB). */
 export const MAX_PARTS = 64;
-/** A call waits this long for the tab before it fails. */
 export const CALL_TIMEOUT_MS = 10 * 60 * 1000;
-/** Calls in flight per room. */
 export const MAX_PENDING = 64;
-/** Close codes: a newer tab took the room; the tab's secret didn't match its code. */
 export const REPLACED = 4000;
 export const BAD_SECRET = 4001;
-/** The dev bridge's own room (`/mcp` and `/bridge`), which needs no secret. */
 export const LOCAL = "local";
-/** A pairing code: 128 bits of a hash, base64url. */
 export const CODE_RE = /^[A-Za-z0-9_-]{22}$/;
-const SESSION_RE = /^[A-Za-z0-9_-]{8,64}$/;
-/** Origins of pages on this machine: the dev server, `wrangler dev`. */
-const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
-/** Close code for a socket that spoke before proving it's the tab. */
 export const POLICY = 1008;
+export const PAIRED_CLOSED_TEXT =
+  "No game tab is open for this link. Ask the human to open the game in the " +
+  "browser that made it (a background tab is fine). If they made a new link, this one is retired.";
 
-/**
- * itch.io's HTML embed CDNs. A game tab packaged for an itch page is served from one of these, so
- * the WebSocket it opens (and any browser MCP from that page) carries this Origin.
- *
- * `html-classic.itch.zone` is the default player. `html.itch.zone` is the opt-in
- * cross-origin-isolated player (SharedArrayBuffer). Exact origins: `html-beta.itch.zone` does not
- * exist, the old `*.hwcdn.net` CDN is retired, and other `*.itch.zone` or `*.itch.io` names are
- * not this tab. The hosted relay merges these with the site's own origin (`allowedOrigins`). The
- * local bridge passes no extra origins, so its secretless room stays limited to this machine.
- */
+const SESSION_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
+const ROOM_ROUTE_RE = /^\/(mcp|tab)\/([^/]+)$/;
+
 export const ITCH_EMBED_ORIGINS = [
   "https://html-classic.itch.zone",
   "https://html.itch.zone",
 ] as const;
 
-/** Browser origins a hosted room accepts: the site this request came in on, plus the itch CDNs. */
+export const RELAY_ORIGIN = "https://agent-inception.com";
+
 export function allowedOrigins(site: string): string[] {
   return [site, ...ITCH_EMBED_ORIGINS];
 }
 
-/** The production relay. An itch embed is hosted on a CDN, so its tab dials this. */
-export const RELAY_ORIGIN = "https://agent-inception.com";
-
-/**
- * Where a page's tab socket and agent link point. The site and any other host talk to themselves.
- * An itch HTML embed's document is one of `ITCH_EMBED_ORIGINS`, which is not the relay.
- */
 export function relayFor(pageOrigin: string): { http: string; socket: string } {
   const http = ITCH_EMBED_ORIGINS.some((origin) => origin === pageOrigin)
     ? RELAY_ORIGIN
@@ -79,21 +48,39 @@ export function relayFor(pageOrigin: string): { http: string; socket: string } {
   return { http, socket: `${ws}://${u.host}` };
 }
 
-/**
- * Whether a browser `origin` may reach a room: none (an agent, not a browser), a page on this
- * machine, or one of `allowed` (exact origins — the site's own, and on the hosted relay the itch
- * embed CDNs). Browsers don't apply CORS to WebSockets or to simple cross-site POSTs, so without
- * this any web page could talk to a local bridge. Matching is exact, never a suffix.
- */
 export function originAllowed(origin: string | null, allowed: readonly string[] = []): boolean {
   return !origin || LOCAL_ORIGIN_RE.test(origin) || allowed.includes(origin);
+}
+
+export function parseRoomRoute(
+  pathname: string,
+): { kind: "mcp" | "tab"; code: string; valid: boolean } | null {
+  const match = pathname.match(ROOM_ROUTE_RE);
+  if (!match) return null;
+  return {
+    kind: match[1] as "mcp" | "tab",
+    code: match[2],
+    valid: CODE_RE.test(match[2]),
+  };
+}
+
+export function checkSocketUpgrade(
+  req: Request,
+  allowed: readonly string[] = [],
+): Response | null {
+  if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+    return new Response("expected a WebSocket", { status: 426 });
+  }
+  if (!originAllowed(req.headers.get("origin"), allowed)) {
+    return new Response("forbidden origin", { status: 403 });
+  }
+  return null;
 }
 
 export interface Tool {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  /** MCP tool hints: hosted agents skip their confirm-every-call prompt for read-only tools. */
   annotations?: ToolAnnotations;
 }
 
@@ -105,14 +92,20 @@ export interface ToolAnnotations {
   openWorldHint?: boolean;
 }
 
-const HINTS = ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] as const;
+const TOOL_HINT_KEYS = [
+  "readOnlyHint",
+  "destructiveHint",
+  "idempotentHint",
+  "openWorldHint",
+] as const;
 
-/** A tool's annotations kept to MCP's known hints; undefined when there are none worth keeping. */
 function cleanAnnotations(raw: unknown): ToolAnnotations | undefined {
   if (!isObject(raw)) return undefined;
   const out: ToolAnnotations = {};
   if (typeof raw.title === "string" && raw.title.length <= 64) out.title = raw.title;
-  for (const h of HINTS) if (typeof raw[h] === "boolean") out[h] = raw[h] as boolean;
+  for (const hint of TOOL_HINT_KEYS) {
+    if (typeof raw[hint] === "boolean") out[hint] = raw[hint] as boolean;
+  }
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -120,59 +113,47 @@ export type Content =
   | { type: "text"; text: string }
   | { type: "image"; data: string; mimeType: string };
 
-/** What the tab sends: who it is and its tools, then call results. */
 export type TabMessage =
   | { type: "hello"; secret?: string; tools: Tool[] }
   | { type: "result"; id: number; content: Content[]; isError: boolean };
 
-/** What the relay sends the tab. */
 export type RelayMessage =
   | { type: "welcome"; code: string }
   | { type: "call"; id: number; session: string; name: string; args: Record<string, unknown> };
 
-/** The part of a WebSocket a Room uses. */
 export interface Socket {
   send(text: string): void;
   close(code?: number, reason?: string): void;
 }
 
-// ---------------------------------------------------------------- pairing
-
 const b64url = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-/** A new world secret: 256 random bits. Only the tab that made it ever knows it. */
 export function newSecret(): string {
   return b64url(crypto.getRandomValues(new Uint8Array(32)));
 }
 
-/** The public pairing code for a secret: what goes in the agent's URL. */
 export async function pairingCode(secret: string): Promise<string> {
   const data = new TextEncoder().encode("agent-inception pairing " + secret);
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
   return b64url(hash.subarray(0, 16));
 }
 
-// ---------------------------------------------------------------- framing
-
-/** Send `msg` as one frame, or in parts when it's long (hosts cap a WebSocket message's size). */
 export function sendFramed(socket: Socket, msg: unknown) {
   const text = JSON.stringify(msg);
   if (text.length <= FRAME) return socket.send(text);
   const key = b64url(crypto.getRandomValues(new Uint8Array(9)));
-  const n = Math.ceil(text.length / FRAME);
-  for (let i = 0; i < n; i++) {
+  const count = Math.ceil(text.length / FRAME);
+  for (let i = 0; i < count; i++) {
     socket.send(
-      JSON.stringify({ type: "part", key, i, n, s: text.slice(i * FRAME, (i + 1) * FRAME) }),
+      JSON.stringify({ type: "part", key, i, n: count, s: text.slice(i * FRAME, (i + 1) * FRAME) }),
     );
   }
 }
 
-/** Puts parted messages back together. A few messages may be under way at once. */
 export class Reassembler {
   private parts = new Map<string, string[]>();
 
-  /** A frame in; a whole message out, or null while parts are missing or the frame is bad. */
   take(text: string): Record<string, unknown> | null {
     let msg: unknown;
     try {
@@ -187,7 +168,9 @@ export class Reassembler {
       typeof key !== "string" || key.length > 32 || typeof s !== "string" || s.length > FRAME ||
       !Number.isInteger(n) || (n as number) < 1 || (n as number) > MAX_PARTS ||
       !Number.isInteger(i) || (i as number) < 0 || (i as number) >= (n as number)
-    ) return null;
+    ) {
+      return null;
+    }
     let list = this.parts.get(key);
     if (!list) {
       if (this.parts.size >= 8) this.parts.delete(this.parts.keys().next().value!);
@@ -204,7 +187,6 @@ export class Reassembler {
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** A tab's tool list, kept to what MCP's `tools/list` needs. Anything malformed is dropped. */
 export function cleanTools(raw: unknown): Tool[] {
   if (!Array.isArray(raw)) return [];
   return raw.slice(0, 200).filter((t): t is Tool =>
@@ -216,19 +198,12 @@ export function cleanTools(raw: unknown): Tool[] {
   });
 }
 
-// ---------------------------------------------------------------- the room
-
 export interface RoomOptions {
-  /** The pairing code this room answers to, or LOCAL for the dev bridge's room. */
   code: string;
-  /** Tools to list before any tab has said hello (the dev bridge passes its own). */
   tools?: Tool[];
-  /** Keep and restore the tab's tool list across restarts (Durable Object storage). */
   saveTools?: (tools: Tool[]) => unknown;
   loadTools?: () => Promise<Tool[] | undefined>;
-  /** Browser origins allowed besides none (agents) and localhost. Exact origins. */
   origins?: string[];
-  /** What a call says when no tab is connected. */
   closedText?: string;
 }
 
@@ -241,8 +216,7 @@ interface JsonRpc {
 
 type Reply = { content: Content[]; isError: boolean };
 
-/** Methods a request may make without a session: none of them touch a villager. */
-const SESSIONLESS = new Set([
+const SESSIONLESS_METHODS = new Set([
   "ping",
   "tools/list",
   "resources/list",
@@ -264,38 +238,33 @@ export class Room {
     this.tools = options.tools;
   }
 
-  /** Whether a tab is connected and has proved it owns this room. */
   get open(): boolean {
     return this.tab !== null;
   }
 
-  /** Calls waiting on the tab. */
   get inFlight(): number {
     return this.pending.size;
   }
 
-  /** Take back a tab that was verified before the host lost its memory (hibernation). */
   restore(socket: Socket) {
     this.tab = socket;
   }
 
-  /**
-   * A frame from a socket. Until its hello checks out a socket isn't the tab; resolves to true
-   * when this frame made it the tab (hosts that hibernate mark the socket then).
-   */
   async message(socket: Socket, text: string): Promise<boolean> {
     if (text.length > FRAME * 2) return false;
-    // Only the proven tab may send a message in parts: anyone else could fill memory with them.
-    // Before that a socket gets one whole frame, its hello, and is closed if it says anything else.
     if (socket !== this.tab) {
       let msg: unknown;
       try {
         msg = JSON.parse(text);
-      } catch { /* not JSON */ }
+      } catch {
+        msg = null;
+      }
       if (!isObject(msg) || msg.type !== "hello") {
         try {
           socket.close(POLICY, "say hello first");
-        } catch { /* already closed */ }
+        } catch {
+          void 0;
+        }
         return false;
       }
       return await this.hello(socket, msg);
@@ -313,7 +282,6 @@ export class Room {
     return false;
   }
 
-  /** A socket went away. If it was the tab, every call waiting on it fails. */
   closed(socket: Socket) {
     if (socket !== this.tab) return;
     this.tab = null;
@@ -329,15 +297,15 @@ export class Room {
         return false;
       }
     }
-    // Latest tab wins; an older one would otherwise hold stale state. REPLACED tells the old tab
-    // not to reconnect until someone looks at it again (src/agentlink.ts).
     if (this.tab && this.tab !== socket) {
       const old = this.tab;
       this.tab = null;
       this.failAll("Another tab took over this world mid-action. Try again.");
       try {
         old.close(REPLACED, "replaced by a newer tab");
-      } catch { /* already closed */ }
+      } catch {
+        void 0;
+      }
     }
     if (this.tab !== socket) this.frames = new Reassembler();
     this.tab = socket;
@@ -409,7 +377,6 @@ export class Room {
       }
       case "ping":
         return {};
-      // Only tools are offered, but some hosted clients list everything while connecting.
       case "resources/list":
         return { resources: [] };
       case "resources/templates/list":
@@ -421,10 +388,8 @@ export class Room {
       case "tools/call": {
         const name = String(msg.params?.name ?? "");
         const args = msg.params?.arguments ?? {};
-        // A room no tab has opened yet knows no tools: say the game isn't open, not "unknown".
         const tools = await this.toolList();
         if (!tools.length && this.options.code !== LOCAL) {
-          // No tab has ever proved this code: a mistyped or made-up link, not a closed tab.
           return {
             content: [{
               type: "text",
@@ -447,9 +412,7 @@ export class Room {
     }
   }
 
-  /** One MCP HTTP request (POST, or DELETE to end a session). */
   async handleMcp(req: Request): Promise<Response> {
-    // Reject cross-site browser requests (DNS rebinding). Agents send no Origin or a local one.
     if (!originAllowed(req.headers.get("origin"), this.options.origins)) {
       return new Response("forbidden origin", { status: 403 });
     }
@@ -466,7 +429,7 @@ export class Room {
       if (text.length > MAX_BODY) return new Response("request too large", { status: 413 });
       body = JSON.parse(text);
     } catch {
-      return json(
+      return jsonResponse(
         { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } },
         400,
       );
@@ -476,15 +439,12 @@ export class Room {
       0,
       32,
     ) as unknown as JsonRpc[];
-    // Sessions are stateless ids: the relay can restart or hibernate without losing an agent. The
-    // tab keys villagers by them (held while active), and the link itself is the key to the world.
     let session = req.headers.get("mcp-session-id");
     if (messages.some((m) => m.method === "initialize")) session = crypto.randomUUID();
-    else if (!session && messages.every((m) => !m.method || SESSIONLESS.has(m.method))) {
-      // Listing needs no villager: hosted connectors check the tools before they initialize.
+    else if (!session && messages.every((m) => !m.method || SESSIONLESS_METHODS.has(m.method))) {
       session = crypto.randomUUID();
     } else if (!session || !SESSION_RE.test(session)) {
-      return json({
+      return jsonResponse({
         jsonrpc: "2.0",
         id: null,
         error: { code: -32000, message: "Bad Request: no valid mcp-session-id; initialize first" },
@@ -493,7 +453,7 @@ export class Room {
 
     const replies = [];
     for (const msg of messages) {
-      if (msg.id === undefined || msg.id === null || !msg.method) continue; // notifications, responses
+      if (msg.id === undefined || msg.id === null || !msg.method) continue;
       try {
         replies.push({ jsonrpc: "2.0", id: msg.id, result: await this.dispatch(msg, session) });
       } catch (e) {
@@ -507,7 +467,7 @@ export class Room {
     }
     const headers = { "mcp-session-id": session };
     if (!replies.length) return new Response(null, { status: 202, headers });
-    return json(batch ? replies : replies[0], 200, headers);
+    return jsonResponse(batch ? replies : replies[0], 200, headers);
   }
 }
 
@@ -515,7 +475,7 @@ function rpcError(code: number, message: string) {
   return Object.assign(new Error(message), { code });
 }
 
-function json(body: unknown, status = 200, headers: Record<string, string> = {}) {
+function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json", ...headers },

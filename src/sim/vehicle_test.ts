@@ -70,7 +70,7 @@ Deno.test("vehicles: board, steer, walk_to delegates, and dismount safely", () =
   const site = flatSite(sim);
   const wagon = sim.catalog.byName("village wagon")!;
   const o = spawn(sim, wagon.id, [site.x + 2, site.g + 0.05, site.z + 2]);
-  // A wagon is heavy; settle it before boarding.
+
   for (let i = 0; i < 40; i++) sim.step();
   const text = ok(run(sim, "a", "ride", { x: site.x + 2, z: site.z + 2 }));
   assert(text.includes("climb"), text);
@@ -94,7 +94,7 @@ Deno.test("vehicles: ordinary work automatically steps off instead of deadlockin
   spawn(sim, wagon.id, [site.x + 2, site.g + 0.05, site.z + 2]);
   for (let i = 0; i < 40; i++) sim.step();
   ok(run(sim, "a", "ride", { x: site.x + 2, z: site.z + 2 }));
-  // A tall wall diagonally beside the wagon is first in the spiral search but is not a safe step.
+
   const wallX = site.x + 2, wallZ = site.z + 2;
   for (let y = site.g; y < site.g + 5; y++) sim.setBlock(wallX, y, wallZ, 3);
   const text = ok(run(sim, "a", "till", { x: site.x + 6, z: site.z + 2 }));
@@ -152,7 +152,7 @@ Deno.test("vehicles: steering routes around a land barrier instead of pushing in
   const wagon = sim.catalog.byName("village wagon")!;
   const vehicle = spawn(sim, wagon.id, [site.x + 2, site.g + 0.05, site.z + 2]);
   for (let i = 0; i < 40; i++) sim.step();
-  // A wall across the direct route, with a gap south of it.
+
   for (let z = site.z; z <= site.z + 3; z++) {
     for (let y = site.g; y < site.g + 4; y++) sim.setBlock(site.x + 4, y, z, 3);
   }
@@ -194,7 +194,7 @@ Deno.test("vehicles: a shore-built rowboat can launch into connected water", () 
   const sim = new Sim(1337, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   ok(run(sim, "a", "join", { name: "Fern" }));
   const site = flatSite(sim);
-  // Replace a strip of shore ground with water several blocks deep.
+
   for (let x = site.x + 6; x <= site.x + 10; x++) {
     for (let z = site.z + 1; z <= site.z + 4; z++) {
       for (let y = site.h - 2; y <= site.h; y++) sim.setBlock(x, y, z, Block.Water);

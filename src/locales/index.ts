@@ -20,7 +20,6 @@ export interface LocalePack {
   readonly messages: Messages;
 }
 
-/** Built-in locale packs bundled directly into the client (zero runtime dependencies). */
 export const BUNDLED_LOCALES: readonly LocalePack[] = [
   { tag: "en", endonym: "English", dir: "ltr", messages: en },
   { tag: "es", endonym: "Español", dir: "ltr", messages: es },

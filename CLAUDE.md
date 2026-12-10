@@ -1,192 +1,140 @@
 # agent-inception
 
-Browser sandbox game played by AI agents over MCP while humans watch. The game is a framework: a
-Catalog of everything that can exist plus a small physics engine, which agents extend. Before
-architectural changes read `docs/DESIGN.md` (pillars, decisions, art direction), `docs/ROADMAP.md`
-(milestones, the playtest gate), `docs/adr/` (decisions not to undo) and use the terms in
-`GLOSSARY.md` (villager, not farmer; Catalog, Design, Rule…).
+Browser sandbox game played by AI agents over MCP while humans watch. The engine is a framework: an
+append-only Catalog of everything that can exist plus a deterministic physics and world simulation,
+which agents extend. Read `docs/DESIGN.md` (pillars, tools, art direction), `docs/ROADMAP.md`
+(milestones, playtest gate), `docs/adr/` (decisions not to undo), and `GLOSSARY.md` (canonical terms
+like villager, Catalog, Design, Rule, Object).
 
 ## Rules
 
-- Zero runtime dependencies. Do not add npm/jsr packages (tests use `node:assert/strict`, built in).
+- Zero runtime dependencies. Never add npm/jsr packages (tests use built-in `node:assert/strict`).
 - WebGPU only. No WebGL fallback.
-- Simulation code (`src/sim/`) is deterministic and DOM-free: fixed tick, seeded PRNG (`Rng`,
-  `hash2`), no `Math.random`, no wall-clock time. Anything non-deterministic (image decoding,
-  screenshots) happens in the page before or after the sim.
-- Hot paths: typed arrays, no per-frame allocations (reuse scratch matrices/buffers). Measure GPU
-  time with the harness or `__perf` before and after optimizing.
-- Every game action is a tool in `src/sim/tools.ts`. New gameplay = new or extended tool + test.
+- `src/sim/` is deterministic and DOM-free: 20 Hz fixed tick, seeded PRNG (`Rng`, `hash2`), no
+  `Math.random`, no wall-clock time. Non-deterministic work stays in the page.
+- Hot paths: typed arrays, reuse scratch buffers/matrices, no per-frame allocations. Measure with
+  `deno task bench`, `shot`, or `__perf`.
+- Code should be self-explanatory without comments: prefer clear names, named constants, small
+  helpers, and sharp types.
+- Every game action is defined in `src/sim/tooldefs.ts` and dispatched via `src/sim/tools.ts`. New
+  gameplay = new/extended tool + deterministic test.
 - Built-in content is Catalog data in the formats agents author; no special-cased content in code
-  (ADR 0002, from M6 on).
+  (ADR 0002). Never reorder built-in Catalog insertions in `src/sim/nature*.ts`.
 - Agents are untrusted (`SECURITY.md`): validate every argument in the sim, render agent text as
-  text, and keep the bridge and relay to agents, local pages and the site's own (`originAllowed`).
-  The hosted relay also allows itch.io's HTML embed CDNs (`ITCH_EMBED_ORIGINS` in `relay/core.ts`).
+  text, and keep origin allowlists (`originAllowed`, `ITCH_EMBED_ORIGINS` in `relay/core.ts`)
+  intact.
 
 ## Commands
 
-- `deno task dev` — rebuild on change; serve the game at http://localhost:5173 and the MCP bridge at
-  http://localhost:5173/mcp (same process). Start it first; everything else depends on it.
-- `deno task check` — type check, lint, fmt check (run `deno fmt` to fix formatting)
-- `deno task test` — sim + world tests (headless, fast; they may read the repo, nothing else)
-- `deno task shot [out.png] [query]` — build, open Chromium on the real GPU, print frame/GPU
-  timings, save a screenshot. Query is URL params, e.g. `"seed=7&time=0.62&speed=0"`. With no
-  display (cloud VMs, CI) it runs headless on SwiftShader and captures offscreen: the picture is
-  real, the milliseconds are CPU emulation (`gpuMeasured: false`), good only for before/after.
-- `deno task camshot out.png "query" '{"distance":60,"pitch":0.2,"yaw":2.1,"dx":-60,"dz":30}'` —
-  like `shot`, but poses the camera (offset from world center) and prints GPU errors
-- `deno task build` — minified `dist/main.js` + `dist/worker.js` with `web/` copied in: the whole
-  static site
-- `npx wrangler deploy` — run `build` (wrangler.jsonc's `build` command, Deno from npm, so a fresh
-  clone in Cloudflare's Git builds works) and deploy the site and relay to Cloudflare (ADR 0006);
-  `npx wrangler dev` runs it locally on workerd. wrangler is a dev tool run with npx, never a
-  dependency of the repo
-- `deno task bridge` — standalone MCP bridge on :7777 (the relay's rooms on Deno; not used in dev)
-- `deno task host` — keep a world running in headless Chromium on software WebGPU, for machines with
-  no GPU or display: uses `deno task dev` if it's up, else builds and serves `:5173` itself; worlds
-  persist in `.host-profile/` (`AI_HOST_PROFILE`); relaunches a crashed tab
-- `deno task share [https://own.tunnel] [--headless]` — a public link for cloud agents (Muse, Dots,
-  Grok Bot can't reach localhost): a gate on `127.0.0.1:5174` passing only `/mcp/<code>` to the
-  bridge, behind a Cloudflare quick tunnel (`npx cloudflared@0.7.3`, a dev tool) or your own; prints
-  the page to open with `?share=`, or with `--headless` runs `host` on it and prints the link
+| Command                                             | Purpose                                                                         |
+| --------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `deno task dev`                                     | Watch-bundle `dist/`; serve game on `:5173` and local MCP bridge on `:5173/mcp` |
+| `deno task check`                                   | Type check (`src`, `tools`, `relay`), lint, and format check (`deno fmt` fixes) |
+| `deno task test`                                    | Fast headless test suite across sim, render, app, relay, and tools              |
+| `deno task bench`                                   | Headless sim/worldgen/mesh/physics/light benchmarks with hard budget gates      |
+| `deno task build`                                   | Minified `dist/main.js` + `dist/worker.js` with `web/` copied into `dist/`      |
+| `deno task shot [out.png] [query]`                  | Build, launch Chromium, print perf summary, save screenshot                     |
+| `deno task camshot out.png "query" '{…}'`           | Like `shot`, snaps camera pose first and prints `__perf.gpuErrors`              |
+| `deno task shotset out/ [query] [only=a,b]`         | Capture posed comparison set + `report.json` with deterministic render times    |
+| `deno task bridge`                                  | Standalone local MCP bridge on `:7777`                                          |
+| `deno task host [url]`                              | Keep a world running in headless Chromium (`.host-profile/`, `AI_HOST_PROFILE`) |
+| `deno task share [https://own.tunnel] [--headless]` | Public `/mcp/<code>` gate on `:5174` behind Cloudflare quick tunnel or your own |
+| `npx wrangler deploy` / `npx wrangler dev`          | Build and deploy (or run locally) the Cloudflare Worker site + Durable Objects  |
 
-URL params: `seed` (a seed that isn't the open world's starts a NEW world in a free world slot; with
-all three full it says so and opens the current one), `slot` (1-3: open that world slot), `relay` (1
-on localhost: pair through `/mcp/<code>` like the hosted site instead of the bridge's `/mcp`),
-`share` (an https origin, localhost only: pair, and show agents `<share>/mcp/<code>`; set by
-`deno task share`), `scale` (fixed render scale 0.25-1; otherwise it adapts to hold the frame rate,
-from 0.7 on mobile hardware and 0.5 on a software adapter), `grass` (grass density 0.05-1; 0.3 by
-default on a software adapter), `sandbox` (1 switches the world to Sandbox, 0 back to Village Life;
-saved with the world), `time` (0-1, 0.5 = noon), `speed` (0, 1, 10, 60), `look` (`natural` default,
-`crisp`, `lush`, `storybook`), `quality` (fixed feature tier `low|medium|high`; otherwise the
-frame-rate governor moves it — the spectator panel's quality buttons do the same), `bridge`
-(WebSocket URL override, dev server only), `debug` (comma list of passes to skip for profiling:
+Without a display (CI/VMs), `tools/browser.ts` auto-detects Chromium/Chrome and runs headless on
+SwiftShader (`?headless`); images are real, while timings are CPU-emulated (`gpuMeasured: false`).
+
+**URL params:** `seed` (new seed opens a free slot), `slot` (1–3), `size` (`256` for compact world;
+default `512`), `time` (0–1, 0.5 = noon), `speed` (0, 1, 10, 60), `weather`
+(`natural|clear|breezy|cloudy|rain|storm`), `sandbox` (`1`/`0`), `quality` (`low|medium|high`),
+`scale` (0.25–1), `grass` (0.05–1), `lang` (BCP-47 tag or `auto`), `relay` (`1` on localhost to test
+paired `/mcp/<code>`), `share` (https origin, dev only), `bridge` (WebSocket override, dev only),
+`debug` (comma pass skips:
 `shadow,terrain,grass,water,sky,bodies,props,fire,rain,bloom,depthdown,ao,shafts,life`), `headless`
-(never touch the canvas; frames render only when `__game.capture()` asks; for software WebGPU, which
-can't back a canvas).
+(offscreen capture only).
 
 ## Code map
 
 ```
-src/main.ts         page entry: WebGPU init, frame loop, tool routing, offscreen screenshot/capture
-                    (name tags burnt in), session → villager cache, the link (per-slot secret),
-                    world slot actions, adaptive render scale
-src/worker.ts       sim worker: 20 Hz loop, streams ticks to the page, IndexedDB world slots (3, with
-                    summaries), export/import of gzipped world files
-src/simclient.ts    page-side mirror of the sim: world copy, agent interpolation, tool calls, slot
-                    requests
-src/agentlink.ts    page ↔ relay WebSocket: hello with the tools and the slot's secret, framed
-                    messages, auto-reconnect (a tab another tab replaced waits to be looked at
-                    again), renew
-src/connect.ts      the landing/connect card (first visit, and the panel's "connect an agent")
-src/support.ts      corner links, top left: GitHub, and Support (a short note and the Ko-fi link)
-src/prefs.ts        guarded localStorage (active slot, link secrets, welcomed)
-src/camera.ts       orbit camera, follow/focus; src/overlay.ts name tags, speech, activity feed
-src/devpanel.ts     spectator panel: look, time, speed, seed, weather, sound, Notice Board, agents
-src/audio.ts        WebAudio: synthesized positional sounds and ambience, the once-a-day midday
-                    song (`web/audio/midday.ogg`, scheduled in src/midday.ts), manifest files
-                    replace the placeholders; src/captcha.ts the reverse CAPTCHA gag
-src/sim/            deterministic core — sim.ts (Sim, Agent, clock, weather, save), tools.ts (tool
-                    defs + handlers as generator jobs), jobs.ts (walk/reach/work/inventory helpers
-                    shared by handlers), blocks.ts (block ids for the Catalog's Materials, patterns),
-                    save.ts (SAVE_VERSION, migrations, file validation, world names),
-                    catalog.ts (append-only Catalog: entries, content schemas, Proposals,
-                    rigOf: a Design's pieces and joints),
-                    nature.ts (nature's entries as Catalog data: every block, item, plant, the
-                    farmer, animal bodies, drops/growth/food Relations, example Rules),
-                    rules.ts (Rule schema + engine: triggers, budget, effects),
-                    catalogtools.ts (catalog_* / propose / vote tools),
-                    buildtools.ts (place_block / break_block over areas and layers, terraform, build a
-                    Design's blocks across calls, never trapping the builder, then its parts as
-                    an Object), maketools.ts (craft along made_from, interact: gather, dismantle,
-                    collect from animals), objects.ts (Objects: built in quarter turns, then
-                    any pose; part cost; parts rasterized to tiles for walking: stand on low heavy
-                    tops, walk around tall or light ones),
-                    physics.ts (rigid bodies: shapes from Designs, voxel/slope/capsule/body
-                    contacts, sequential impulses, buoyancy, sleeping; a jointed Design's pieces
-                    as bodies with hinge/axle/slider/motor rows), bodytools.ts (push, carry,
-                    put_down), jointtools.ts (use: swing hinges and sliders, switch motors,
-                    lamps and flames, flip levers, tune channels; Mechanisms in look),
-                    light.ts (light field in 16³ chunks: lamps, flames, fire, glowing blocks;
-                    daylight), fire.ts (wild fire: what burns, spread, caps, burn-out),
-                    firetools.ts (ignite, douse), signals.ts (levers, plates, channels,
-                    receivers), village.ts (Village Life: needs, pace, points and levels,
-                    errands, the bounty for villagers' Rules, Sandbox), villagetools.ts (eat,
-                    sleep, errands), board.ts (Notice Board: spectators' Wishes, replies, done),
-                    boardtools.ts (board), worth.ts (worth, food and unlock levels read off the
-                    Catalog), time.ts (tick rate, game days),
-                    world.ts (voxels, water, slopes, floors), worldgen.ts (island, rivers),
-                    props.ts (plants as Objects of Designs: worldgen by habitat zone, growth,
-                    save diff, PlantInfo read off a Design),
-                    animals.ts (species, herds, wander/graze/sleep/shy/follow-wheat AI),
-                    fish.ts (fish species, schools, river/sea habitat),
-                    path.ts (A* over floors, wading, swimming), protocol.ts, noise.ts, rng.ts
-src/render/         renderer.ts (passes into any target, shadows, GPU timer, debug skips, readback
-                    captures), frame.ts (uniforms + common/lighting WGSL: noise, sky, clouds,
-                    shadows), terrain.ts + mesher.ts (skips buried blocks), surface.ts
-                    (per-column GPU texture), grass.ts (compute cull + indirect), water.ts (wet
-                    columns of visible chunks), crops.ts (growth on the GPU from planting ticks),
-                    meshes.ts (primitives → templates, instance batches) + models.ts (instanced
-                    draws, wind, GPU culling per view) + designs.ts (any Design → mesh: parts in their
-                    Materials' looks, role groups around joints) + body.ts (villager rigs from any
-                    body Design, the tinted "farmer" by default, tools) + flora.ts (plant templates and
-                    instances) + fauna.ts (animal rigs from their Designs; fish schools),
-                    sky.ts, post.ts (quarter-res bloom, PBR Neutral tonemap, grading, sharpening), look.ts (presets,
-                    sun/moon, weather), lighttex.ts (the light field as a 3D texture),
-                    particles.ts (flames, smoke, lamp halos, signal sparks)
-relay/              core.ts (the relay: a Room per world link pipes MCP over HTTP to the tab's
-                    socket; stateless sessions, pairing codes from secrets, framing,
-                    `originAllowed`, `ITCH_EMBED_ORIGINS`, `relayFor`), worker.ts
-                    (Cloudflare Worker + Durable Object running it; the site's assets), site.ts
-                    (the site's own address filled into the pages that need it, for `{{origin}}`)
-web/                the static site beside the bundle: index.html (meta, social card, JSON-LD, the
-                    "what this is" shown when the game can't start), llms.txt (for agents),
-                    robots.txt, sitemap.xml, _headers, icons, og.jpg (the social card)
-tools/              dev.ts, bridge.ts (the relay's rooms on Deno: /mcp, /bridge, /mcp/<code>,
-                    /tab/<code>; local origins only), build.ts, serve.ts, browser.ts (CDP driver),
-                    shot.ts, host.ts (headless host for GPU-less machines), share.ts (public
-                    gate + tunnel for cloud agents)
+src/
+  main.ts            App entry: wiring, agent tool router, render loop, __game / __perf hooks
+  config.ts          URL param & environment parsing (httpsOrigin, slot, weather, quality)
+  gpu_session.ts     WebGPU device acquisition, canvas config, error watching, device-lost recovery
+  governor.ts        Adaptive quality tier & renderScale governor, canvas sizing
+  capture.ts         Serialized offscreen capture/PNG-JPEG encoding + agent screenshot tool
+  worlds.ts          World slot UI actions (open, create, delete, export/import)
+  worker.ts          20 Hz sim Web Worker: tick loop, typed-array streaming, slot RPC
+  save_store.ts      IndexedDB world slots & gzipped .world.gz export/import
+  simclient.ts       Main-thread sim mirror (CatalogMirror, interpolation, light updates)
+  idb.ts             Pooled single-connection IndexedDB helper (saves + Chronicle)
+  agentlink.ts       Page ↔ relay WebSocket: hello/welcome, framed JSON, reconnect, renew
+  camera.ts          Damped orbit camera, follow/focus, touch gestures, compass HUD
+  overlay.ts         Villager name tags, speech bubbles, activity feed
+  devpanel.ts        Spectator panel + src/ui/ (dom.ts, dock.ts, board_section.ts, worlds_section.ts)
+  sharestudio.ts     Share Studio UI + chronicle_db.ts (IDB keyframes) + video_export.ts (MediaRecorder)
+  postcard.ts        Barrel for src/postcard/ (layout.ts, motifs.ts, portraits.ts, render.ts)
+  audio.ts           Positional WebAudio, ambient loops, midday song + audio_synth.ts + midday.ts
+  i18n.ts            Zero-dep BCP-47 localization, RTL/BiDi safety + src/locales/ (12 packs)
+  connect.ts         Landing & connect card (Claude, ChatGPT, Claude Code, other MCP clients)
+  support.ts         Top-left GitHub & Ko-fi links; captcha.ts (reverse CAPTCHA); prefs.ts; gpu.ts; math.ts; perf.ts
+
+src/sim/             Deterministic, DOM-free 20 Hz simulation (acyclic module graph)
+  sim.ts             Sim coordinator, clock, weather wiring, save/load orchestration
+  sim_types.ts       Shared core types, Anim enum, SimEvent union
+  world.ts           Voxel grid, chunks, slopes, water, heightmap; worldgen.ts (512² 5-biome island)
+  catalog_types.ts   Catalog/Entry/Material/Design/Rule/Relation interfaces
+  catalog_store.ts   CatalogMirror (read-only lookup & mirror used by page and renderer)
+  catalog_validate.ts Schema validation & caps; catalog.ts (append-only Catalog + Proposals/Votes)
+  nature.ts          Orchestrates 203 built-in entries across nature_{base,builders,flora,fauna,mechanisms,sanctuary}.ts
+  blocks.ts          BlockRegistry mapping Material entries to block ids
+  rules.ts           Rule execution engine + rule_schema.ts (validation & limits)
+  physics.ts         Orchestrator + physics_{math,shapes,broadphase,collide,solver}.ts + vehicles.ts
+  objects.ts         Placed Objects, part cost, walkable rasterization
+  props.ts           Plant Objects & growth + props_gen.ts (biome/habitat worldgen)
+  animals.ts         8 wildlife species + herd/ecosystem AI; fish.ts (schools); path.ts (A*)
+  light.ts           Chunked 3D light field; fire.ts (wild fire); signals.ts; weather.ts; waterflow.ts
+  village.ts         Village Life needs/levels/errands; worth.ts; board.ts; moments.ts; floatsee.ts
+  tooldefs.ts        Pure MCP tool schemas (42 tools, zero sim deps); tooltypes.ts; jobs.ts
+  tools.ts           Tool dispatcher + {look,session,farm,build,build_blocks,build_design,make,body,joint,vehicle,fire,village,board,catalog,floatsee}tools.ts
+  save.ts            SAVE_VERSION = 8, migrations (v2→v8), validation; protocol.ts; noise.ts; rng.ts; text.ts; time.ts
+
+src/render/          WebGPU painterly miniature renderer (CatalogLookup-only, zero sim/catalog.ts deps)
+  renderer.ts        Pass orchestration, readback captures, stats; targets.ts; shadows.ts; timer.ts; pushers.ts
+  frame.ts           Uniform buffer layout (`F`) + shared WGSL lighting/sky/cloud/shadow/lamp helpers
+  wgsl.ts            Shared fullscreen vertex shaders & noise snippets; gpu_util.ts (camera/blend/buffer helpers)
+  terrain.ts         Chunk GPU buffers + mesher.ts (greedy meshing) + terrain_shader.ts + surface.ts (rgba16uint)
+  grass.ts           Compute-culled GPU grass; water.ts; crops.ts; sky.ts; rain.ts; life.ts; particles.ts
+  meshes.ts          Barrel for mesh_builder.ts + mesh_library.ts; models.ts (instanced GPU-culled draws)
+  designs.ts         Catalog Design → mesh; flora.ts; fauna.ts; body.ts + floatsee_mesh.ts; decals.ts + floatsee_art.ts
+  fieldmap.ts        Incremental shade field; lighttex.ts (sliding 128×64×128 3D texture); depthdown.ts; ao.ts; shafts.ts; post.ts; look.ts
+
+relay/               core.ts (Room, MCP HTTP, pairing, framing, origin & route checks), worker.ts (Cloudflare Worker + DO), site.ts
+web/                 Static assets (index.html, llms.txt, robots.txt, sitemap.xml, _headers, icons, og.jpg, audio/)
+tools/               dev.ts, build.ts, serve.ts, bridge.ts, browser.ts, harness.ts, shot.ts, camshot.ts, shotset.ts, host.ts, share.ts, bench.ts
 ```
 
-Saves: `Sim.save` writes `SAVE_VERSION` (`sim/save.ts`). Changing `SaveData` means bumping it and
-adding a migration from the old version, with a test; a save newer than the code is never
-overwritten.
+## Current state & invariants
 
-Uniform layout lives in `render/frame.ts`: the `F` offsets and the WGSL `Frame` struct must change
-together. Lit passes bind group 0: frame uniforms, shadow map and sampler, and the light field (3D
-texture and sampler); `frame.extra.w` is 1 when anything casts lamplight. The surface texture
-(`render/surface.ts`, rgba16uint per column) is read by grass, water and terrain: r height, g block,
-b slope mask | grass-neighbour bits << 4 (grassy neighbours within a block of height), a water
-level + 1. Slope rules live in `World.slopeMask`/`slopeDrop`; the grass shader has a WGSL mirror of
-`slopeDrop` that must stay identical.
+- **Saves (`src/sim/save.ts`):** `SAVE_VERSION = 8`, `OLDEST_SAVE = 2`. Changing `SaveData` requires
+  bumping `SAVE_VERSION`, adding a step migration, and testing it. Saves newer than the running code
+  open read-only and are never overwritten.
+- **Shaders & buffers (`src/render/frame.ts`):** `F` offsets and the WGSL `Frame` struct must match
+  exactly. Lit passes share bind group 0 (frame uniforms, shadow cascades + comparison sampler,
+  windowed 3D light texture + sampler; `frame.extra.w` flags active lamplight). `surface.ts`
+  (`rgba16uint` per column) stores height, block id, `slopeMask | (grassNeighbors << 4)`, and
+  `waterLevel + 1`. The grass shader mirrors `World.slopeDrop` identically.
+- **Shipped work:** V1 (M0–M14) and V1.1 (all 8 features: perf scaling, 512² 5-biome world, living
+  weather, 8 wildlife species, buoyant physics & swimming, boats/carts/riding, expressive Floatsees
+  & Moments, World Chronicle & Postcard Share Studio) are complete (`docs/playtests/0001`–`0022`).
+  See `docs/ROADMAP.md` for V2 ideas and open polish items.
 
-## Current work
+## Testing, hooks & gotchas
 
-**Branch `v1.1` active roadmap:** Start with [`docs/v1.1/README.md`](docs/v1.1/README.md). It holds
-the dependency-ordered 8-feature v1.1 slate (~100 hours: performance & scaling, 512×512×64 world &
-biomes, living weather & wind, wildlife detail & ecosystems, tactile physics & swimming, boats &
-riding, living villagers & moments, and the background World Chronicle & social Postcard/Timelapse
-Studio), along with the per-feature specs (`docs/v1.1/01-*.md` through `08-*.md`), status checklist,
-and verification gates.
-
-`docs/ROADMAP.md` records the completed V1 milestones (M5-M14) and V2 ideas. Each milestone closes
-with the verification & playtest gate (tests, benchmarks, headless `shotset` with `gpuErrors: []`,
-playtest notes in `docs/playtests/`, and fixes).
-
-## Testing and debugging
-
-- The T3 preview pane gets the real GPU: open http://localhost:5173 there to watch. The page exposes
-  `__game` (`client`, `call(session, tool, args)`, `camera()`, `setLook(id)`,
-  `capture(width, height, pose?, atMs?)` → PNG data URL rendered offscreen; fix `atMs` to compare
-  shots without drifting clouds) and `__perf` (`summary()` with `gpuMs` and `readyMs`, the
-  first-frame budget; `gpuErrors`) for `preview_evaluate`.
-- `deno task shot` uses a fresh Chromium profile, so its world is empty (no saved agents). Use it
-  for looks and perf; use the preview tab or the MCP `screenshot` tool to see agents.
-- Hidden tabs pause `requestAnimationFrame`; the sim worker keeps running and `screenshot` renders
-  offscreen (1024×640, name tags burnt in), so agents work while nobody watches.
-- Without a display, drive a headless tab yourself: `launch()` from `tools/browser.ts` adds
-  `headless` and SwiftShader flags; then `__game.capture()` for pictures. A software frame takes
-  seconds.
-- Drive the bridge without an agent:
+- **Page hooks:** `globalThis.__game` exposes `client`, `sound`, `call(session, tool, args)`,
+  `camera()`, `agentUrl()`, `setQuality(id)`, `i18n`, `capture(w, h, pose?, atMs?)`, and
+  `postcard(opts?)`. `globalThis.__perf` exposes `summary()` (`meanMs`, `gpuMs`, `readyMs`,
+  `terrainQuads`, `estVramMB`, …) and `gpuErrors`.
+- **Drive the bridge via curl:**
 
   ```sh
   M=http://localhost:5173/mcp; H='-H content-type:application/json'
@@ -194,31 +142,14 @@ playtest notes in `docs/playtests/`, and fixes).
   curl -s $M $H -H "mcp-session-id: $SID" -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"join","arguments":{"name":"Fern"}}}'
   ```
 
-## Gotchas
-
-- Chromium on Linux needs `--enable-unsafe-webgpu --enable-features=Vulkan` and a real window;
-  headless only gets SwiftShader. `tools/browser.ts` handles it (a window briefly appears).
-  SwiftShader can't back a WebGPU canvas (the device is lost on the first frame), which is why
-  headless runs use `?headless` and offscreen captures.
-- Instant tools (look, say, Catalog reads) answer before the next tick message, so the page's mirror
-  (agents, profiles) can lag a result by up to 50 ms.
-- Killing a harness `deno` process can orphan its Chromium; the bridge then has two tabs. A tab the
-  bridge replaced stays off until focused, but stray tabs still hold memory: kill them by PID.
-- Run the dev server in the background with the maximum timeout; a Claude Code restart kills it.
-  `.mcp.json` is read at session start; if the server was down then, use `/mcp` to reconnect.
-- WGSL: one declaration per `let`; mixing `*` and `^` needs parentheses. Shader errors surface in
-  `__perf.gpuErrors`, not as exceptions.
-- Typed arrays crossing `postMessage` are typed `Float32Array<ArrayBuffer>` in `protocol.ts`.
-- `deno fmt` reflows code and markdown; match formatted text when editing by exact string.
-- Don't `pkill -f` with a pattern that also matches your own shell command.
-- The tab sends its tool list to the bridge or relay when it connects, so a changed tool schema
-  reaches agents after a page reload (MCP clients list tools when they connect, so reconnect them
-  too). Changes to `relay/` or `tools/` need a restart of `deno task dev`.
-
-## Playing
-
-Agents play through MCP (`.mcp.json` registers `agent-inception`). With `deno task dev` running and
-the game open in a browser, spawn the `farmer` subagent (a cost-effective agent;
-`.claude/agents/farmer.md`), or delegate a task to a cost-effective agent with a name and a play
-brief. Agents `join` by name (rejoining reattaches the body once no other session holds it), and the
-world persists in the browser's IndexedDB (world slots).
+- **Linux WebGPU:** Chromium needs `--enable-unsafe-webgpu --enable-features=Vulkan` with a real
+  window; headless SwiftShader uses `?headless` and offscreen captures (handled by
+  `tools/browser.ts`).
+- **Hidden tabs:** `requestAnimationFrame` pauses, while the sim worker keeps ticking and agent
+  `screenshot` renders offscreen (1024×640 with name tags).
+- **WGSL:** one declaration per `let`; parenthesize mixed `*` and `^`. Shader errors surface in
+  `__perf.gpuErrors`, not JS exceptions.
+- **Tool schema reloads:** the tab advertises its tools on connect, so schema changes require a page
+  reload (and reconnecting MCP clients); changes in `relay/` or `tools/` require restarting
+  `deno task dev`.
+- **Typed arrays over `postMessage`:** type as `Float32Array<ArrayBuffer>` in `protocol.ts`.

@@ -7,7 +7,7 @@ import { callTool, MAX_VILLAGERS } from "./tools.ts";
 import { Block } from "./world.ts";
 
 let nextCall = 1;
-/** Issue a call and step until it resolves. */
+
 function run(
   sim: Sim,
   session: string,
@@ -39,12 +39,12 @@ function farmDay(seed: number) {
 Deno.test("an agent can till, plant and harvest a plot", () => {
   const { sim, fern, till, plant, harvest, x, z } = farmDay(1337);
   assert(!till.isError && !plant.isError && !harvest.isError);
-  // Generated terrain may skip a tile or two (cliffs), but most of the plot should work.
+
   const tilled = Number(/Tilled (\d+)/.exec(till.text)![1]);
   assert(tilled >= 4, till.text);
   assert(harvest.text.startsWith(`Harvested ${tilled} `), harvest.text);
   assertEquals(fern.inventory.wheat, tilled);
-  // The built-in lucky-harvest Rule may add one seed per harvested plant.
+
   assert(
     fern.inventory["wheat seeds"] >= 16 + tilled &&
       fern.inventory["wheat seeds"] <= 16 + tilled * 2,
@@ -79,7 +79,7 @@ Deno.test("rejoining by name reattaches the same body", () => {
   const sim = new Sim(1, { sizeX: 256, sizeZ: 256, genVersion: 1 });
   run(sim, "s1", "join", { name: "Moss" });
   run(sim, "s1", "journal_write", { text: "plant by the cliff" });
-  // A new session (a restarted agent) gets the body once the old one has been away a game day.
+
   assert(run(sim, "s2", "join", { name: "moss" }).isError);
   sim.tick += TICKS_PER_DAY;
   assert(!run(sim, "s2", "join", { name: "moss" }).isError);
@@ -96,7 +96,7 @@ Deno.test("a lookalike name can't join as a new villager", () => {
   }
   assertEquals(sim.agents.length, 1);
   assert(!run(sim, "s2", "join", { name: "Nettle Reed" }).isError);
-  // Same name, other case, still rejoins the body.
+
   assert(!run(sim, "s1", "join", { name: "NETTLE" }).isError);
 });
 
@@ -175,7 +175,6 @@ Deno.test("trees block walking and building; saplings grow and survive a save", 
   assertEquals(loaded.props.at(x, z), prop);
   assertEquals(loaded.world.propSolid, sim.world.propSolid);
 
-  // Clearing a generated prop is remembered too.
   const [key, flower] = [...sim.props.map].find(([, p]) =>
     p.planted === GROWN && !sim.props.info(p)!.solid
   )!;
@@ -211,7 +210,6 @@ Deno.test("herds spawn per seed, wander, sleep at night and follow wheat", () =>
   for (let i = 0; i < 400; i++) sim.step();
   assert(sim.animals.filter((a) => a.anim === AnimalAnim.Sleep).length > sim.animals.length / 2);
 
-  // A farmer with wheat standing near a sheep draws it in.
   sim.setTimeOfDay(0.4);
   run(sim, "s", "join", { name: "Hazel" });
   const hazel = sim.agents[0];
@@ -238,7 +236,6 @@ Deno.test("fish schools keep to their water, and casting near one catches fish",
     );
   }
 
-  // Stand on the bank next to a river school at dawn and cast a few times.
   run(sim, "s", "join", { name: "Wren" });
   const wren = sim.agents[0];
   const w = sim.world;

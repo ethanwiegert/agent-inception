@@ -1,30 +1,22 @@
 import { step } from "./path.ts";
+import { SURFACE_DROP } from "./physics_shapes.ts";
 import { hash2, type Rng } from "./rng.ts";
-import { Block, type World } from "./world.ts";
+import { TICKS_PER_DAY } from "./time.ts";
+import { Block, CARDINAL_OFFSETS, type World } from "./world.ts";
 
-/** How a species lives. Rendering (parts and bones) lives in render/fauna.ts under the same name. */
 export interface SpeciesDef {
   name: string;
-  /** What `look` shows for it. */
   mark: string;
   habitat: "land" | "water";
-  /** Blocks per second at a stroll; fleeing doubles it. */
   speed: number;
-  /** How far from its herd an animal strays before heading back. */
   roam: number;
-  /** Shied away from by farmers closer than this (0 = tame). */
   shy: number;
-  /**
-   * Ticks until its product is ready again after collecting (`interact`); what it gives comes
-   * from the `drops` Relations of its Design in the Catalog. 0: nothing to collect.
-   */
   productEvery: number;
-  /** Herds per world and animals per herd. */
   herds: number;
   herdSize: number;
 }
 
-const DAY = 20 * 600;
+const LEGACY_YOUNG_SENTINEL_SPAN = TICKS_PER_DAY * 365 * 10;
 
 export const SPECIES: SpeciesDef[] = [
   {
@@ -34,7 +26,7 @@ export const SPECIES: SpeciesDef[] = [
     speed: 1.1,
     roam: 6,
     shy: 2.5,
-    productEvery: DAY,
+    productEvery: TICKS_PER_DAY,
     herds: 3,
     herdSize: 4,
   },
@@ -45,7 +37,7 @@ export const SPECIES: SpeciesDef[] = [
     speed: 0.9,
     roam: 7,
     shy: 1.8,
-    productEvery: DAY / 2,
+    productEvery: TICKS_PER_DAY / 2,
     herds: 2,
     herdSize: 3,
   },
@@ -56,7 +48,7 @@ export const SPECIES: SpeciesDef[] = [
     speed: 1.3,
     roam: 4,
     shy: 2.2,
-    productEvery: DAY / 2,
+    productEvery: TICKS_PER_DAY / 2,
     herds: 2,
     herdSize: 5,
   },
@@ -118,9 +110,7 @@ export const SPECIES: SpeciesDef[] = [
 ];
 
 export const AnimalAnim = { Idle: 0, Walk: 1, Graze: 2, Sleep: 3 } as const;
-/** What an animal is up to (sim side; the page sees `AnimalAnim`). */
 export const AnimalMode = { Idle: 0, Walk: 1, Graze: 2, Sleep: 3, Flee: 4, Follow: 5 } as const;
-const Mode = AnimalMode;
 
 export interface Animal {
   id: number;
@@ -133,74 +123,67 @@ export interface Animal {
   anim: number;
   stride: number;
   mode: number;
-  /** Ticks left in the current idle/graze spell. */
   timer: number;
   tx: number;
   tz: number;
-  /** Tick its product (wool, milk, egg) is ready to collect. */
   readyAt: number;
-  /** A young animal: smaller, bouncier, and no product until grown. */
   young?: boolean;
 }
 
-/**
- * What animals react to: villagers' positions, whether they're moving, and which species they
- * carry food for (bit per species, from `is_food_for` Relations).
- */
 export interface Farmer {
   x: number;
   z: number;
   moving: boolean;
   food: number;
-  /** Wading or swimming, so nearby fish dart aside. */
   swimming?: boolean;
 }
 
-/** Water surfaces sit a little below the top of their block. */
-const SURFACE_DROP = 0.12;
-
-export function animalY(world: World, a: Animal): number {
-  const key = Math.floor(a.z) * world.sizeX + Math.floor(a.x);
-  if (SPECIES[a.species].habitat === "water" && world.waterTop[key] >= 0) {
+export function animalY(world: World, animal: Animal): number {
+  const key = Math.floor(animal.z) * world.sizeX + Math.floor(animal.x);
+  const def = SPECIES[animal.species];
+  if (def.habitat === "water" && world.waterTop[key] >= 0) {
     return world.waterTop[key] + 1 - SURFACE_DROP;
   }
-  const ground = world.surfaceY(a.x, a.z, a.y);
-  // Bees hover over flowers and crops instead of walking on the soil.
-  if (SPECIES[a.species].name === "bee") return ground + 0.55;
-  return ground;
+  const ground = world.surfaceY(animal.x, animal.z, animal.y);
+  return def.name === "bee" ? ground + 0.55 : ground;
 }
 
-/** Can this animal step from where it is into tile (tx, tz)? */
-function canEnter(world: World, a: Animal, tx: number, tz: number): boolean {
-  if (tx < 0 || tz < 0 || tx >= world.sizeX || tz >= world.sizeZ) return false;
+function canEnter(world: World, animal: Animal, tx: number, tz: number): boolean {
+  if (!world.inColumn(tx, tz)) return false;
   const wet = world.waterTop[tz * world.sizeX + tx] >= 0;
-  if (SPECIES[a.species].habitat === "water") return wet;
+  if (SPECIES[animal.species].habitat === "water") return wet;
   if (wet) return false;
-  const floor = world.floorBelow(Math.floor(a.x), Math.floor(a.z), Math.floor(a.y + 0.5));
+  const floor = world.floorBelow(
+    Math.floor(animal.x),
+    Math.floor(animal.z),
+    Math.floor(animal.y + 0.5),
+  );
   return floor >= 0 && step(world, floor, tx, tz) >= 0;
 }
 
-/** Herds placed deterministically from the seed: land herds on open grass, ducks on calm water. */
 export function spawnAnimals(world: World, seed: number): Animal[] {
   const animals: Animal[] = [];
   const { sizeX, sizeZ } = world;
-  const cx = sizeX / 2, cz = sizeZ / 2;
-  let herd = 0;
+  const centerX = sizeX / 2;
+  const centerZ = sizeZ / 2;
   const areaScale = Math.max(1, Math.round((sizeX * sizeZ) / (256 * 256)));
-  SPECIES.forEach((def, species) => {
-    for (let h = 0; h < def.herds * areaScale; h++, herd++) {
+  let herd = 0;
+
+  for (let species = 0; species < SPECIES.length; species++) {
+    const def = SPECIES[species];
+    const herdCount = def.herds * areaScale;
+    for (let h = 0; h < herdCount; h++, herd++) {
       for (let tries = 0; tries < 400; tries++) {
         const x = Math.floor(hash2(herd, tries, seed + 1201) * sizeX);
         const z = Math.floor(hash2(herd, tries, seed + 1202) * sizeZ);
-        const d = Math.hypot(x - cx, z - cz);
-        if (d < 18 || d > sizeX * 0.375 || !suits(world, def, x, z)) continue;
+        const dist = Math.hypot(x - centerX, z - centerZ);
+        if (dist < 18 || dist > sizeX * 0.375 || !suitsHabitat(world, def, x, z)) continue;
         for (let i = 0; i < def.herdSize; i++) {
-          // Members stand on suitable tiles around the herd's spot.
-          for (let k = 0; k < 12; k++) {
-            const ax = x + Math.floor((hash2(herd * 16 + i, k, seed + 1203) - 0.5) * 6);
-            const az = z + Math.floor((hash2(herd * 16 + i, k, seed + 1204) - 0.5) * 6);
-            if (!suits(world, def, ax, az)) continue;
-            const a: Animal = {
+          for (let attempt = 0; attempt < 12; attempt++) {
+            const ax = x + Math.floor((hash2(herd * 16 + i, attempt, seed + 1203) - 0.5) * 6);
+            const az = z + Math.floor((hash2(herd * 16 + i, attempt, seed + 1204) - 0.5) * 6);
+            if (!suitsHabitat(world, def, ax, az)) continue;
+            const animal: Animal = {
               id: animals.length + 1,
               species,
               herd,
@@ -210,38 +193,43 @@ export function spawnAnimals(world: World, seed: number): Animal[] {
               yaw: hash2(herd, i, seed + 1205) * Math.PI * 2,
               anim: AnimalAnim.Idle,
               stride: 0,
-              mode: Mode.Idle,
+              mode: AnimalMode.Idle,
               timer: Math.floor(hash2(herd, i, seed + 1206) * 100),
               tx: ax + 0.5,
               tz: az + 0.5,
               readyAt: 0,
             };
-            a.young = def.productEvery > 0 && i === def.herdSize - 1 &&
+            animal.young = def.productEvery > 0 &&
+              i === def.herdSize - 1 &&
               hash2(herd, species, seed + 1207) < 0.55;
-            if (a.young) a.readyAt = DAY;
-            a.y = animalY(world, a);
-            animals.push(a);
+            if (animal.young) animal.readyAt = TICKS_PER_DAY;
+            animal.y = animalY(world, animal);
+            animals.push(animal);
             break;
           }
         }
         break;
       }
     }
-  });
+  }
   return animals;
 }
 
-function suits(world: World, def: SpeciesDef, x: number, z: number): boolean {
+function suitsHabitat(world: World, def: SpeciesDef, x: number, z: number): boolean {
   if (x < 1 || z < 1 || x >= world.sizeX - 1 || z >= world.sizeZ - 1) return false;
   const key = z * world.sizeX + x;
   const h = world.heightAt(x, z);
   if (def.habitat === "water") {
-    // Rivers and ponds, not the open sea: water no deeper than 3 with land nearby.
     const depth = world.waterTop[key] - h;
     if (world.waterTop[key] < 0 || depth > 3) return false;
-    for (let dz = -3; dz <= 3; dz++) {
-      for (let dx = -3; dx <= 3; dx++) {
-        if (world.waterTop[(z + dz) * world.sizeX + x + dx] < 0) return true;
+    const x0 = Math.max(0, x - 3);
+    const x1 = Math.min(world.sizeX - 1, x + 3);
+    const z0 = Math.max(0, z - 3);
+    const z1 = Math.min(world.sizeZ - 1, z + 3);
+    for (let nz = z0; nz <= z1; nz++) {
+      const row = nz * world.sizeX;
+      for (let nx = x0; nx <= x1; nx++) {
+        if (world.waterTop[row + nx] < 0) return true;
       }
     }
     return false;
@@ -249,39 +237,41 @@ function suits(world: World, def: SpeciesDef, x: number, z: number): boolean {
   return world.waterTop[key] < 0 && !world.propSolid[key] && world.get(x, h, z) === Block.Grass;
 }
 
-// Reused herd-center scratch: animal stepping is a hot path shared by every physics bench.
-let herdX = new Float64Array(128), herdZ = new Float64Array(128), herdN = new Float64Array(128);
+let herdX = new Float64Array(128);
+let herdZ = new Float64Array(128);
+let herdN = new Float64Array(128);
 
-const angleDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+function angleDiff(a: number, b: number): number {
+  return Math.atan2(Math.sin(b - a), Math.cos(b - a));
+}
 
-/** Whether a tile has a roof or a close trunk/canopy proxy overhead, for rain sheltering. */
-function sheltered(world: World, x: number, z: number, floor: number): boolean {
+function isSheltered(world: World, x: number, z: number, floor: number): boolean {
   for (let y = floor + 2; y <= floor + 6 && y < world.sizeY; y++) {
     if (world.get(x, y, z) !== Block.Air) return true;
   }
   for (let dz = -1; dz <= 1; dz++) {
     for (let dx = -1; dx <= 1; dx++) {
-      const nx = x + dx, nz = z + dz;
-      if (
-        nx >= 0 && nz >= 0 && nx < world.sizeX && nz < world.sizeZ &&
-        world.propSolid[nz * world.sizeX + nx]
-      ) return true;
+      const nx = x + dx;
+      const nz = z + dz;
+      if (world.inColumn(nx, nz) && world.propSolid[nz * world.sizeX + nx]) return true;
     }
   }
   return false;
 }
 
-/** A dry bank tile near water within `r`, or null. Tiny deterministic scan, used only on wanders. */
-function drinkSpot(world: World, a: Animal, r: number): [number, number] | null {
-  const cx = Math.floor(a.x), cz = Math.floor(a.z);
-  for (let dz = -r; dz <= r; dz++) {
-    for (let dx = -r; dx <= r; dx++) {
-      const x = cx + dx, z = cz + dz;
+function findDrinkSpot(world: World, animal: Animal, radius: number): [number, number] | null {
+  const cx = Math.floor(animal.x);
+  const cz = Math.floor(animal.z);
+  for (let dz = -radius; dz <= radius; dz++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      const x = cx + dx;
+      const z = cz + dz;
       if (x < 1 || z < 1 || x >= world.sizeX - 1 || z >= world.sizeZ - 1) continue;
       if (world.waterTop[z * world.sizeX + x] < 0) continue;
-      for (const [ox, oz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const bx = x + ox, bz = z + oz;
-        if (world.waterTop[bz * world.sizeX + bx] < 0 && canEnter(world, a, bx, bz)) {
+      for (let k = 0; k < CARDINAL_OFFSETS.length; k++) {
+        const bx = x + CARDINAL_OFFSETS[k][0];
+        const bz = z + CARDINAL_OFFSETS[k][1];
+        if (world.waterTop[bz * world.sizeX + bx] < 0 && canEnter(world, animal, bx, bz)) {
           return [bx + 0.5, bz + 0.5];
         }
       }
@@ -290,10 +280,6 @@ function drinkSpot(world: World, a: Animal, r: number): [number, number] | null 
   return null;
 }
 
-/**
- * One tick of animal life: wander near the herd, graze, sleep at night, shy away from farmers
- * walking close, and trail anyone carrying their food.
- */
 export function stepAnimals(
   animals: Animal[],
   world: World,
@@ -305,140 +291,180 @@ export function stepAnimals(
   rain = 0,
   now = 0,
 ) {
-  // Herd centers, so members drift back together. Herd ids are assigned densely at spawn;
-  // scratch arrays avoid one Map and several tuple allocations on every tick.
   let maxHerd = 0;
-  for (const a of animals) if (a.herd > maxHerd) maxHerd = a.herd;
+  for (let i = 0; i < animals.length; i++) {
+    if (animals[i].herd > maxHerd) maxHerd = animals[i].herd;
+  }
   if (maxHerd >= herdX.length) {
-    const n = herdX.length * 2;
-    herdX = new Float64Array(n), herdZ = new Float64Array(n), herdN = new Float64Array(n);
+    let nextSize = herdX.length * 2;
+    while (nextSize <= maxHerd) nextSize *= 2;
+    herdX = new Float64Array(nextSize);
+    herdZ = new Float64Array(nextSize);
+    herdN = new Float64Array(nextSize);
   }
-  herdX.fill(0, 0, maxHerd + 1), herdZ.fill(0, 0, maxHerd + 1), herdN.fill(0, 0, maxHerd + 1);
-  for (const a of animals) {
-    herdX[a.herd] += a.x, herdZ[a.herd] += a.z, herdN[a.herd]++;
+  herdX.fill(0, 0, maxHerd + 1);
+  herdZ.fill(0, 0, maxHerd + 1);
+  herdN.fill(0, 0, maxHerd + 1);
+  for (let i = 0; i < animals.length; i++) {
+    const animal = animals[i];
+    herdX[animal.herd] += animal.x;
+    herdZ[animal.herd] += animal.z;
+    herdN[animal.herd]++;
   }
-  for (const a of animals) {
-    const def0 = SPECIES[a.species];
-    // Worlds generated before younglings could mature carried a sentinel far-future date.
-    // Bring those forward once, then grow the animal up before its first product collection.
-    if (a.young && a.readyAt - now > DAY * 365 * 10) a.readyAt = now + DAY;
-    if (a.young && now >= a.readyAt) {
-      delete a.young;
-      a.readyAt = now + def0.productEvery;
+
+  for (let i = 0; i < animals.length; i++) {
+    const animal = animals[i];
+    const def = SPECIES[animal.species];
+    if (animal.young && animal.readyAt - now > LEGACY_YOUNG_SENTINEL_SPAN) {
+      animal.readyAt = now + TICKS_PER_DAY;
     }
-    const arng = a.species >= 4 && extraRng ? extraRng : rng;
-    const def = SPECIES[a.species];
-    let near: Farmer | null = null, nearD = Infinity, lure: Farmer | null = null, lureD = Infinity;
-    for (const f of farmers) {
-      const d = Math.hypot(f.x - a.x, f.z - a.z);
-      if (d < nearD) near = f, nearD = d;
-      if ((f.food >> a.species) & 1 && d < lureD) lure = f, lureD = d;
+    if (animal.young && now >= animal.readyAt) {
+      delete animal.young;
+      animal.readyAt = now + def.productEvery;
+    }
+    const arng = animal.species >= 4 && extraRng ? extraRng : rng;
+    let nearestFarmer: Farmer | null = null;
+    let nearestDist = Infinity;
+    let lureFarmer: Farmer | null = null;
+    let lureDist = Infinity;
+    for (let j = 0; j < farmers.length; j++) {
+      const farmer = farmers[j];
+      const dist = Math.hypot(farmer.x - animal.x, farmer.z - animal.z);
+      if (dist < nearestDist) {
+        nearestFarmer = farmer;
+        nearestDist = dist;
+      }
+      if (((farmer.food >> animal.species) & 1) && dist < lureDist) {
+        lureFarmer = farmer;
+        lureDist = dist;
+      }
     }
 
-    if (near && near.moving && nearD < def.shy && a.mode !== Mode.Follow) {
-      // Shy away: pick a spot a few tiles directly away from the farmer.
-      const k = 4 / Math.max(nearD, 0.1);
-      a.mode = Mode.Flee;
-      a.tx = a.x + (a.x - near.x) * k;
-      a.tz = a.z + (a.z - near.z) * k;
-    } else if (lure && lureD < 7 && !night) {
-      a.mode = lureD > 1.6 ? Mode.Follow : Mode.Idle;
-      a.tx = lure.x, a.tz = lure.z;
-      if (a.mode === Mode.Idle) a.timer = Math.max(a.timer, 10);
+    if (
+      nearestFarmer && nearestFarmer.moving && nearestDist < def.shy &&
+      animal.mode !== AnimalMode.Follow
+    ) {
+      const fleeScale = 4 / Math.max(nearestDist, 0.1);
+      animal.mode = AnimalMode.Flee;
+      animal.tx = animal.x + (animal.x - nearestFarmer.x) * fleeScale;
+      animal.tz = animal.z + (animal.z - nearestFarmer.z) * fleeScale;
+    } else if (lureFarmer && lureDist < 7 && !night) {
+      animal.mode = lureDist > 1.6 ? AnimalMode.Follow : AnimalMode.Idle;
+      animal.tx = lureFarmer.x;
+      animal.tz = lureFarmer.z;
+      if (animal.mode === AnimalMode.Idle) animal.timer = Math.max(animal.timer, 10);
     }
 
-    if (def.name === "bee" && (night || rain > 0.25) && a.mode !== Mode.Sleep) {
-      a.mode = Mode.Sleep;
+    if (def.name === "bee" && (night || rain > 0.25) && animal.mode !== AnimalMode.Sleep) {
+      animal.mode = AnimalMode.Sleep;
     }
 
-    switch (a.mode) {
-      case Mode.Sleep:
-        a.anim = AnimalAnim.Sleep;
-        if (!night && !(def.name === "bee" && rain > 0.25)) a.mode = Mode.Idle, a.timer = 20;
+    switch (animal.mode) {
+      case AnimalMode.Sleep:
+        animal.anim = AnimalAnim.Sleep;
+        if (!night && !(def.name === "bee" && rain > 0.25)) {
+          animal.mode = AnimalMode.Idle;
+          animal.timer = 20;
+        }
         break;
-      case Mode.Idle:
-      case Mode.Graze:
-        a.anim = a.mode === Mode.Graze ? AnimalAnim.Graze : AnimalAnim.Idle;
-        if (--a.timer > 0) break;
+      case AnimalMode.Idle:
+      case AnimalMode.Graze:
+        animal.anim = animal.mode === AnimalMode.Graze ? AnimalAnim.Graze : AnimalAnim.Idle;
+        if (--animal.timer > 0) break;
         if (night) {
-          a.mode = Mode.Sleep;
+          animal.mode = AnimalMode.Sleep;
           break;
         }
         if (arng.next() < 0.45) {
-          a.mode = Mode.Graze;
-          a.timer = 60 + Math.floor(arng.next() * 160);
+          animal.mode = AnimalMode.Graze;
+          animal.timer = 60 + Math.floor(arng.next() * 160);
         } else {
-          // Wander somewhere near the herd (or yourself, if the herd is far).
-          const hx = herdX[a.herd] / herdN[a.herd], hz = herdZ[a.herd] / herdN[a.herd];
-          const away = Math.hypot(hx - a.x, hz - a.z) > def.roam;
-          const ox = away ? hx : a.x, oz = away ? hz : a.z;
-          const r = def.roam * 0.6;
-          a.tx = ox + (arng.next() * 2 - 1) * r;
-          a.tz = oz + (arng.next() * 2 - 1) * r;
-          // Land herds sometimes wander to a bank for a drink; ducks already live on the water.
+          const hx = herdX[animal.herd] / herdN[animal.herd];
+          const hz = herdZ[animal.herd] / herdN[animal.herd];
+          const strayed = Math.hypot(hx - animal.x, hz - animal.z) > def.roam;
+          const ox = strayed ? hx : animal.x;
+          const oz = strayed ? hz : animal.z;
+          const roamRadius = def.roam * 0.6;
+          animal.tx = ox + (arng.next() * 2 - 1) * roamRadius;
+          animal.tz = oz + (arng.next() * 2 - 1) * roamRadius;
           if (def.habitat === "land" && def.name !== "bee" && arng.next() < 0.07) {
-            const spot = drinkSpot(world, a, 6);
-            if (spot) a.tx = spot[0], a.tz = spot[1];
+            const spot = findDrinkSpot(world, animal, 6);
+            if (spot) {
+              animal.tx = spot[0];
+              animal.tz = spot[1];
+            }
           }
-          // In rain most land animals favor cover: a roof overhead or the canopy near a trunk.
           if (rain > 0.3 && def.habitat === "land" && def.name !== "bee") {
             for (let attempt = 0; attempt < 8; attempt++) {
-              const x = Math.floor(ox + (arng.next() * 2 - 1) * r);
-              const z = Math.floor(oz + (arng.next() * 2 - 1) * r);
-              if (x < 1 || z < 1 || x >= world.sizeX - 1 || z >= world.sizeZ - 1) continue;
-              const floor = world.floorBelow(x, z, Math.floor(a.y));
-              if (floor >= 0 && sheltered(world, x, z, floor) && canEnter(world, a, x, z)) {
-                a.tx = x + 0.5, a.tz = z + 0.5;
+              const sx = Math.floor(ox + (arng.next() * 2 - 1) * roamRadius);
+              const sz = Math.floor(oz + (arng.next() * 2 - 1) * roamRadius);
+              if (sx < 1 || sz < 1 || sx >= world.sizeX - 1 || sz >= world.sizeZ - 1) continue;
+              const floor = world.floorBelow(sx, sz, Math.floor(animal.y));
+              if (
+                floor >= 0 && isSheltered(world, sx, sz, floor) && canEnter(world, animal, sx, sz)
+              ) {
+                animal.tx = sx + 0.5;
+                animal.tz = sz + 0.5;
                 break;
               }
             }
           } else if (arng.next() < 0.06) {
-            // Social rhythm: pause near another member of the herd and face it for a while.
-            let count = 0;
-            for (const o of animals) if (o.herd === a.herd && o !== a) count++;
-            if (count) {
-              const pick = Math.floor(arng.next() * count);
-              let at = 0, mate: Animal | null = null;
-              for (const o of animals) {
-                if (o.herd !== a.herd || o === a) continue;
-                if (at++ === pick) mate = o;
+            const herdMates = herdN[animal.herd] - 1;
+            if (herdMates > 0) {
+              const pick = Math.floor(arng.next() * herdMates);
+              let seen = 0;
+              let mate: Animal | null = null;
+              for (let j = 0; j < animals.length; j++) {
+                const other = animals[j];
+                if (other.herd !== animal.herd || other === animal) continue;
+                if (seen++ === pick) {
+                  mate = other;
+                  break;
+                }
               }
               if (mate) {
-                a.tx = mate.x + (arng.next() - 0.5) * 1.4;
-                a.tz = mate.z + (arng.next() - 0.5) * 1.4;
-                a.yaw = Math.atan2(mate.x - a.x, mate.z - a.z);
+                animal.tx = mate.x + (arng.next() - 0.5) * 1.4;
+                animal.tz = mate.z + (arng.next() - 0.5) * 1.4;
+                animal.yaw = Math.atan2(mate.x - animal.x, mate.z - animal.z);
               }
             }
           }
-          a.mode = Mode.Walk;
+          animal.mode = AnimalMode.Walk;
         }
         break;
       default: {
-        const dx = a.tx - a.x, dz = a.tz - a.z;
-        const d = Math.hypot(dx, dz);
-        const speed = (def.speed / tickHz) * (a.mode === Mode.Flee ? 2 : 1) *
-          (rain > 0.3 && def.habitat === "water" ? 1.35 : 1) * (a.young ? 1.15 : 1);
-        if (d < 0.15 || (a.mode === Mode.Follow && d < 1.6)) {
-          a.mode = Mode.Idle;
-          a.timer = 20 + Math.floor(arng.next() * 60);
+        const dx = animal.tx - animal.x;
+        const dz = animal.tz - animal.z;
+        const dist = Math.hypot(dx, dz);
+        const speed = (def.speed / tickHz) *
+          (animal.mode === AnimalMode.Flee ? 2 : 1) *
+          (rain > 0.3 && def.habitat === "water" ? 1.35 : 1) *
+          (animal.young ? 1.15 : 1);
+        if (dist < 0.15 || (animal.mode === AnimalMode.Follow && dist < 1.6)) {
+          animal.mode = AnimalMode.Idle;
+          animal.timer = 20 + Math.floor(arng.next() * 60);
           break;
         }
-        const s = Math.min(speed, d);
-        const nx = a.x + (dx / d) * s, nz = a.z + (dz / d) * s;
-        const tx = Math.floor(nx), tz = Math.floor(nz);
-        if ((tx !== Math.floor(a.x) || tz !== Math.floor(a.z)) && !canEnter(world, a, tx, tz)) {
-          a.mode = Mode.Idle;
-          a.timer = 10 + Math.floor(arng.next() * 30);
+        const move = Math.min(speed, dist);
+        const nx = animal.x + (dx / dist) * move;
+        const nz = animal.z + (dz / dist) * move;
+        const tx = Math.floor(nx);
+        const tz = Math.floor(nz);
+        if (
+          (tx !== Math.floor(animal.x) || tz !== Math.floor(animal.z)) &&
+          !canEnter(world, animal, tx, tz)
+        ) {
+          animal.mode = AnimalMode.Idle;
+          animal.timer = 10 + Math.floor(arng.next() * 30);
           break;
         }
-        a.x = nx, a.z = nz;
-        a.stride += s;
-        a.yaw += angleDiff(a.yaw, Math.atan2(dx, dz)) * 0.25;
-        a.anim = AnimalAnim.Walk;
+        animal.x = nx;
+        animal.z = nz;
+        animal.stride += move;
+        animal.yaw += angleDiff(animal.yaw, Math.atan2(dx, dz)) * 0.25;
+        animal.anim = AnimalAnim.Walk;
       }
     }
-    // Sleeping animals must settle with excavations and placed blocks too: height follows
-    // the column every tick, whether the animal is moving or not.
-    a.y += (animalY(world, a) - a.y) * 0.35;
+    animal.y += (animalY(world, animal) - animal.y) * 0.35;
   }
 }

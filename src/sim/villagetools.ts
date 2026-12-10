@@ -1,70 +1,19 @@
-import { type DesignContent, type Entry, type PartContent, rigOf } from "./catalog.ts";
+import { type DesignContent, type Entry, type PartContent, rigOf } from "./catalog_types.ts";
 import { clock, type Handler, inventoryText, num, reach, work } from "./jobs.ts";
 import type { WorldObject } from "./objects.ts";
-import { quatMatrix } from "./physics.ts";
+import { quatMatrix } from "./physics_math.ts";
 import { heldMaterial } from "./rules.ts";
-import { type Agent, Anim, type Sim } from "./sim.ts";
+import type { Sim } from "./sim.ts";
+import { type Agent, Anim } from "./sim_types.ts";
 import { TICK_HZ, TICKS_PER_DAY } from "./time.ts";
-import type { ToolDef } from "./tools.ts";
-import { NEEDS, pct, VILLAGE_LIMITS } from "./village.ts";
+import { BED_RANGE, MAX_BITES, NEEDS, NIGHT } from "./tooltypes.ts";
+import { pct } from "./village.ts";
 import { food } from "./worth.ts";
 
-/**
- * Village Life for agents: `eat` what you carry, `sleep` at night (best in a bed), and the
- * world's `errands`. Needs only run down in Village Life; in a Sandbox eating and sleeping still
- * work but nothing asks for them.
- */
+export { NIGHT };
 
-const HOUR = TICKS_PER_DAY / 24;
-/** Bites one eat call takes at most, about a second each. */
-const MAX_BITES = 8;
-/** One sleep call lasts at most this long (2 game hours, 50 real seconds), then call again. */
-const MAX_SLEEP = HOUR * 2;
-/** How far sleep looks for a free bed. */
-const BED_RANGE = 16;
-/** Sleep from this hour of the evening until this hour of the morning. */
-export const NIGHT: [number, number] = [19, 6];
-
-export const VILLAGE_TOOL_DEFS: ToolDef[] = [
-  {
-    name: "eat",
-    description: "Eat food you carry to fill your hunger (Village Life: a villager empties in " +
-      "about a game day and walks and works slower under 25%). Wheat, berries, eggs, milk and " +
-      "fish fill a little; bread baked at an oven fills most. A Material's food says how much " +
-      "one fills (catalog_find property food). About a second a bite; stops when you're full.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        item: { type: "string", description: "What to eat; default the best food you carry." },
-        count: { type: "integer", description: `Bites, 1-${MAX_BITES}. Default 1.` },
-      },
-    },
-  },
-  {
-    name: "sleep",
-    description: `Sleep at night (${NIGHT[0]}:00 to 0${NIGHT[1]}:00) to rest. You walk to the ` +
-      `nearest free bed within ${BED_RANGE} tiles (any Design with a mattress part, like ` +
-      `nature's "bed") and rest fully in ${NEEDS.bedHours} game hours, or sleep on the ground ` +
-      `and take ${NEEDS.groundHours}. One call sleeps up to 2 game hours (50 real seconds), ` +
-      "until you're rested or morning comes; call again to sleep on.",
-    inputSchema: { type: "object", properties: {} },
-  },
-  {
-    name: "errands",
-    description: "The world's errands (Village Life): small goals any villager may take or " +
-      "ignore. Each pays village points (the village grows from camp to hamlet to village and " +
-      "unlocks Parts and Materials) and a loaf of bread. action list (default) shows the board; " +
-      `take an errand by id (at most ${VILLAGE_LIMITS.held} at once, a game day each); give hands ` +
-      "over what a bring errand asks for; drop puts one back.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        action: { type: "string", enum: ["list", "take", "give", "drop"] },
-        id: { type: "integer", description: "The errand's number, as the board lists it." },
-      },
-    },
-  },
-];
+const TICKS_PER_HOUR = TICKS_PER_DAY / 24;
+const MAX_SLEEP_TICKS = TICKS_PER_HOUR * 2;
 
 export const VILLAGE_HANDLERS: Record<string, Handler> = {
   eat(sim, agent, args) {
@@ -75,21 +24,22 @@ export const VILLAGE_HANDLERS: Record<string, Handler> = {
     let item: string;
     if (args.item === undefined) {
       if (!foods.length) throw new Error(`You carry nothing to eat. ${foodHint(sim)}`);
-      // The one that fills you best without going to waste.
       const room = 1 - agent.fed;
-      item = ([...foods].sort((a, b) => b[1] - a[1]).find(([, f]) => f <= room + 0.05) ??
+      item = ([...foods].sort((a, b) => b[1] - a[1]).find(([, value]) => value <= room + 0.05) ??
         [...foods].sort((a, b) => a[1] - b[1])[0])[0];
     } else {
-      const e = heldMaterial(sim.catalog, args.item, "item");
-      if (!food(sim.catalog, e)) {
+      const entry = heldMaterial(sim.catalog, args.item, "item");
+      if (!food(sim.catalog, entry)) {
         throw new Error(
-          `${e.name} isn't food.${
-            foods.length ? ` You could eat: ${foods.map(([n]) => n).join(", ")}.` : ""
+          `${entry.name} isn't food.${
+            foods.length ? ` You could eat: ${foods.map(([name]) => name).join(", ")}.` : ""
           } ${foodHint(sim)}`,
         );
       }
-      if (!agent.inventory[e.name]) throw new Error(`You have no ${e.name}. ${foodHint(sim)}`);
-      item = e.name;
+      if (!agent.inventory[entry.name]) {
+        throw new Error(`You have no ${entry.name}. ${foodHint(sim)}`);
+      }
+      item = entry.name;
     }
     const fills = food(sim.catalog, sim.catalog.byName(item)!);
     return (function* () {
@@ -101,19 +51,20 @@ export const VILLAGE_HANDLERS: Record<string, Handler> = {
         agent.inventory[item]--;
         agent.fed = Math.min(1, agent.fed + fills);
         eaten++;
-        const fx = Math.floor(agent.x), fz = Math.floor(agent.z);
+        const fx = Math.floor(agent.x);
+        const fz = Math.floor(agent.z);
         sim.fire("ate", agent, fx, sim.world.heightAt(fx, fz), fz, item);
       }
-      const full = agent.fed >= 0.99 && eaten < bites ? " You're full." : "";
-      return `You ate ${eaten} ${item}: fed ${pct(before)} → ${pct(agent.fed)}.${full}` +
+      const fullNote = agent.fed >= 0.99 && eaten < bites ? " You're full." : "";
+      return `You ate ${eaten} ${item}: fed ${pct(before)} → ${pct(agent.fed)}.${fullNote}` +
         (sim.village.life ? "" : " (Sandbox: nobody gets hungry here.)") +
         ` ${inventoryText(agent)}`;
     })();
   },
 
   sleep(sim, agent) {
-    const h = sim.timeOfDay() * 24;
-    if (!night(h)) {
+    const hour = sim.timeOfDay() * 24;
+    if (!isNightHour(hour)) {
       throw new Error(
         `It's ${clock(sim.timeOfDay())}: villagers sleep at night, from ${NIGHT[0]}:00 to ` +
           `0${NIGHT[1]}:00. You're rested ${pct(agent.rested)}` +
@@ -123,7 +74,7 @@ export const VILLAGE_HANDLERS: Record<string, Handler> = {
     if (agent.rested >= 0.99) throw new Error(`You're wide awake (rested ${pct(agent.rested)}).`);
     if (sim.carried(agent)) throw new Error("Put down what you carry before you lie down.");
     return (function* () {
-      let bed = freeBed(sim, agent);
+      let bed = findFreeBed(sim, agent);
       if (bed) {
         try {
           yield* reach(sim, agent, bed.tileX, bed.tileZ);
@@ -131,167 +82,172 @@ export const VILLAGE_HANDLERS: Record<string, Handler> = {
           bed = null;
         }
       }
-      // Someone else may have lain down meanwhile.
       if (bed && sim.agents.some((a) => a !== agent && a.sleeping === bed!.o.id)) bed = null;
-      const stood = { x: agent.x, y: agent.y, z: agent.z, yaw: agent.yaw };
-      const start = sim.tick, from = agent.rested;
-      const rate = 1 / ((bed ? NEEDS.bedHours : NEEDS.groundHours) * HOUR);
+      const standingPose = { x: agent.x, y: agent.y, z: agent.z, yaw: agent.yaw };
+      const startTick = sim.tick;
+      const initialRest = agent.rested;
+      const recoveryRate = 1 / ((bed ? NEEDS.bedHours : NEEDS.groundHours) * TICKS_PER_HOUR);
       agent.sleeping = bed ? bed.o.id : 0;
       agent.anim = Anim.Sleep;
-      let woke = "";
+      let wakeReason = "";
       try {
         for (;;) {
           if (bed) {
-            const at = bedPose(sim, bed.o, bed.part);
-            if (!at) {
-              woke = "your bed moved";
+            const pose = bedPose(sim, bed.o, bed.part);
+            if (!pose) {
+              wakeReason = "your bed moved";
               break;
             }
-            agent.x = at.x, agent.y = at.y, agent.z = at.z, agent.yaw = at.yaw;
+            agent.x = pose.x;
+            agent.y = pose.y;
+            agent.z = pose.z;
+            agent.yaw = pose.yaw;
           }
           if (agent.rested >= 1) break;
-          if (!night(sim.timeOfDay() * 24)) {
-            woke = "morning came";
+          if (!isNightHour(sim.timeOfDay() * 24)) {
+            wakeReason = "morning came";
             break;
           }
-          if (sim.tick - start >= MAX_SLEEP) break;
-          agent.rested = Math.min(1, agent.rested + rate);
+          if (sim.tick - startTick >= MAX_SLEEP_TICKS) break;
+          agent.rested = Math.min(1, agent.rested + recoveryRate);
           yield;
         }
       } finally {
         delete agent.sleeping;
         agent.anim = Anim.Idle;
-        if (bed) Object.assign(agent, stood);
+        if (bed) Object.assign(agent, standingPose);
       }
-      const slept = sim.tick - start;
-      if (slept >= HOUR / 2) {
-        const fx = Math.floor(agent.x), fz = Math.floor(agent.z);
+      const sleptTicks = sim.tick - startTick;
+      if (sleptTicks >= TICKS_PER_HOUR / 2) {
+        const fx = Math.floor(agent.x);
+        const fz = Math.floor(agent.z);
         sim.fire("slept", agent, fx, sim.world.heightAt(fx, fz), fz, bed ? "bed" : "ground");
       }
       const where = bed
         ? `in the ${sim.catalog.get(bed.o.design)?.name ?? "bed"} at (${bed.tileX}, ${bed.tileZ})`
         : "on the ground";
-      const more = agent.rested >= 1
+      const suffix = agent.rested >= 1
         ? " You're fully rested."
-        : woke
-        ? ` You woke: ${woke}.`
+        : wakeReason
+        ? ` You woke: ${wakeReason}.`
         : " Call sleep again to sleep on.";
-      const hint = bed ? "" : ' A bed (catalog_get "bed") rests you twice as fast.';
-      return `You slept ${duration(slept)} ${where} and woke at ${clock(sim.timeOfDay())}: ` +
-        `rested ${pct(from)} → ${pct(agent.rested)}.${more}${hint}`;
+      const bedHint = bed ? "" : ' A bed (catalog_get "bed") rests you twice as fast.';
+      return `You slept ${formatDuration(sleptTicks)} ${where} and woke at ${
+        clock(sim.timeOfDay())
+      }: rested ${pct(initialRest)} → ${pct(agent.rested)}.${suffix}${bedHint}`;
     })();
   },
 
   errands(sim, agent, args) {
-    const v = sim.village;
+    const village = sim.village;
     const action = String(args.action ?? "list").trim().toLowerCase();
     if (!["list", "take", "give", "drop"].includes(action)) {
       throw new Error('action is "list", "take", "give" or "drop".');
     }
-    if (!v.life) {
+    if (!village.life) {
       throw new Error(
         "The world is a Sandbox: no errands, no needs, everything unlocked. Do what you like.",
       );
     }
     if (action === "list") {
-      const lines = v.errands.map((e) => `  ${v.line(e, agent)}`);
-      return `Errands on the board. The village is ${v.levelText()}.\n` +
+      const lines = village.errands.map((errand) => `  ${village.line(errand, agent)}`);
+      return `Errands on the board. The village is ${village.levelText()}.\n` +
         (lines.length ? lines.join("\n") : "  none right now; new ones are posted every hour.") +
         '\nTake one with errands action "take" and its id.';
     }
     if (args.id === undefined) throw new Error(`Say which errand to ${action} (id).`);
     const id = num(args.id, "id");
-    const e = v.errands.find((x) => x.id === id);
-    if (!e) {
+    const errand = village.errands.find((candidate) => candidate.id === id);
+    if (!errand) {
       throw new Error(
-        (Number.isInteger(id) && id >= 1 && id <= v.serial
+        (Number.isInteger(id) && id >= 1 && id <= village.serial
           ? `Errand #${id} is off the board: it was done, or it lapsed`
           : `There's no errand #${id} on the board`) +
-          `${v.errands.length ? ` (open: #${v.errands.map((x) => x.id).join(", #")})` : ""}.`,
+          `${
+            village.errands.length
+              ? ` (open: #${village.errands.map((x) => x.id).join(", #")})`
+              : ""
+          }.`,
       );
     }
-    if (action === "take") return v.take(agent, e);
-    if (action === "drop") return v.drop(agent, e);
-    return v.give(agent, e) + ` ${inventoryText(agent)}`;
+    if (action === "take") return village.take(agent, errand);
+    if (action === "drop") return village.drop(agent, errand);
+    return village.give(agent, errand) + ` ${inventoryText(agent)}`;
   },
 };
 
-// ---------------------------------------------------------------- helpers
-
-function night(h: number): boolean {
-  return h >= NIGHT[0] || h < NIGHT[1];
+function isNightHour(hour: number): boolean {
+  return hour >= NIGHT[0] || hour < NIGHT[1];
 }
 
-function duration(ticks: number): string {
-  const m = Math.round((ticks / TICKS_PER_DAY) * 24 * 60);
-  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+function formatDuration(ticks: number): string {
+  const minutes = Math.round((ticks / TICKS_PER_DAY) * 24 * 60);
+  return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`;
 }
 
-/** Foods the villager carries, with how much one fills. */
 function heldFoods(sim: Sim, agent: Agent): [string, number][] {
   const out: [string, number][] = [];
-  for (const [item, n] of Object.entries(agent.inventory)) {
-    const e = n > 0 ? sim.catalog.byName(item) : undefined;
-    const f = e ? food(sim.catalog, e) : 0;
-    if (f > 0) out.push([item, f]);
+  for (const [item, count] of Object.entries(agent.inventory)) {
+    const entry = count > 0 ? sim.catalog.byName(item) : undefined;
+    const nutrition = entry ? food(sim.catalog, entry) : 0;
+    if (nutrition > 0) out.push([item, nutrition]);
   }
   return out;
 }
 
 function foodHint(sim: Sim): string {
-  const foods = sim.catalog.entries.filter((e) => !e.retired && food(sim.catalog, e) > 0)
-    .sort((a, b) => food(sim.catalog, b) - food(sim.catalog, a)).slice(0, 8)
-    .map((e) => `${e.name} ${pct(food(sim.catalog, e))}`);
+  const foods = sim.catalog.entries
+    .filter((entry) => entry && !entry.retired && food(sim.catalog, entry) > 0)
+    .sort((a, b) => food(sim.catalog, b) - food(sim.catalog, a))
+    .slice(0, 8)
+    .map((entry) => `${entry.name} ${pct(food(sim.catalog, entry))}`);
   return `Food: ${foods.join(", ")} (harvest wheat, pick berries, collect eggs, milk, fish; bake ` +
     "bread at an oven).";
 }
 
-/** The mattress part of a bed Object's Design, or -1 if it has none. */
-function mattressOf(sim: Sim, o: WorldObject): number {
-  const d = sim.catalog.get(o.design)?.content as DesignContent | undefined;
-  return d?.parts.findIndex((p) =>
-    (sim.catalog.byName(p.part)?.content as PartContent | undefined)?.furniture === "mattress"
+function mattressPartIndex(sim: Sim, object: WorldObject): number {
+  const design = sim.catalog.get(object.design)?.content as DesignContent | undefined;
+  return design?.parts.findIndex((part) =>
+    (sim.catalog.byName(part.part)?.content as PartContent | undefined)?.furniture === "mattress"
   ) ?? -1;
 }
 
-/** Where a sleeper lies on a bed: on top of its mattress, along it; null if it's tipped over. */
-function bedPose(sim: Sim, o: WorldObject, part: number) {
-  if (!sim.objects.get(o.id) || o.held) return null;
-  const d = sim.catalog.get(o.design)!.content as DesignContent;
-  const p = d.parts[part], piece = rigOf(d).pieceOf[part];
-  const at = piece ? o.pieces?.[piece - 1] ?? o : o;
-  const R = quatMatrix(at.rot, new Float64Array(9));
-  if (R[4] < 0.8) return null; // tipped over: nobody lies on that
-  const [lx, ly, lz] = p.at;
-  const top = ly + p.size[1] / 2;
-  const x = at.pos[0] + R[0] * lx + R[1] * top + R[2] * lz;
-  const y = at.pos[1] + R[3] * lx + R[4] * top + R[5] * lz;
-  const z = at.pos[2] + R[6] * lx + R[7] * top + R[8] * lz;
-  // Along the mattress's long side, feet away from where it starts (its headboard end).
-  const t = (p.turn * Math.PI) / 180;
-  const [ax, az] = p.size[2] >= p.size[0]
-    ? [Math.sin(t), Math.cos(t)]
-    : [Math.cos(t), -Math.sin(t)];
-  const dx = R[0] * ax + R[2] * az, dz = R[6] * ax + R[8] * az;
+function bedPose(sim: Sim, object: WorldObject, partIndex: number) {
+  if (!sim.objects.get(object.id) || object.held) return null;
+  const design = sim.catalog.get(object.design)!.content as DesignContent;
+  const part = design.parts[partIndex];
+  const piece = rigOf(design).pieceOf[partIndex];
+  const pose = piece ? object.pieces?.[piece - 1] ?? object : object;
+  const R = quatMatrix(pose.rot, new Float64Array(9));
+  if (R[4] < 0.8) return null;
+  const [lx, ly, lz] = part.at;
+  const topY = ly + part.size[1] / 2;
+  const x = pose.pos[0] + R[0] * lx + R[1] * topY + R[2] * lz;
+  const y = pose.pos[1] + R[3] * lx + R[4] * topY + R[5] * lz;
+  const z = pose.pos[2] + R[6] * lx + R[7] * topY + R[8] * lz;
+  const turnRad = (part.turn * Math.PI) / 180;
+  const [ax, az] = part.size[2] >= part.size[0]
+    ? [Math.sin(turnRad), Math.cos(turnRad)]
+    : [Math.cos(turnRad), -Math.sin(turnRad)];
+  const dx = R[0] * ax + R[2] * az;
+  const dz = R[6] * ax + R[8] * az;
   return { x, y, z, yaw: Math.atan2(dx, dz) };
 }
 
-/** The nearest bed within range nobody sleeps in, and a tile to walk to beside it. */
-function freeBed(sim: Sim, agent: Agent) {
+function findFreeBed(sim: Sim, agent: Agent) {
   let best: { o: WorldObject; part: number; tileX: number; tileZ: number; d: number } | null = null;
-  for (const o of sim.objects.list) {
-    const part = mattressOf(sim, o);
-    if (part < 0 || sim.agents.some((a) => a !== agent && a.sleeping === o.id)) continue;
-    const at = bedPose(sim, o, part);
-    if (!at) continue;
-    const d = Math.hypot(at.x - agent.x, at.z - agent.z);
-    if (d > BED_RANGE || (best && best.d <= d)) continue;
-    best = { o, part, tileX: Math.floor(at.x), tileZ: Math.floor(at.z), d };
+  for (const object of sim.objects.list) {
+    const part = mattressPartIndex(sim, object);
+    if (part < 0 || sim.agents.some((a) => a !== agent && a.sleeping === object.id)) continue;
+    const pose = bedPose(sim, object, part);
+    if (!pose) continue;
+    const dist = Math.hypot(pose.x - agent.x, pose.z - agent.z);
+    if (dist > BED_RANGE || (best && best.d <= dist)) continue;
+    best = { o: object, part, tileX: Math.floor(pose.x), tileZ: Math.floor(pose.z), d: dist };
   }
   return best;
 }
 
-/** Nearest Object of Design `design` (or what replaced it) within `range`, for a workbench. */
 export function nearestOf(
   sim: Sim,
   design: Entry,
@@ -299,15 +255,16 @@ export function nearestOf(
   z: number,
   range: number,
 ): { o: WorldObject; x: number; z: number; d: number } | null {
-  const c = sim.catalog, want = c.current(design)?.id ?? design.id;
+  const catalog = sim.catalog;
+  const wantId = catalog.current(design)?.id ?? design.id;
   let best: { o: WorldObject; x: number; z: number; d: number } | null = null;
-  for (const o of sim.objects.list) {
-    const e = c.get(o.design);
-    if (!e || (c.current(e)?.id ?? e.id) !== want || o.held) continue;
-    const ctr = sim.physics.center(o);
-    const d = Math.hypot(ctr[0] - x, ctr[2] - z);
-    if (d <= range && (!best || d < best.d)) {
-      best = { o, x: Math.floor(ctr[0]), z: Math.floor(ctr[2]), d };
+  for (const object of sim.objects.list) {
+    const entry = catalog.get(object.design);
+    if (!entry || (catalog.current(entry)?.id ?? entry.id) !== wantId || object.held) continue;
+    const center = sim.physics.center(object);
+    const dist = Math.hypot(center[0] - x, center[2] - z);
+    if (dist <= range && (!best || dist < best.d)) {
+      best = { o: object, x: Math.floor(center[0]), z: Math.floor(center[2]), d: dist };
     }
   }
   return best;

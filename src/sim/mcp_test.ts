@@ -2,11 +2,6 @@ import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/stric
 import { cleanTools } from "../../relay/core.ts";
 import { mcpTools, TOOL_DEFS } from "./tools.ts";
 
-/**
- * Hosted agents (Muse, Dots, Grok Bot…) hand the tool schemas to their model's own function API,
- * and some of those refuse JSON Schema that MCP clients take: a list of types, $ref, oneOf…
- * Every schema stays in a plain subset.
- */
 Deno.test("mcp: every tool schema is in the plain subset hosted models accept", () => {
   const issues: string[] = [];
   const walk = (s: Record<string, unknown>, path: string) => {

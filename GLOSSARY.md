@@ -63,8 +63,8 @@ Materials, whichever is brighter. Walls stop it. _Avoid_: brightness, illuminati
 lantern (that's a Design)
 
 **Fire**: Wild fire: something that burns spreads to touching things that burn and burns them away,
-capped per world and per fire. `ignite` starts it, `douse` and heavy cloud put it out. _Avoid_:
-blaze, burning (as a noun)
+capped per world and per fire. `ignite` starts it; `douse`, rain, and heavy cloud put it out.
+_Avoid_: blaze, burning (as a noun)
 
 **Flame**: A Part that is tame fire (a torch, a campfire): it glows warm and never spreads. _Avoid_:
 fire (for the Part)
@@ -79,8 +79,20 @@ from `use` with `channel`. _Avoid_: wire, frequency, network
 **Knockdown**: A villager bowled over by a hard enough hit from a moving Object: down for a moment,
 then their job carries on. Never damage. _Avoid_: damage, hit points, stun
 
+**Biome**: One of the island's five terrain regions (meadow, forest, highland, marsh, cove) that
+shape ground blocks, elevation, and native flora. _Avoid_: zone, habitat
+
 **Prop**: An Object the world grew by itself from a nature-authored Design: a tree, bush, flower
 patch, reed, rock or lily pad. _Avoid_: decoration
+
+**Vehicle**: A rideable boat or cart Design with seats; villagers board with `ride`, drive or paddle
+with `steer`, and step off with `dismount`. _Avoid_: mount, transport
+
+**Moment**: A snapshot or short clip captured automatically or by a spectator when something notable
+happens on the island, stored in the world's Chronicle.
+
+**Chronicle**: A world's saved gallery of Moments in the browser, framed as postcards or exported as
+clips in Share Studio.
 
 ## The Catalog
 

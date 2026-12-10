@@ -1,20 +1,19 @@
 import { ok as assert, strictEqual } from "node:assert/strict";
 import { Block } from "../sim/blocks.ts";
+import { CHUNK, World } from "../sim/world.ts";
 import { generateWorld } from "../sim/worldgen.ts";
 import { meshChunk } from "./mesher.ts";
-import { CHUNK, World } from "../sim/world.ts";
 
-/** Decode the quads of one chunk: [x, y, z, face, ao] per vertex. */
-function decode(verts: Uint32Array) {
+function decodeVertices(verts: Uint32Array) {
   const out: { x: number; y: number; z: number; face: number; ao: number }[] = [];
   for (let i = 0; i < verts.length; i += 2) {
-    const w = verts[i];
+    const word = verts[i];
     out.push({
-      x: w & 63,
-      y: (w >> 6) & 127,
-      z: (w >> 13) & 63,
-      face: (w >> 19) & 7,
-      ao: (w >> 22) & 3,
+      x: word & 63,
+      y: (word >> 6) & 127,
+      z: (word >> 13) & 63,
+      face: (word >> 19) & 7,
+      ao: (word >> 22) & 3,
     });
   }
   return out;
@@ -44,9 +43,9 @@ Deno.test("a flat 2x2 slab merges into six quads and keeps outward winding", () 
   }
   const quads = meshChunk(world, 0, 0);
   strictEqual(quads.length / 8, 6, "all faces merge into one quad each");
-  const v = decode(quads);
-  for (let q = 0; q < v.length; q += 4) {
-    const [a, b, c] = [v[q], v[q + 1], v[q + 2]];
+  const verts = decodeVertices(quads);
+  for (let q = 0; q < verts.length; q += 4) {
+    const [a, b, c] = [verts[q], verts[q + 1], verts[q + 2]];
     const e1 = [b.x - a.x, b.y - a.y, b.z - a.z];
     const e2 = [c.x - a.x, c.y - a.y, c.z - a.z];
     const n = [
@@ -55,21 +54,22 @@ Deno.test("a flat 2x2 slab merges into six quads and keeps outward winding", () 
       e1[0] * e2[1] - e1[1] * e2[0],
     ];
     const axis = AXES[a.face];
-    const d = n[0] * axis[0] + n[1] * axis[1] + n[2] * axis[2];
-    assert(d > 0, `quad ${q / 4} winds against its face normal`);
+    const dot = n[0] * axis[0] + n[1] * axis[1] + n[2] * axis[2];
+    assert(dot > 0, `quad ${q / 4} winds against its face normal`);
   }
 });
 
 Deno.test("concave corners keep their ambient occlusion", () => {
-  // Two blocks side by side plus a block above one of them: the shared top corner is occluded.
   const flat = new World(CHUNK, 16, CHUNK);
   flat.set(4, 1, 4, Block.Stone);
-  for (const v of decode(meshChunk(flat, 0, 0))) assert(v.ao === 3, "open sky is unoccluded");
+  for (const v of decodeVertices(meshChunk(flat, 0, 0))) {
+    assert(v.ao === 3, "open sky is unoccluded");
+  }
   const concave = new World(CHUNK, 16, CHUNK);
   concave.set(4, 1, 4, Block.Stone);
   concave.set(5, 1, 4, Block.Stone);
   concave.set(5, 2, 4, Block.Stone);
-  const aos = decode(meshChunk(concave, 0, 0)).map((v) => v.ao);
+  const aos = decodeVertices(meshChunk(concave, 0, 0)).map((v) => v.ao);
   assert(aos.some((a) => a < 3), "the touching face corners are darkened");
 });
 

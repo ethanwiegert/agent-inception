@@ -1,17 +1,3 @@
-/**
- * Zero-dependency client-side localization engine.
- *
- * Works for any BCP-47 language tag:
- * - Defaults to the browser's preferred languages (`navigator.languages` / `navigator.language`).
- * - Can be overridden via `?lang=<tag>` or saved preference (`localStorage`, `lang`).
- * - Matches bundled UI packs with BCP-47 script/region fallbacks, and supports runtime registration
- *   of any additional locale via `registerLocale`.
- * - Adapts the agent startup scripts (`agentPrompt`, `agentCloudHook`) for *any* language, using
- *   native localized prompts for bundled languages and `Intl.DisplayNames` directives for any other
- *   BCP-47 language.
- * - Uses native `Intl` APIs for pluralization, date/time formatting, number formatting, and
- *   language endonyms.
- */
 import {
   BUNDLED_LOCALES,
   type LocalePack,
@@ -26,22 +12,15 @@ export type Params = Record<string, string | number>;
 export type LocaleMode = "auto" | "manual";
 
 export interface LocaleState {
-  /** Bundled/registered UI catalog currently rendering DOM strings. */
   readonly uiLocale: string;
-  /** Canonical BCP-47 language requested by the user or their browser (may be any language). */
   readonly requestedLocale: string;
-  /** Whether the locale follows the browser default or was manually chosen. */
   readonly mode: LocaleMode;
-  /** Text direction of the rendered UI (`ltr` or `rtl`). */
   readonly dir: "ltr" | "rtl";
 }
 
 export interface InitLocaleOptions {
-  /** URL query string (defaults to `location.search` in browsers). */
   search?: string;
-  /** Saved preference value (defaults to `pref("lang")`). */
   saved?: string | null;
-  /** Browser preferred languages (defaults to `detectBrowserLocales()`). */
   browser?: readonly string[];
 }
 
@@ -67,6 +46,21 @@ const RTL_LANGS = new Set([
 const TRADITIONAL_ZH_REGIONS = new Set(["TW", "HK", "MO"]);
 const LEGACY_LANG_MAP: Record<string, string> = { iw: "he", in: "id", ji: "yi" };
 const BCP47_FALLBACK_RE = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/;
+const FSI = "\u2068";
+const PDI = "\u2069";
+const BIDI_CONTROL_RE = /[\u202A-\u202E\u2066-\u2069]/g;
+const RAW_COPY_KEYS = new Set<MessageKey>(["connect.agentPrompt", "connect.agentCloudHook"]);
+
+const EXACT_WORKER_MESSAGES: Record<string, MessageKey> = {
+  "This world was saved before saves were kept, so its island starts afresh.": "worker.olderSave",
+  "That's the world you're watching.": "worker.watchingWorld",
+  "That slot is empty.": "worker.slotEmpty",
+  "That file is too big.": "worker.fileTooBig",
+  "That file is too big unpacked.": "worker.fileTooBigUnpacked",
+  "That file isn't a world (it couldn't be unpacked).": "worker.notWorldUnpack",
+  "That file isn't a world (not JSON).": "worker.notWorldJson",
+  "That file isn't an agent-inception world.": "worker.notWorldFormat",
+};
 
 const packs = new Map<string, LocalePack>();
 for (const pack of BUNDLED_LOCALES) packs.set(pack.tag, pack);
@@ -81,7 +75,6 @@ let state: LocaleState = {
   dir: "ltr",
 };
 
-/** Canonicalize and validate a BCP-47 locale tag, or return null if invalid. */
 export function canonicalLocale(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const trimmed = raw.trim().replace(/_/g, "-");
@@ -99,12 +92,10 @@ export function canonicalLocale(raw: string | null | undefined): string | null {
   }
 }
 
-/** Primary language subtag in lowercase (e.g. `"zh"` for `"zh-Hant-TW"`). */
 export function baseLanguage(tag: string): string {
   return tag.split("-")[0].toLowerCase();
 }
 
-/** Whether `tag` is a right-to-left language. */
 export function isRtlLocale(tag: string): boolean {
   const canon = canonicalLocale(tag) ?? tag;
   try {
@@ -116,12 +107,11 @@ export function isRtlLocale(tag: string): boolean {
     if (dir === "rtl") return true;
     if (dir === "ltr") return false;
   } catch {
-    // Fallback to static RTL language set below.
+    void 0;
   }
   return RTL_LANGS.has(baseLanguage(canon));
 }
 
-/** Match an ordered list of preferred BCP-47 locales against `available` pack tags. */
 export function matchLocale(
   preferred: readonly string[],
   available: readonly string[] = [...packs.keys()],
@@ -133,33 +123,26 @@ export function matchLocale(
   for (const raw of preferred) {
     const canon = canonicalLocale(raw);
     if (!canon) continue;
-    const lower = canon.toLowerCase();
-    const exact = byLower.get(lower);
+    const exact = byLower.get(canon.toLowerCase());
     if (exact) return exact;
 
     const parts = canon.split("-");
     const lang = parts[0].toLowerCase();
-
-    // Chinese script and regional mapping: TW/HK/MO/Hant -> zh-Hant, otherwise zh-Hans.
     if (lang === "zh") {
       const hasHant = parts.some((p) => p.toLowerCase() === "hant") ||
         parts.some((p) => TRADITIONAL_ZH_REGIONS.has(p.toUpperCase()));
-      const zhTarget = hasHant ? "zh-hant" : "zh-hans";
-      const zhMatch = byLower.get(zhTarget);
+      const zhMatch = byLower.get(hasHant ? "zh-hant" : "zh-hans");
       if (zhMatch) return zhMatch;
     }
 
-    // Progressive subtag truncation (e.g. es-419 -> es, pt-BR -> pt).
     for (let len = parts.length - 1; len >= 1; len--) {
-      const prefix = parts.slice(0, len).join("-").toLowerCase();
-      const hit = byLower.get(prefix);
+      const hit = byLower.get(parts.slice(0, len).join("-").toLowerCase());
       if (hit) return hit;
     }
   }
   return fallback;
 }
 
-/** Read preferred languages from the browser environment, canonicalized and deduplicated. */
 export function detectBrowserLocales(): string[] {
   const nav = typeof navigator !== "undefined" ? navigator : undefined;
   const raw: string[] = [];
@@ -196,10 +179,6 @@ function notify() {
   for (const cb of listeners) cb(state);
 }
 
-/**
- * Initialize active locale from `?lang=`, saved preference, and browser languages.
- * Call once at client startup before rendering any UI.
- */
 export function initLocale(opts: InitLocaleOptions = {}): LocaleState {
   browserLocales = opts.browser
     ? opts.browser.map(canonicalLocale).filter((x): x is string => x !== null)
@@ -227,25 +206,18 @@ export function initLocale(opts: InitLocaleOptions = {}): LocaleState {
   return state;
 }
 
-/** Current active localization state. */
 export function localeState(): LocaleState {
   return state;
 }
 
-/** Browser's primary detected locale (used for the "Auto (...)" option label). */
 export function browserDefaultLocale(): string {
   return browserLocales[0] ?? "en";
 }
 
-/** All bundled and dynamically registered UI locale packs. */
 export function availableLocales(): readonly LocalePack[] {
   return [...packs.values()];
 }
 
-/**
- * Switch the active language live. Pass `null`, `""`, or `"auto"` to follow the browser default,
- * or any valid BCP-47 tag (bundled or unbundled).
- */
 export function setLocale(
   tag: string | null,
   opts: { persist?: boolean } = {},
@@ -265,10 +237,6 @@ export function setLocale(
   return state;
 }
 
-/**
- * Register a new locale pack or override an existing one at runtime (zero dependencies).
- * Omitted message keys automatically fall back to English.
- */
 export function registerLocale(
   tag: string,
   messages: Partial<Messages>,
@@ -277,15 +245,13 @@ export function registerLocale(
   const canon = canonicalLocale(tag);
   if (!canon) return null;
   const base = packs.get("en")!.messages;
-  const merged: Messages = { ...base, ...messages };
   const pack: LocalePack = {
     tag: canon,
     endonym: meta.endonym ?? languageEndonym(canon),
     dir: meta.dir ?? (isRtlLocale(canon) ? "rtl" : "ltr"),
-    messages: merged,
+    messages: { ...base, ...messages },
   };
   packs.set(canon, pack);
-  // Recompute in case the currently requested locale now matches or was updated.
   const next = computeState(state.mode, state.mode === "manual" ? state.requestedLocale : null);
   if (next.uiLocale !== state.uiLocale || next.dir !== state.dir || canon === state.uiLocale) {
     state = next;
@@ -294,7 +260,14 @@ export function registerLocale(
   return pack;
 }
 
-/** Populate a `<select>` with Auto (browser default) plus all bundled/registered locales. */
+function makeUnbundledOption(tag: string): HTMLOptionElement {
+  const opt = document.createElement("option");
+  opt.value = tag;
+  const endonym = languageEndonym(tag);
+  opt.textContent = endonym === tag ? tag : `${endonym} (${tag})`;
+  return opt;
+}
+
 export function populateLanguageSelect(select: HTMLSelectElement): void {
   const autoOption = document.createElement("option");
   autoOption.value = "auto";
@@ -312,15 +285,8 @@ export function populateLanguageSelect(select: HTMLSelectElement): void {
     options.push(opt);
   }
 
-  // If the user explicitly requested an unbundled BCP-47 tag (e.g. `?lang=pl`), show it cleanly.
   if (state.mode === "manual" && !seen.has(state.requestedLocale.toLowerCase())) {
-    const opt = document.createElement("option");
-    opt.value = state.requestedLocale;
-    const endonym = languageEndonym(state.requestedLocale);
-    opt.textContent = endonym === state.requestedLocale
-      ? state.requestedLocale
-      : `${endonym} (${state.requestedLocale})`;
-    options.push(opt);
+    options.push(makeUnbundledOption(state.requestedLocale));
   }
 
   select.replaceChildren(...options);
@@ -334,44 +300,25 @@ export function populateLanguageSelect(select: HTMLSelectElement): void {
         baseLanguage(state.requestedLocale) === baseLanguage(state.uiLocale)
     ? state.uiLocale
     : state.requestedLocale;
-  // If a regional variant like `es-MX` matched `es`, ensure it selects an existing option.
+
   if (!options.some((o) => o.value === activeValue)) {
-    const opt = document.createElement("option");
-    opt.value = state.requestedLocale;
-    const endonym = languageEndonym(state.requestedLocale);
-    opt.textContent = endonym === state.requestedLocale
-      ? state.requestedLocale
-      : `${endonym} (${state.requestedLocale})`;
-    select.append(opt);
+    select.append(makeUnbundledOption(state.requestedLocale));
     select.value = state.requestedLocale;
   } else {
     select.value = activeValue;
   }
 }
 
-/** Subscribe to live locale changes. Returns an unsubscribe function. */
 export function onLocaleChange(cb: (state: LocaleState) => void): () => void {
   listeners.add(cb);
   return () => listeners.delete(cb);
 }
 
-const FSI = "\u2068";
-const PDI = "\u2069";
-/** Unbalanced directional overrides/isolates stripped from dynamic values before isolation. */
-const BIDI_CONTROL_RE = /[\u202A-\u202E\u2066-\u2069]/g;
-/** Copy-pasteable agent prompts stay pure printable text (no invisible Unicode isolate controls). */
-const RAW_COPY_KEYS = new Set<MessageKey>(["connect.agentPrompt", "connect.agentCloudHook"]);
-
-/**
- * Wrap a dynamic value (e.g. an English villager/world name or number) in Unicode First-Strong
- * Isolate (`FSI` … `PDI`) so it never reorders adjacent RTL text or leaks directional overrides.
- */
 export function bidiIsolate(value: string | number): string {
   const clean = String(value).replace(BIDI_CONTROL_RE, "");
   return `${FSI}${clean}${PDI}`;
 }
 
-/** Create a `<bdi>` element (safe text-only DOM node) to isolate mixed-direction inline text. */
 export function bdi(text: string | number, dir: "auto" | "ltr" | "rtl" = "auto"): HTMLElement {
   const el = document.createElement("bdi");
   if (dir !== "auto") el.dir = dir;
@@ -379,13 +326,11 @@ export function bdi(text: string | number, dir: "auto" | "ltr" | "rtl" = "auto")
   return el;
 }
 
-/** Whether the resolved UI pack for `locale` renders right-to-left. */
 export function isRtlPack(locale = state.uiLocale): boolean {
   const pack = packs.get(locale) ?? packs.get(matchLocale([locale]) ?? "en") ?? packs.get("en")!;
   return pack.dir === "rtl";
 }
 
-/** Single-pass `{key}` interpolation (substituted values are never re-parsed). */
 function interpolate(template: string, params?: Params, isolate = false): string {
   if (!params) return template;
   return template.replace(
@@ -398,7 +343,6 @@ function interpolate(template: string, params?: Params, isolate = false): string
   );
 }
 
-/** Look up and format a UI string for `locale` (defaults to the active `uiLocale`). */
 export function t(key: MessageKey, params?: Params, locale = state.uiLocale): string {
   const pack = packs.get(locale) ?? packs.get(matchLocale([locale]) ?? "en") ?? packs.get("en")!;
   const template = pack.messages[key] ?? packs.get("en")!.messages[key];
@@ -406,7 +350,6 @@ export function t(key: MessageKey, params?: Params, locale = state.uiLocale): st
   return interpolate(template, params, isolate);
 }
 
-/** Plural-aware helper using native `Intl.PluralRules`. */
 export function tPlural(
   oneKey: MessageKey,
   otherKey: MessageKey,
@@ -418,41 +361,36 @@ export function tPlural(
   try {
     category = new Intl.PluralRules(locale).select(count);
   } catch {
-    // Fallback to simple 1 / other check above.
+    void 0;
   }
   const key = category === "one" ? oneKey : otherKey;
   return t(key, { count, ...params }, locale);
 }
 
-/** Display name of a language tag in `inLocale` (uses native `Intl.DisplayNames`). */
 export function languageDisplayName(tag: string, inLocale = state.uiLocale): string {
   const canon = canonicalLocale(tag) ?? tag;
   try {
-    const dn = new Intl.DisplayNames([inLocale], { type: "language" });
-    const name = dn.of(canon);
+    const name = new Intl.DisplayNames([inLocale], { type: "language" }).of(canon);
     if (name) return name;
   } catch {
-    // Ignore unsupported display name queries.
+    void 0;
   }
   return packs.get(canon)?.endonym ?? canon;
 }
 
-/** Native endonym of a language (e.g. `"Español"`, `"日本語"`, `"Polski"`). */
 export function languageEndonym(tag: string): string {
   const canon = canonicalLocale(tag) ?? tag;
   const direct = packs.get(canon);
   if (direct) return direct.endonym;
   try {
-    const dn = new Intl.DisplayNames([canon], { type: "language" });
-    const name = dn.of(canon);
+    const name = new Intl.DisplayNames([canon], { type: "language" }).of(canon);
     if (name) return name.charAt(0).toUpperCase() + name.slice(1);
   } catch {
-    // Fall back to canonical tag.
+    void 0;
   }
   return canon;
 }
 
-/** Format a timestamp using the active locale's conventions. */
 export function formatDateTime(ms: number, locale = state.requestedLocale): string {
   try {
     return new Intl.DateTimeFormat(locale, {
@@ -464,13 +402,6 @@ export function formatDateTime(ms: number, locale = state.requestedLocale): stri
   }
 }
 
-/**
- * Agent startup prompt ("2 · Ask it to play") adapted for *any* BCP-47 language:
- * - English returns the canonical English prompt verbatim.
- * - Any bundled/registered language returns its native localized prompt.
- * - Any other BCP-47 language appends an explicit language directive so the agent plays, narrates
- *   (`say`), and writes journal notes (`journal_write`) in the user's language.
- */
 export function agentPrompt(locale = state.requestedLocale): string {
   const canon = canonicalLocale(locale) ?? "en";
   const direct = matchLocale([canon], [...packs.keys()], null);
@@ -481,10 +412,6 @@ export function agentPrompt(locale = state.requestedLocale): string {
   return `${packs.get("en")!.messages["connect.agentPrompt"]} ${suffix}`;
 }
 
-/**
- * One-line startup hook for cloud agents (Muse, Dots, Grok Bot…), adapted for *any* BCP-47
- * language. Always remains a single line with `url` intact.
- */
 export function agentCloudHook(url: string, locale = state.requestedLocale): string {
   const canon = canonicalLocale(locale) ?? "en";
   const direct = matchLocale([canon], [...packs.keys()], null);
@@ -495,12 +422,10 @@ export function agentCloudHook(url: string, locale = state.requestedLocale): str
   return `${t("connect.agentCloudHook", { url }, "en")} ${suffix}`;
 }
 
-/**
- * Translate known status/error messages emitted by `src/worker.ts` without duplicating locale
- * dictionaries into the worker bundle.
- */
 export function localizeWorkerMessage(text: string): string {
   if (state.uiLocale === "en") return text;
+  const exactKey = EXACT_WORKER_MESSAGES[text];
+  if (exactKey) return t(exactKey);
   let m = text.match(
     /^All (\d+) world slots are full, so seed (-?\d+) didn't start a new world\. Delete one under worlds, then try again\.(.*)$/,
   );
@@ -509,29 +434,13 @@ export function localizeWorkerMessage(text: string): string {
     const base = t("worker.slotsFullSeed", { slots: m[1], seed: m[2] });
     return rest ? `${base} ${localizeWorkerMessage(rest)}` : base;
   }
-  if (text === "This world was saved before saves were kept, so its island starts afresh.") {
-    return t("worker.olderSave");
-  }
   m = text.match(/^World slot (\d+) wasn't opened: (.*) This island won't be saved\.$/);
   if (m) return t("worker.slotNotOpened", { slot: m[1], why: m[2] });
-  if (text === "That's the world you're watching.") return t("worker.watchingWorld");
-  if (text === "That slot is empty.") return t("worker.slotEmpty");
   m = text.match(/^All (\d+) slots are full\. Delete one first\.$/);
   if (m) return t("worker.allSlotsFull", { slots: m[1] });
-  if (text === "That file is too big.") return t("worker.fileTooBig");
-  if (text === "That file is too big unpacked.") return t("worker.fileTooBigUnpacked");
-  if (text === "That file isn't a world (it couldn't be unpacked).") {
-    return t("worker.notWorldUnpack");
-  }
-  if (text === "That file isn't a world (not JSON).") return t("worker.notWorldJson");
-  if (text === "That file isn't an agent-inception world.") return t("worker.notWorldFormat");
   return text;
 }
 
-/**
- * Apply the active locale to the page document (`<html lang/dir>`, `<title>`, `<meta description>`,
- * and `#about` static fallback copy) using safe text-only DOM updates.
- */
 export function applyDocumentLocale(): void {
   if (typeof document === "undefined") return;
   document.documentElement.lang = state.uiLocale;

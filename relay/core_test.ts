@@ -24,7 +24,6 @@ import {
   type Socket,
 } from "./core.ts";
 
-/** A tab's end of the socket: what the relay sent it, and whether it was closed. */
 class FakeTab implements Socket {
   sent: Record<string, unknown>[] = [];
   closedWith: number | null = null;
@@ -75,7 +74,6 @@ const call = (room: Room, session: string, name: string, args: unknown = {}) =>
     params: { name, arguments: args },
   }, session)).then((r) => r.json());
 
-/** Answer the tab's latest call with `text` once it arrives. */
 async function answer(room: Room, tab: FakeTab, text: string) {
   for (let i = 0; i < 50 && tab.last()?.type !== "call"; i++) {
     await new Promise((r) => setTimeout(r, 1));
@@ -157,7 +155,6 @@ Deno.test("relay: a paired room takes only the tab holding its secret", async ()
   const tab = new FakeTab();
   assert(await room.message(tab, JSON.stringify({ type: "hello", secret, tools: TOOLS })));
   assert(room.open);
-  // A socket that isn't the tab can't answer the tab's calls.
   const session = await init(room);
   const pending = call(room, session, "look");
   const c = await answer(room, tab, "ok");
@@ -170,7 +167,6 @@ Deno.test("relay: a paired room takes only the tab holding its secret", async ()
 
 Deno.test("relay: a socket that isn't the tab gets one whole hello, never parts", async () => {
   const room = new Room({ code: await pairingCode(newSecret()) });
-  // Parts from a stranger would sit in memory waiting for the rest: they're refused outright.
   const stranger = new FakeTab();
   const frames: string[] = [];
   sendFramed({ send: (t) => frames.push(t), close() {} }, {
@@ -214,8 +210,9 @@ Deno.test("relay: agents, localhost, the site and itch embed CDNs may reach a ho
       "http://localhost.evil.example",
       "null",
     ]
-  ) assert(!originAllowed(rejected, allowed), rejected);
-  // Without the hosted list (the local bridge), the embed CDNs are refused too.
+  ) {
+    assert(!originAllowed(rejected, allowed), rejected);
+  }
   assert(!originAllowed("https://html-classic.itch.zone"));
   assert(!originAllowed("https://html.itch.zone"));
   assert(!originAllowed("https://evil.example"));
@@ -234,7 +231,6 @@ Deno.test("relay: an itch embed page dials the production relay; every other pag
     http: "http://[::1]:5173",
     socket: "ws://[::1]:5173",
   });
-  // The parent itch.io page is not the game document, and a stranger stays on its own host.
   assertEquals(relayFor("https://ethanwiegert.itch.io").socket, "wss://ethanwiegert.itch.io");
   assertEquals(relayFor("https://evil.example").socket, "wss://evil.example");
 });
@@ -253,7 +249,6 @@ Deno.test("relay: a newer tab replaces the old one, and calls waiting on the old
   assertEquals(old.closedWith, REPLACED);
   const res = await pending;
   assert(res.result.isError);
-  // The old socket's close doesn't take the new tab down with it.
   room.closed(old);
   assert(room.open);
   const next = call(room, session, "look");
@@ -289,7 +284,6 @@ Deno.test("relay: long messages travel in parts both ways", async () => {
   }
   const c = tab.last();
   assertEquals((c.args as { note: string }).note.length, big.length);
-  // The tab answers in parts too, the way src/agentlink.ts does.
   const frames: string[] = [];
   sendFramed({ send: (t) => frames.push(t), close() {} }, {
     type: "result",
@@ -298,7 +292,7 @@ Deno.test("relay: long messages travel in parts both ways", async () => {
     isError: false,
   });
   assert(frames.length === 4 && frames.every((f) => f.length < FRAME + 200));
-  for (const f of frames.reverse()) await room.message(tab, f); // in any order
+  for (const f of frames.reverse()) await room.message(tab, f);
   const res = await pending;
   assertEquals(res.result.content[0].data.length, big.length);
 });
@@ -314,8 +308,9 @@ Deno.test("relay: bad parts are dropped, never thrown", () => {
       JSON.stringify({ type: "part", key: 7, i: 0, n: 2, s: "a" }),
       JSON.stringify({ type: "part", key: "k", i: 0, n: 1, s: "{oops" }),
     ]
-  ) assertEquals(r.take(bad), null);
-  // Parts of different lengths under one key don't mix.
+  ) {
+    assertEquals(r.take(bad), null);
+  }
   assertEquals(r.take(JSON.stringify({ type: "part", key: "j", i: 0, n: 2, s: '{"a"' })), null);
   assertEquals(r.take(JSON.stringify({ type: "part", key: "j", i: 1, n: 3, s: ":1}" })), null);
   assertEquals(r.take(JSON.stringify({ type: "part", key: "j", i: 1, n: 2, s: ":1}" })), { a: 1 });
@@ -323,7 +318,6 @@ Deno.test("relay: bad parts are dropped, never thrown", () => {
 
 Deno.test("relay: HTTP edges answer the way MCP clients expect", async () => {
   const room = new Room({ code: LOCAL, tools: TOOLS, origins: ["https://site.example"] });
-  // A call needs a session; listing doesn't (hosted connectors list tools before initializing).
   const sessionless = await room.handleMcp(post({ jsonrpc: "2.0", id: 1, method: "tools/list" }));
   assertEquals((await sessionless.json()).result.tools.length, 1);
   assertEquals(
@@ -367,12 +361,10 @@ Deno.test("relay: HTTP edges answer the way MCP clients expect", async () => {
     post({ jsonrpc: "2.0", id: 9, method: "teleport" }, session),
   );
   assertEquals((await missing.json()).error.code, -32601);
-  // Clients that list resources and prompts while connecting get empty lists, not errors.
   for (const [method, key] of [["resources/list", "resources"], ["prompts/list", "prompts"]]) {
     const res = await room.handleMcp(post({ jsonrpc: "2.0", id: 4, method }, session));
     assertEquals((await res.json()).result, { [key]: [] });
   }
-  // A batch answers as a batch.
   const batch = await room.handleMcp(post([
     { jsonrpc: "2.0", id: 1, method: "ping" },
     { jsonrpc: "2.0", id: 2, method: "ping" },
@@ -404,7 +396,6 @@ Deno.test("relay: a tab's tool list is cleaned and kept for after a restart", as
   );
   assertEquals((stored as { name: string }[]).map((t) => t.name), ["look", "extra", "hinted"]);
   assert(!("secret" in (stored as object[])[1]));
-  // Annotations keep MCP's known hints, with the right types, and nothing else.
   assertEquals((stored as Record<string, unknown>[])[2].annotations, {
     title: "Hi",
     readOnlyHint: true,
