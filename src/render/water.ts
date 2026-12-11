@@ -2,7 +2,7 @@ import { aabbVisible } from "../math.ts";
 import type { WaterFlow } from "../sim/waterflow.ts";
 import { CHUNK } from "../sim/world.ts";
 import { frameWgsl, lightingWgsl } from "./frame.ts";
-import { ALPHA_BLEND } from "./gpu_util.ts";
+import { ALPHA_BLEND, PipelineVariants } from "./gpu_util.ts";
 import type { Layouts } from "./renderer.ts";
 import type { SurfaceTexture } from "./surface.ts";
 
@@ -266,11 +266,82 @@ fn shadeWater(world: vec3f, pos: vec4f) -> vec4f {
 }
 `;
 
+export interface WaterPipelines {
+  layout: GPUBindGroupLayout;
+  columns: PipelineVariants;
+  ocean: PipelineVariants;
+}
+
+export function waterVariant(scene: boolean, high: boolean): number {
+  return scene ? (high ? 2 : 1) : 0;
+}
+
+export async function compileWater(
+  device: GPUDevice,
+  layouts: Layouts,
+  eagerVariant: number,
+): Promise<WaterPipelines> {
+  const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+  const layout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: VF, texture: { sampleType: "uint" } },
+      { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } },
+      { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+    ],
+  });
+  const variants: [boolean, boolean, string][] = [
+    [false, false, "water"],
+    [true, false, "water-scene"],
+    [true, true, "water-ssr"],
+  ];
+  const modules: GPUShaderModule[] = [];
+  const moduleFor = (variant: number) => {
+    const [scene, ssr, label] = variants[variant];
+    return modules[variant] ??= device.createShaderModule({
+      code: waterShader(scene, ssr, layouts.samples > 1),
+      label,
+    });
+  };
+  const describe = (
+    module: GPUShaderModule,
+    scene: boolean,
+    vs: string,
+    fs: string,
+  ): GPURenderPipelineDescriptor => ({
+    label: `water-${vs}${scene ? "-scene" : ""}`,
+    layout: device.createPipelineLayout({
+      bindGroupLayouts: scene ? [layouts.frame, layout, layouts.scene] : [layouts.frame, layout],
+    }),
+    vertex: { module, entryPoint: vs },
+    fragment: {
+      module,
+      entryPoint: fs,
+      targets: [{ format: layouts.colorFormat, blend: ALPHA_BLEND }],
+    },
+    primitive: { topology: "triangle-strip", cullMode: "none" },
+    depthStencil: {
+      format: layouts.depthFormat,
+      depthWriteEnabled: false,
+      depthCompare: "less",
+    },
+    multisample: { count: layouts.samples },
+  });
+  const columns = variants.map((_, v) => () =>
+    describe(moduleFor(v), v > 0, "vsColumns", "fsColumns")
+  );
+  const ocean = variants.map((_, v) => () => describe(moduleFor(v), v > 0, "vsOcean", "fsOcean"));
+  const [columnVariants, oceanVariants] = await Promise.all([
+    PipelineVariants.compile(device, columns, eagerVariant),
+    PipelineVariants.compile(device, ocean, eagerVariant),
+  ]);
+  return { layout, columns: columnVariants, ocean: oceanVariants };
+}
+
 export class WaterRenderer {
   private layout: GPUBindGroupLayout;
   private bindGroup: GPUBindGroup | null = null;
-  private columns: GPURenderPipeline[] = [];
-  private ocean: GPURenderPipeline[] = [];
+  private columns: PipelineVariants;
+  private ocean: PipelineVariants;
   private wet: GPUBuffer | null = null;
   private keys: Uint32Array<ArrayBuffer>;
   private maxA: Uint16Array;
@@ -282,7 +353,14 @@ export class WaterRenderer {
   private flowView: GPUTextureView;
   private flowSource: WaterFlow | null = null;
 
-  constructor(private device: GPUDevice, private surface: SurfaceTexture, layouts: Layouts) {
+  constructor(
+    private device: GPUDevice,
+    private surface: SurfaceTexture,
+    compiled: WaterPipelines,
+  ) {
+    this.layout = compiled.layout;
+    this.columns = compiled.columns;
+    this.ocean = compiled.ocean;
     const { width, height } = surface.texture;
     this.keys = new Uint32Array(width * height);
     this.chunksX = Math.ceil(width / CHUNK);
@@ -302,49 +380,6 @@ export class WaterRenderer {
       { bytesPerRow: width * 2, rowsPerImage: height },
       { width, height },
     );
-    const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
-    this.layout = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: VF, texture: { sampleType: "uint" } },
-        { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } },
-        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
-      ],
-    });
-    const variants: [boolean, boolean, string][] = [
-      [false, false, "water"],
-      [true, false, "water-scene"],
-      [true, true, "water-ssr"],
-    ];
-    const modules = variants.map(([scene, ssr, label]) =>
-      device.createShaderModule({ code: waterShader(scene, ssr, layouts.samples > 1), label })
-    );
-    const createPipeline = (module: GPUShaderModule, scene: boolean, vs: string, fs: string) =>
-      device.createRenderPipeline({
-        label: `water-${vs}${scene ? "-scene" : ""}`,
-        layout: device.createPipelineLayout({
-          bindGroupLayouts: scene
-            ? [layouts.frame, this.layout, layouts.scene]
-            : [layouts.frame, this.layout],
-        }),
-        vertex: { module, entryPoint: vs },
-        fragment: {
-          module,
-          entryPoint: fs,
-          targets: [{ format: layouts.colorFormat, blend: ALPHA_BLEND }],
-        },
-        primitive: { topology: "triangle-strip", cullMode: "none" },
-        depthStencil: {
-          format: layouts.depthFormat,
-          depthWriteEnabled: false,
-          depthCompare: "less",
-        },
-        multisample: { count: layouts.samples },
-      });
-    for (let v = 0; v < 3; v++) {
-      const scene = v > 0;
-      this.columns.push(createPipeline(modules[v], scene, "vsColumns", "fsColumns"));
-      this.ocean.push(createPipeline(modules[v], scene, "vsOcean", "fsOcean"));
-    }
   }
 
   updateFlow(flow: WaterFlow | null) {
@@ -408,11 +443,11 @@ export class WaterRenderer {
     this.syncWetColumns();
     if (!this.bindGroup) return;
     pass.setBindGroup(1, this.bindGroup);
-    const variant = scene ? (high ? 2 : 1) : 0;
+    const variant = waterVariant(scene !== null, high);
     if (scene) pass.setBindGroup(2, scene);
-    pass.setPipeline(this.ocean[variant]);
+    pass.setPipeline(this.ocean.get(variant));
     pass.draw(4);
-    pass.setPipeline(this.columns[variant]);
+    pass.setPipeline(this.columns.get(variant));
     for (let c = 0; c < this.counts.length; c++) {
       const n = this.counts[c];
       if (!n) continue;

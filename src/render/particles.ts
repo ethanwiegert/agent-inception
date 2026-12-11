@@ -170,6 +170,50 @@ export interface ParticleAgentView {
   expression?: string;
 }
 
+export interface ParticlePipelines {
+  layout: GPUBindGroupLayout;
+  glow: GPURenderPipeline;
+  smoke: GPURenderPipeline;
+}
+
+export async function compileParticles(
+  device: GPUDevice,
+  layouts: Layouts,
+): Promise<ParticlePipelines> {
+  const layout = device.createBindGroupLayout({
+    entries: [{
+      binding: 0,
+      visibility: GPUShaderStage.VERTEX,
+      buffer: { type: "read-only-storage" },
+    }],
+  });
+  const module = device.createShaderModule({ code: particleShader, label: "particles" });
+  const createPipeline = (entryPoint: string, blend: GPUBlendState) =>
+    device.createRenderPipelineAsync({
+      label: `particles-${entryPoint}`,
+      layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, layout] }),
+      vertex: { module, entryPoint: "vs" },
+      fragment: { module, entryPoint, targets: [{ format: layouts.colorFormat, blend }] },
+      primitive: { topology: "triangle-list" },
+      depthStencil: {
+        format: layouts.depthFormat,
+        depthWriteEnabled: false,
+        depthCompare: "less",
+      },
+      multisample: { count: layouts.samples },
+    });
+  const glow = createPipeline("fsGlow", {
+    color: { srcFactor: "one", dstFactor: "one", operation: "add" },
+    alpha: { srcFactor: "zero", dstFactor: "one", operation: "add" },
+  });
+  const smoke = createPipeline("fsSmoke", {
+    color: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
+    alpha: { srcFactor: "zero", dstFactor: "one", operation: "add" },
+  });
+  const [glowPipeline, smokePipeline] = await Promise.all([glow, smoke]);
+  return { layout, glow: glowPipeline, smoke: smokePipeline };
+}
+
 export class ParticleRenderer {
   private data = new Float32Array(MAX_PARTICLES * FLOATS_PER_PARTICLE);
   private blendedData = new Float32Array(MAX_BLENDED * FLOATS_PER_PARTICLE);
@@ -181,45 +225,17 @@ export class ParticleRenderer {
   private blendedCount = 0;
   private flights: SparkFlight[] = [];
 
-  constructor(private device: GPUDevice, layouts: Layouts) {
+  constructor(private device: GPUDevice, compiled: ParticlePipelines) {
     this.buffer = device.createBuffer({
       size: this.data.byteLength,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
-    const layout = device.createBindGroupLayout({
-      entries: [{
-        binding: 0,
-        visibility: GPUShaderStage.VERTEX,
-        buffer: { type: "read-only-storage" },
-      }],
-    });
     this.bindGroup = device.createBindGroup({
-      layout,
+      layout: compiled.layout,
       entries: [{ binding: 0, resource: { buffer: this.buffer } }],
     });
-    const module = device.createShaderModule({ code: particleShader, label: "particles" });
-    const createPipeline = (entryPoint: string, blend: GPUBlendState) =>
-      device.createRenderPipeline({
-        label: `particles-${entryPoint}`,
-        layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, layout] }),
-        vertex: { module, entryPoint: "vs" },
-        fragment: { module, entryPoint, targets: [{ format: layouts.colorFormat, blend }] },
-        primitive: { topology: "triangle-list" },
-        depthStencil: {
-          format: layouts.depthFormat,
-          depthWriteEnabled: false,
-          depthCompare: "less",
-        },
-        multisample: { count: layouts.samples },
-      });
-    this.glowPipeline = createPipeline("fsGlow", {
-      color: { srcFactor: "one", dstFactor: "one", operation: "add" },
-      alpha: { srcFactor: "zero", dstFactor: "one", operation: "add" },
-    });
-    this.smokePipeline = createPipeline("fsSmoke", {
-      color: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
-      alpha: { srcFactor: "zero", dstFactor: "one", operation: "add" },
-    });
+    this.glowPipeline = compiled.glow;
+    this.smokePipeline = compiled.smoke;
   }
 
   spark(from: [number, number, number], to: number[], on: boolean, now: number) {

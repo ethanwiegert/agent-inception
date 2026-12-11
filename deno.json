@@ -14,7 +14,8 @@
     "test": "deno test --parallel --allow-read=.",
     "shot": "deno run -A tools/shot.ts",
     "camshot": "deno run -A tools/camshot.ts",
-    "shotset": "deno run -A tools/shotset.ts"
+    "shotset": "deno run -A tools/shotset.ts",
+    "startup": "deno run -A tools/startup.ts"
   },
   "fmt": { "lineWidth": 100, "exclude": ["dist", "shotset"] },
   "lint": { "exclude": ["dist", "shotset"] }

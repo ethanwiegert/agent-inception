@@ -8,7 +8,7 @@ import {
 } from "../relay/site.ts";
 
 export const GAME_PORT = 5173;
-export const BUNDLE_ENTRYPOINTS = ["src/main.ts", "src/worker.ts"] as const;
+export const BUNDLE_ENTRYPOINTS = ["src/main.ts", "src/worker.ts", "src/mesh_worker.ts"] as const;
 
 const STATIC_ROOTS = ["web", "dist"] as const;
 const CONTENT_TYPES: Record<string, string> = {

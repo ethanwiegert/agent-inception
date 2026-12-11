@@ -108,39 +108,49 @@ fn surfaceTop(xz: vec2f) -> f32 {
 }
 `;
 
+export interface RainPipelines {
+  layout: GPUBindGroupLayout;
+  pipeline: GPURenderPipeline;
+}
+
+export async function compileRain(device: GPUDevice, layouts: Layouts): Promise<RainPipelines> {
+  const layout = device.createBindGroupLayout({
+    entries: [{
+      binding: 0,
+      visibility: GPUShaderStage.VERTEX,
+      texture: { sampleType: "uint" },
+    }],
+  });
+  const module = device.createShaderModule({ code: rainShader, label: "rain" });
+  const pipeline = await device.createRenderPipelineAsync({
+    label: "rain",
+    layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.shadowFrame, layout] }),
+    vertex: { module, entryPoint: "vs" },
+    fragment: {
+      module,
+      entryPoint: "fs",
+      targets: [{ format: layouts.colorFormat, blend: ALPHA_BLEND }],
+    },
+    primitive: { topology: "triangle-strip", cullMode: "none" },
+    depthStencil: {
+      format: layouts.depthFormat,
+      depthWriteEnabled: false,
+      depthCompare: "less",
+    },
+    multisample: { count: layouts.samples },
+  });
+  return { layout, pipeline };
+}
+
 export class RainRenderer {
   private bindGroup: GPUBindGroup;
   private pipeline: GPURenderPipeline;
 
-  constructor(device: GPUDevice, surface: SurfaceTexture, layouts: Layouts) {
-    const layout = device.createBindGroupLayout({
-      entries: [{
-        binding: 0,
-        visibility: GPUShaderStage.VERTEX,
-        texture: { sampleType: "uint" },
-      }],
-    });
+  constructor(device: GPUDevice, surface: SurfaceTexture, compiled: RainPipelines) {
+    this.pipeline = compiled.pipeline;
     this.bindGroup = device.createBindGroup({
-      layout,
+      layout: compiled.layout,
       entries: [{ binding: 0, resource: surface.view }],
-    });
-    const module = device.createShaderModule({ code: rainShader, label: "rain" });
-    this.pipeline = device.createRenderPipeline({
-      label: "rain",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.shadowFrame, layout] }),
-      vertex: { module, entryPoint: "vs" },
-      fragment: {
-        module,
-        entryPoint: "fs",
-        targets: [{ format: layouts.colorFormat, blend: ALPHA_BLEND }],
-      },
-      primitive: { topology: "triangle-strip", cullMode: "none" },
-      depthStencil: {
-        format: layouts.depthFormat,
-        depthWriteEnabled: false,
-        depthCompare: "less",
-      },
-      multisample: { count: layouts.samples },
     });
   }
 

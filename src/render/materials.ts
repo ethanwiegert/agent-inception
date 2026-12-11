@@ -145,6 +145,10 @@ function materialMipChains(): Map<number, Uint8Array<ArrayBuffer>[]> {
   return cachedMipChain;
 }
 
+export function bakeMaterialTiles() {
+  materialMipChains();
+}
+
 export function createMaterialTexture(device: GPUDevice): GPUTexture {
   const layers = Object.values(MaterialPattern);
   const texture = device.createTexture({

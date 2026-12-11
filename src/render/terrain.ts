@@ -7,11 +7,83 @@ import type { Layouts } from "./renderer.ts";
 import type { SurfaceTexture } from "./surface.ts";
 import { terrainShader } from "./terrain_shader.ts";
 
+export interface PremeshedChunks {
+  versions: Uint32Array;
+  verts: (Uint32Array | null)[];
+}
+
 interface ChunkMesh {
   buffer: GPUBuffer | null;
   quads: number;
   version: number;
 }
+
+export interface TerrainPipelines {
+  chunkLayout: GPUBindGroupLayout;
+  pipeline: GPURenderPipeline;
+  shadowPipeline: GPURenderPipeline;
+}
+
+export async function compileTerrain(
+  device: GPUDevice,
+  layouts: Layouts,
+): Promise<TerrainPipelines> {
+  const storage = (binding: number, visibility: number): GPUBindGroupLayoutEntry => ({
+    binding,
+    visibility,
+    buffer: { type: "read-only-storage" },
+  });
+  const chunkLayout = device.createBindGroupLayout({
+    entries: [
+      storage(0, GPUShaderStage.VERTEX),
+      storage(1, GPUShaderStage.FRAGMENT),
+      { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "uint" } },
+    ],
+  });
+  const module = device.createShaderModule({ code: terrainShader, label: "terrain" });
+  const vertex: GPUVertexState = {
+    module,
+    entryPoint: "vs",
+    buffers: [{
+      arrayStride: 8,
+      attributes: [
+        { shaderLocation: 0, offset: 0, format: "uint32" },
+        { shaderLocation: 1, offset: 4, format: "uint32" },
+      ],
+    }],
+  };
+  const pipeline = device.createRenderPipelineAsync({
+    label: "terrain",
+    layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, chunkLayout] }),
+    vertex,
+    fragment: { module, entryPoint: "fs", targets: [{ format: layouts.colorFormat }] },
+    primitive: { topology: "triangle-list", cullMode: "back" },
+    depthStencil: { format: layouts.depthFormat, depthWriteEnabled: true, depthCompare: "less" },
+    multisample: { count: layouts.samples },
+  });
+  const shadowPipeline = device.createRenderPipelineAsync({
+    label: "terrain-shadow",
+    layout: device.createPipelineLayout({
+      bindGroupLayouts: [layouts.shadowFrame, chunkLayout],
+    }),
+    vertex: { ...vertex, entryPoint: "vsShadow" },
+    primitive: { topology: "triangle-list", cullMode: "back" },
+    depthStencil: {
+      format: "depth32float",
+      depthWriteEnabled: true,
+      depthCompare: "less",
+      depthBias: 2,
+      depthBiasSlopeScale: 2.5,
+    },
+  });
+  const [mainPipeline, shadow] = await Promise.all([pipeline, shadowPipeline]);
+  return { chunkLayout, pipeline: mainPipeline, shadowPipeline: shadow };
+}
+
+const INITIAL_CPU_CHUNKS = 32;
+const INITIAL_BUDGET_MS = 8;
+const PREMESHED_CHUNKS_PER_FRAME = 64;
+const PREMESHED_BUDGET_MS = 6;
 
 export class TerrainRenderer {
   totalQuads = 0;
@@ -28,13 +100,17 @@ export class TerrainRenderer {
   private warmedUp = false;
   private pipeline: GPURenderPipeline;
   private shadowPipeline: GPURenderPipeline;
+  private premeshed: PremeshedChunks | null = null;
+  private premeshedRemaining = 0;
 
   constructor(
     private device: GPUDevice,
     private world: World,
     surface: SurfaceTexture,
-    layouts: Layouts,
+    compiled: TerrainPipelines,
   ) {
+    this.pipeline = compiled.pipeline;
+    this.shadowPipeline = compiled.shadowPipeline;
     const chunkCount = world.chunksX * world.chunksZ;
     this.chunks = Array.from(
       { length: chunkCount },
@@ -55,63 +131,30 @@ export class TerrainRenderer {
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
 
-    const storage = (binding: number, visibility: number): GPUBindGroupLayoutEntry => ({
-      binding,
-      visibility,
-      buffer: { type: "read-only-storage" },
-    });
-    const chunkLayout = device.createBindGroupLayout({
-      entries: [
-        storage(0, GPUShaderStage.VERTEX),
-        storage(1, GPUShaderStage.FRAGMENT),
-        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "uint" } },
-      ],
-    });
     this.bindGroup = device.createBindGroup({
-      layout: chunkLayout,
+      layout: compiled.chunkLayout,
       entries: [
         { binding: 0, resource: { buffer: this.originBuffer } },
         { binding: 1, resource: { buffer: this.paletteBuffer } },
         { binding: 2, resource: surface.view },
       ],
     });
+  }
 
-    const module = device.createShaderModule({ code: terrainShader, label: "terrain" });
-    const vertex: GPUVertexState = {
-      module,
-      entryPoint: "vs",
-      buffers: [{
-        arrayStride: 8,
-        attributes: [
-          { shaderLocation: 0, offset: 0, format: "uint32" },
-          { shaderLocation: 1, offset: 4, format: "uint32" },
-        ],
-      }],
-    };
-    this.pipeline = device.createRenderPipeline({
-      label: "terrain",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, chunkLayout] }),
-      vertex,
-      fragment: { module, entryPoint: "fs", targets: [{ format: layouts.colorFormat }] },
-      primitive: { topology: "triangle-list", cullMode: "back" },
-      depthStencil: { format: layouts.depthFormat, depthWriteEnabled: true, depthCompare: "less" },
-      multisample: { count: layouts.samples },
-    });
-    this.shadowPipeline = device.createRenderPipeline({
-      label: "terrain-shadow",
-      layout: device.createPipelineLayout({
-        bindGroupLayouts: [layouts.shadowFrame, chunkLayout],
-      }),
-      vertex: { ...vertex, entryPoint: "vsShadow" },
-      primitive: { topology: "triangle-list", cullMode: "back" },
-      depthStencil: {
-        format: "depth32float",
-        depthWriteEnabled: true,
-        depthCompare: "less",
-        depthBias: 2,
-        depthBiasSlopeScale: 2.5,
-      },
-    });
+  setPremeshed(premeshed: PremeshedChunks) {
+    this.premeshed = premeshed;
+    let count = 0;
+    for (let i = 0; i < premeshed.verts.length; i++) {
+      if (premeshed.verts[i] !== null) count++;
+    }
+    this.premeshedRemaining = count;
+  }
+
+  hasDirtyChunks(): boolean {
+    for (let i = 0; i < this.chunks.length; i++) {
+      if (this.chunks[i].version !== this.world.chunkVersion[i]) return true;
+    }
+    return false;
   }
 
   setBlocks(blocks: BlockRegistry) {
@@ -156,9 +199,11 @@ export class TerrainRenderer {
     }
     if (!dirty.length) {
       this.warmedUp = true;
+      this.premeshed = null;
+      this.premeshedRemaining = 0;
       return 0;
     }
-    if (this.warmedUp && dirty.length > 1) {
+    if (dirty.length > 1) {
       const cx = this.world.chunksX;
       dirty.sort((a, b) => {
         const ax = (a % cx) * CHUNK + CHUNK / 2 - cameraX;
@@ -168,21 +213,32 @@ export class TerrainRenderer {
         return ax * ax + az * az - (bx * bx + bz * bz);
       });
     }
+    const initial = !this.warmedUp;
+    const flushAll = !Number.isFinite(maxChunks);
+    const cpuLimit = initial ? INITIAL_CPU_CHUNKS : maxChunks;
+    const cpuBudget = initial ? INITIAL_BUDGET_MS : budgetMs;
+    const uploadBudget = initial ? INITIAL_BUDGET_MS : Math.max(budgetMs, PREMESHED_BUDGET_MS);
     let rebuilt = 0;
+    let cpuMeshed = 0;
     const startTime = performance.now();
     for (let d = 0; d < dirty.length; d++) {
-      if (this.warmedUp && (rebuilt >= maxChunks || performance.now() - startTime >= budgetMs)) {
-        break;
-      }
       const i = dirty[d];
       const chunk = this.chunks[i];
       const version = this.world.chunkVersion[i];
       if (chunk.version === version) continue;
-      const verts = meshChunk(
-        this.world,
-        i % this.world.chunksX,
-        Math.floor(i / this.world.chunksX),
-      );
+      const hasPre = this.hasPremeshed(i, version);
+      if (!flushAll) {
+        const elapsed = performance.now() - startTime;
+        if (hasPre) {
+          if (rebuilt >= PREMESHED_CHUNKS_PER_FRAME || elapsed >= uploadBudget) break;
+        } else {
+          if (cpuMeshed >= cpuLimit || elapsed >= cpuBudget) break;
+        }
+      }
+      const preVerts = hasPre ? this.takePremeshed(i, version) : null;
+      const verts = preVerts ??
+        meshChunk(this.world, i % this.world.chunksX, Math.floor(i / this.world.chunksX));
+      if (!preVerts) cpuMeshed++;
       const nextQuads = verts.length / 8;
       this.totalQuads += nextQuads - chunk.quads;
       chunk.quads = nextQuads;
@@ -204,8 +260,34 @@ export class TerrainRenderer {
       this.computeChunkMaxY(i);
       rebuilt++;
     }
-    if (!this.warmedUp) this.warmedUp = true;
+    this.warmedUp = true;
+    if (this.premeshed && (this.premeshedRemaining <= 0 || !this.hasDirtyChunks())) {
+      this.premeshed = null;
+      this.premeshedRemaining = 0;
+    }
     return rebuilt;
+  }
+
+  private hasPremeshed(index: number, version: number): boolean {
+    const premeshed = this.premeshed;
+    if (!premeshed || premeshed.verts[index] === null) return false;
+    if (premeshed.versions[index] !== version) {
+      premeshed.verts[index] = null;
+      this.premeshedRemaining--;
+      return false;
+    }
+    return true;
+  }
+
+  private takePremeshed(index: number, version: number): Uint32Array | null {
+    const premeshed = this.premeshed;
+    if (!premeshed || premeshed.versions[index] !== version) return null;
+    const verts = premeshed.verts[index];
+    if (verts !== null) {
+      premeshed.verts[index] = null;
+      this.premeshedRemaining--;
+    }
+    return verts;
   }
 
   draw(pass: GPURenderPassEncoder, planes: Float32Array) {

@@ -124,24 +124,24 @@ fn disc(dir: vec3f, d: vec3f, r: f32) -> vec4f {
 }
 `;
 
-export class SkyRenderer {
-  private pipeline: GPURenderPipeline;
+export async function compileSky(device: GPUDevice, layouts: Layouts): Promise<GPURenderPipeline> {
+  const module = device.createShaderModule({ code: skyShader, label: "sky" });
+  return await device.createRenderPipelineAsync({
+    label: "sky",
+    layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.shadowFrame] }),
+    vertex: { module, entryPoint: "vs" },
+    fragment: { module, entryPoint: "fs", targets: [{ format: layouts.colorFormat }] },
+    depthStencil: {
+      format: layouts.depthFormat,
+      depthWriteEnabled: false,
+      depthCompare: "less-equal",
+    },
+    multisample: { count: layouts.samples },
+  });
+}
 
-  constructor(device: GPUDevice, layouts: Layouts) {
-    const module = device.createShaderModule({ code: skyShader, label: "sky" });
-    this.pipeline = device.createRenderPipeline({
-      label: "sky",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.shadowFrame] }),
-      vertex: { module, entryPoint: "vs" },
-      fragment: { module, entryPoint: "fs", targets: [{ format: layouts.colorFormat }] },
-      depthStencil: {
-        format: layouts.depthFormat,
-        depthWriteEnabled: false,
-        depthCompare: "less-equal",
-      },
-      multisample: { count: layouts.samples },
-    });
-  }
+export class SkyRenderer {
+  constructor(private pipeline: GPURenderPipeline) {}
 
   draw(pass: GPURenderPassEncoder, frameBindGroup: GPUBindGroup) {
     pass.setPipeline(this.pipeline);

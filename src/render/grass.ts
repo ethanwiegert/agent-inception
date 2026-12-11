@@ -345,6 +345,70 @@ struct Out {
 }
 `;
 
+export interface GrassPipelines {
+  cullLayout: GPUBindGroupLayout;
+  drawLayout: GPUBindGroupLayout;
+  cull: GPUComputePipeline;
+  draw: GPURenderPipeline;
+  flower: GPURenderPipeline;
+}
+
+export async function compileGrass(
+  device: GPUDevice,
+  layouts: Layouts,
+  lightweight: boolean,
+): Promise<GrassPipelines> {
+  const maxBlades = lightweight ? MAX_BLADES_LIGHT : MAX_BLADES;
+  const C = GPUShaderStage.COMPUTE;
+  const cullLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: C, texture: { sampleType: "uint" } },
+      { binding: 1, visibility: C, buffer: { type: "storage" } },
+      { binding: 2, visibility: C, buffer: { type: "storage" } },
+      { binding: 3, visibility: C, buffer: { type: "storage" } },
+      { binding: 4, visibility: C, buffer: { type: "storage" } },
+    ],
+  });
+  const cull = device.createComputePipelineAsync({
+    label: "grass-cull",
+    layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, cullLayout] }),
+    compute: {
+      module: device.createShaderModule({ code: makeCullShader(maxBlades), label: "grass-cull" }),
+      entryPoint: "cull",
+    },
+  });
+  const drawLayout = device.createBindGroupLayout({
+    entries: [{
+      binding: 0,
+      visibility: GPUShaderStage.VERTEX,
+      buffer: { type: "read-only-storage" },
+    }],
+  });
+  const pipelineLayout = device.createPipelineLayout({
+    bindGroupLayouts: [layouts.frame, drawLayout],
+  });
+  const createDrawPipeline = (code: string, label: string) => {
+    const module = device.createShaderModule({ code, label });
+    return device.createRenderPipelineAsync({
+      label,
+      layout: pipelineLayout,
+      vertex: { module, entryPoint: "vs" },
+      fragment: { module, entryPoint: "fs", targets: [{ format: layouts.colorFormat }] },
+      primitive: { topology: "triangle-strip", cullMode: "none" },
+      depthStencil: {
+        format: layouts.depthFormat,
+        depthWriteEnabled: true,
+        depthCompare: "less",
+      },
+      multisample: { count: layouts.samples },
+    });
+  };
+  const draw = createDrawPipeline(makeDrawGrassShader(maxBlades), "grass");
+  const flower = createDrawPipeline(makeDrawFlowerShader(maxBlades), "grass-flowers");
+  const [cullPipeline, drawPipeline, flowerPipeline] = await Promise.all([cull, draw, flower]);
+  return { cullLayout, drawLayout, cull: cullPipeline, draw: drawPipeline, flower: flowerPipeline };
+}
+
 export class GrassRenderer {
   private cullPipeline: GPUComputePipeline;
   private drawPipeline: GPURenderPipeline;
@@ -361,8 +425,8 @@ export class GrassRenderer {
   constructor(
     private device: GPUDevice,
     surface: SurfaceTexture,
-    layouts: Layouts,
-    lightweight = false,
+    lightweight: boolean,
+    compiled: GrassPipelines,
   ) {
     const maxBlades = lightweight ? MAX_BLADES_LIGHT : MAX_BLADES;
     const blades = (this.blades = device.createBuffer({
@@ -384,18 +448,8 @@ export class GrassRenderer {
     device.queue.writeBuffer(this.args, 0, new Uint32Array([5, 0, 0, 0]));
     device.queue.writeBuffer(this.flowerArgs, 0, new Uint32Array([8, 0, 0, 0]));
 
-    const C = GPUShaderStage.COMPUTE;
-    const cullLayout = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: C, texture: { sampleType: "uint" } },
-        { binding: 1, visibility: C, buffer: { type: "storage" } },
-        { binding: 2, visibility: C, buffer: { type: "storage" } },
-        { binding: 3, visibility: C, buffer: { type: "storage" } },
-        { binding: 4, visibility: C, buffer: { type: "storage" } },
-      ],
-    });
     this.cullBindGroup = device.createBindGroup({
-      layout: cullLayout,
+      layout: compiled.cullLayout,
       entries: [
         { binding: 0, resource: surface.view },
         { binding: 1, resource: { buffer: blades } },
@@ -404,51 +458,17 @@ export class GrassRenderer {
         { binding: 4, resource: { buffer: this.flowerArgs } },
       ],
     });
-    this.cullPipeline = device.createComputePipeline({
-      label: "grass-cull",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, cullLayout] }),
-      compute: {
-        module: device.createShaderModule({ code: makeCullShader(maxBlades), label: "grass-cull" }),
-        entryPoint: "cull",
-      },
-    });
-
-    const drawLayout = device.createBindGroupLayout({
-      entries: [{
-        binding: 0,
-        visibility: GPUShaderStage.VERTEX,
-        buffer: { type: "read-only-storage" },
-      }],
-    });
     this.drawBindGroup = device.createBindGroup({
-      layout: drawLayout,
+      layout: compiled.drawLayout,
       entries: [{ binding: 0, resource: { buffer: blades } }],
     });
     this.flowerBindGroup = device.createBindGroup({
-      layout: drawLayout,
+      layout: compiled.drawLayout,
       entries: [{ binding: 0, resource: { buffer: flowers } }],
     });
-    const pipelineLayout = device.createPipelineLayout({
-      bindGroupLayouts: [layouts.frame, drawLayout],
-    });
-    const createDrawPipeline = (code: string, label: string) => {
-      const module = device.createShaderModule({ code, label });
-      return device.createRenderPipeline({
-        label,
-        layout: pipelineLayout,
-        vertex: { module, entryPoint: "vs" },
-        fragment: { module, entryPoint: "fs", targets: [{ format: layouts.colorFormat }] },
-        primitive: { topology: "triangle-strip", cullMode: "none" },
-        depthStencil: {
-          format: layouts.depthFormat,
-          depthWriteEnabled: true,
-          depthCompare: "less",
-        },
-        multisample: { count: layouts.samples },
-      });
-    };
-    this.drawPipeline = createDrawPipeline(makeDrawGrassShader(maxBlades), "grass");
-    this.flowerPipeline = createDrawPipeline(makeDrawFlowerShader(maxBlades), "grass-flowers");
+    this.cullPipeline = compiled.cull;
+    this.drawPipeline = compiled.draw;
+    this.flowerPipeline = compiled.flower;
   }
 
   static candidates(frame: Float32Array, width: number, depth: number, bladesPerBlock: number) {

@@ -84,6 +84,8 @@ interface AgentLightPose {
   body: number | null;
 }
 
+type ReadyHandler = (world: World, caughtUp: number, notice?: string) => void;
+
 export class SimClient {
   world: World | null = null;
   flow: WaterFlow | null = null;
@@ -115,7 +117,15 @@ export class SimClient {
   private glowing = new Set<number>();
   private lightStale = false;
   private agentsHaveEmissiveBody = false;
-  onReady: (world: World, caughtUp: number, notice?: string) => void = () => {};
+  private readyHandler: ReadyHandler | null = null;
+  private pendingReady: Parameters<ReadyHandler> | null = null;
+
+  set onReady(handler: ReadyHandler) {
+    this.readyHandler = handler;
+    const pending = this.pendingReady;
+    this.pendingReady = null;
+    if (pending) handler(...pending);
+  }
 
   get blocks(): BlockRegistry {
     return this.registry.sync(this.catalog);
@@ -282,6 +292,7 @@ export class SimClient {
       this.seed = msg.seed;
       this.slot = msg.slot;
       this.name = msg.name;
+      this.tick = 0;
       this.hasClock = false;
       this.catalog = CatalogMirror.fromSave(msg.catalog);
       const world = World.fromData(msg.world);
@@ -303,7 +314,8 @@ export class SimClient {
       this.prevBodies = this.currBodies = new Float32Array(0);
       this.crops = new Float32Array(0);
       this.cropsVersion++;
-      this.onReady(world, msg.caughtUp, msg.notice);
+      if (this.readyHandler) this.readyHandler(world, msg.caughtUp, msg.notice);
+      else this.pendingReady = [world, msg.caughtUp, msg.notice];
       return;
     }
     if (msg.type === "results") return this.resolve(msg.results);
