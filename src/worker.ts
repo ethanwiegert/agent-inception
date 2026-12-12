@@ -75,6 +75,7 @@ async function handle(msg: ToWorker) {
     case "init": {
       const { notice } = await openWorldSlot(msg.slot, msg.seed, msg.size);
       const s = sim!;
+      s.village.life = false;
       const awayTicks = s.tick
         ? Math.min(MAX_CATCH_UP_TICKS, ((Date.now() - savedAt) / 1000) * TICK_HZ)
         : 0;
@@ -104,7 +105,7 @@ async function handle(msg: ToWorker) {
       saveDirty = true;
       break;
     case "villageLife":
-      sim?.village.setLife(msg.on);
+      sim?.village.setLife(false);
       stateDirty = true;
       saveDirty = true;
       break;
@@ -491,6 +492,7 @@ async function handleSlotOp(req: number, op: SlotOp): Promise<SlotsReply> {
         }
         const unpacked = await unpackWorldImport(op.data);
         if (unpacked.error || !unpacked.data) return await reply({ error: unpacked.error });
+        if (unpacked.data.village) unpacked.data.village.life = false;
         await writeSlot(free, unpacked.data);
         return await reply({ slot: free });
       }

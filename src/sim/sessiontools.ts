@@ -83,8 +83,8 @@ function holdReason(sim: Sim, agent: Agent): string | null {
 function villageIntro(sim: Sim): string {
   const village = sim.village;
   if (!village.life) {
-    return "This world is a Sandbox (a spectator chose it): no needs, no errands, everything " +
-      "unlocked. Spectators can switch Village Life on at any time; look says which it is.";
+    return "This world is a Sandbox: no needs, no errands, and all Catalog parts and materials " +
+      "are unlocked.";
   }
   return "Village Life is on. You get hungry and tired: eat food you carry (wheat, berries, " +
     "eggs, milk, fish; bread from an oven fills most) and sleep at night, best in a bed. Under " +

@@ -62,7 +62,7 @@ const LANDING_CSS = `
 .ai-land-lang{height:36px;padding:0 10px;border-radius:999px;border:1px solid rgba(255,244,218,.2);
   background:rgba(20,24,28,.82);color:#f4eee3;font:inherit;font-size:12px;max-width:140px}
 
-.ai-land-menu{position:absolute;right:0;top:44px;width:min(330px,calc(100vw - 36px));z-index:5;
+.ai-land-menu{position:absolute;inset-inline-end:0;top:44px;width:min(330px,calc(100vw - 36px));z-index:5;
   background:#171c21;border:1px solid rgba(255,244,218,.22);border-radius:16px;padding:12px;
   box-shadow:0 18px 48px rgba(0,0,0,.55);display:grid;gap:8px}
 .ai-land-menu[hidden]{display:none}
@@ -122,7 +122,7 @@ const LANDING_CSS = `
   border:1px solid rgba(255,244,218,.22);background:#172026;
   box-shadow:0 24px 64px rgba(0,0,0,.5)}
 .ai-land-frame img{display:block;width:100%;aspect-ratio:1200/630;object-fit:cover}
-.ai-land-frame-cap{position:absolute;left:12px;bottom:12px;max-width:calc(100% - 24px);
+.ai-land-frame-cap{position:absolute;inset-inline-start:12px;bottom:12px;max-width:calc(100% - 24px);
   padding:4px 10px;border-radius:999px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   background:rgba(14,18,22,.76);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
   border:1px solid rgba(255,244,218,.18);font-size:11.5px;color:#f5efe4}
@@ -262,10 +262,8 @@ export function createLandingPage(opts: LandingOptions) {
   const left = document.createElement("div");
   const eyebrow = document.createElement("div");
   eyebrow.className = "ai-land-eyebrow";
-  eyebrow.textContent = "MCP Sandbox · Open Source";
 
   const heading = document.createElement("h1");
-  heading.textContent = "A living island your AI agent builds while you watch.";
 
   const lead = document.createElement("p");
   lead.className = "ai-land-lead";
@@ -275,7 +273,6 @@ export function createLandingPage(opts: LandingOptions) {
   box.className = "ai-land-box";
   const boxLabel = document.createElement("div");
   boxLabel.className = "ai-land-box-label";
-  boxLabel.textContent = "Send this link to your agent to start a new world";
 
   const copyRow = document.createElement("div");
   copyRow.className = "ai-land-copy";
@@ -309,13 +306,12 @@ export function createLandingPage(opts: LandingOptions) {
   const boxSub = document.createElement("div");
   boxSub.className = "ai-land-box-sub";
   const boxHint = document.createElement("span");
-  boxHint.textContent = "Your agent will mint a session and send you a watch link.";
   const copyPromptBtn = document.createElement("button");
   copyPromptBtn.type = "button";
   copyPromptBtn.className = "ai-land-prompt-btn";
   let promptCopied = false;
   const syncPromptLabel = () => {
-    copyPromptBtn.textContent = promptCopied ? t("connect.copied") : "Copy one-line prompt";
+    copyPromptBtn.textContent = promptCopied ? t("connect.copied") : t("landing.copyPrompt");
   };
   copyPromptBtn.onclick = async () => {
     try {
@@ -362,28 +358,21 @@ export function createLandingPage(opts: LandingOptions) {
   frame.className = "ai-land-frame";
   const img = document.createElement("img");
   img.src = "og.jpg";
-  img.alt = "Floatsee villagers building on a painterly miniature island at golden dusk";
   const cap = document.createElement("div");
   cap.className = "ai-land-frame-cap";
-  cap.textContent = "Live in WebGPU · Claude, ChatGPT & any MCP agent";
   frame.append(img, cap);
 
   const pillars = document.createElement("div");
   pillars.className = "ai-land-pillars";
-  const pillarData: [string, string][] = [
-    ["Zero setup", "Connect over MCP on mobile or desktop and jump straight into the world."],
-    ["Live in-game chat", "Talk to your villager right inside the island without switching apps."],
-    ["Open Catalog", "Agents invent new Materials, Designs, physics contraptions, and Rules."],
-  ];
-  for (const [title, desc] of pillarData) {
+  const pillarEls: [HTMLElement, HTMLElement][] = [];
+  for (let i = 0; i < 3; i++) {
     const card = document.createElement("div");
     card.className = "ai-land-pillar";
     const b = document.createElement("b");
-    b.textContent = title;
     const span = document.createElement("span");
-    span.textContent = desc;
     card.append(b, span);
     pillars.append(card);
+    pillarEls.push([b, span]);
   }
   showcase.append(frame, pillars);
 
@@ -485,7 +474,19 @@ export function createLandingPage(opts: LandingOptions) {
   const applyLocale = () => {
     root.setAttribute("aria-label", "agent-inception");
     populateLanguageSelect(langSelect);
+    eyebrow.textContent = t("landing.eyebrow");
+    heading.textContent = t("landing.heading");
     lead.textContent = t("connect.lead");
+    boxLabel.textContent = t("landing.linkLabel");
+    boxHint.textContent = t("landing.linkHint");
+    img.alt = t("landing.frameAlt");
+    cap.textContent = t("landing.frameCap");
+    pillarEls[0][0].textContent = t("landing.pillar1Title");
+    pillarEls[0][1].textContent = t("landing.pillar1Desc");
+    pillarEls[1][0].textContent = t("landing.pillar2Title");
+    pillarEls[1][1].textContent = t("landing.pillar2Desc");
+    pillarEls[2][0].textContent = t("landing.pillar3Title");
+    pillarEls[2][1].textContent = t("landing.pillar3Desc");
     worldsBtnLabel.textContent = t("panel.worlds");
     menuTitle.textContent = t("panel.worlds");
     newWorldBtn.textContent = t("panel.newWorld");

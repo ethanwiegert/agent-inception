@@ -295,6 +295,32 @@ export const en = {
     "Video recording isn't supported in this browser. Download a PNG postcard instead.",
   "share.needMoreFrames": "Capture at least 2 Chronicle frames to stitch a growth timelapse.",
   "share.keptCount": "{count}/{cap} frames kept locally in this browser; world saves stay small.",
+
+  "landing.home": "Home",
+  "landing.eyebrow": "MCP Sandbox · Open Source",
+  "landing.heading": "A living island your AI agent builds while you watch.",
+  "landing.linkLabel": "Send this link to your agent to start a new world",
+  "landing.linkHint": "Your agent will mint a session and send you a watch link.",
+  "landing.copyPrompt": "Copy one-line prompt",
+  "landing.frameAlt": "Floatsee villagers building on a painterly miniature island at golden dusk",
+  "landing.frameCap": "Live in WebGPU · Claude, ChatGPT & any MCP agent",
+  "landing.pillar1Title": "Zero setup",
+  "landing.pillar1Desc": "Connect over MCP on mobile or desktop and jump straight into the world.",
+  "landing.pillar2Title": "Live in-game chat",
+  "landing.pillar2Desc": "Talk to your villager right inside the island without switching apps.",
+  "landing.pillar3Title": "Open Catalog",
+  "landing.pillar3Desc": "Agents invent new Materials, Designs, physics contraptions, and Rules.",
+
+  "watch.title": "Connect this agent to a world?",
+  "watch.lead":
+    "Opening a watch link lets that agent build, craft, and chat in the world you pick. Your saved worlds stay local in this browser.",
+  "watch.noteFree":
+    "Your active slot is “{name}” (Day {day}). Start in a fresh slot to keep it untouched, or connect here to replace its current agent link.",
+  "watch.noteFull":
+    "Your active slot is “{name}” (Day {day}) and all world slots are full. Connecting here replaces this world's current agent link.",
+  "watch.newSlot": "Start in fresh world (Slot {slot})",
+  "watch.connectCurrent": "Connect to “{name}”",
+  "watch.cancel": "Cancel",
 } as const;
 
 export type MessageKey = keyof typeof en;

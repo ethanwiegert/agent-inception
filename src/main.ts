@@ -169,7 +169,6 @@ if (config.weatherPreset !== null) {
     preset: config.weatherPreset,
   });
 }
-if (config.sandbox !== undefined) client.send({ type: "villageLife", on: !config.sandbox });
 addEventListener("visibilitychange", () => {
   if (!document.hidden) return;
   client.send({ type: "save" });
@@ -558,7 +557,7 @@ shareStudio = createShareStudio({
           ? t(LEVEL_LABEL_KEY[v.level as keyof typeof LEVEL_LABEL_KEY])
           : v.level)
         : t("panel.sandbox")
-      : t("panel.levelCamp");
+      : t("panel.sandbox");
     return {
       slot: client.slot,
       seed: client.seed,

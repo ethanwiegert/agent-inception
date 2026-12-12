@@ -325,6 +325,8 @@ export function createDevPanel(on: DevHandlers) {
   };
 
   const applyStaticLocale = () => {
+    homeBtn.title = t("landing.home");
+    homeBtn.setAttribute("aria-label", t("landing.home"));
     connectLbl.textContent = t("panel.connectAgent");
     syncSoundIcon();
     shareBtn.title = t("share.open");

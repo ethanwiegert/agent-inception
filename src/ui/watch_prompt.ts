@@ -1,3 +1,4 @@
+import { onLocaleChange, t } from "../i18n.ts";
 import { injectStyles } from "./dom.ts";
 
 export type WatchChoice =
@@ -47,26 +48,50 @@ export function askWatchTarget(opts: WatchPromptOptions): Promise<WatchChoice> {
     card.setAttribute("aria-modal", "true");
 
     const title = document.createElement("h1");
-    title.textContent = "Connect this agent to a world?";
-
     const lead = document.createElement("p");
-    lead.textContent =
-      "Opening a watch link lets that agent build, craft, and chat in the world you pick. " +
-      "Your saved worlds stay local in this browser.";
-
     const note = document.createElement("div");
     note.className = "note";
-    note.textContent = opts.freeSlot !== null
-      ? `Your active slot is "${opts.worldName}" (Day ${opts.day}). Start in a fresh slot to ` +
-        "keep it untouched, or connect here to replace its current agent link."
-      : `Your active slot is "${opts.worldName}" (Day ${opts.day}) and all world slots are full. ` +
-        "Connecting here replaces this world's current agent link.";
 
     const actions = document.createElement("div");
     actions.className = "actions";
 
+    let freshBtn: HTMLButtonElement | null = null;
+    if (opts.freeSlot !== null) {
+      freshBtn = document.createElement("button");
+      freshBtn.type = "button";
+      freshBtn.className = "primary";
+      freshBtn.onclick = () => finish({ action: "new-slot", slot: opts.freeSlot! });
+      actions.append(freshBtn);
+    }
+
+    const replaceBtn = document.createElement("button");
+    replaceBtn.type = "button";
+    if (opts.freeSlot === null) replaceBtn.className = "primary";
+    replaceBtn.onclick = () => finish({ action: "replace" });
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "ghost";
+    cancelBtn.onclick = () => finish({ action: "cancel" });
+
+    const applyLocale = () => {
+      title.textContent = t("watch.title");
+      lead.textContent = t("watch.lead");
+      note.textContent = opts.freeSlot !== null
+        ? t("watch.noteFree", { name: opts.worldName, day: opts.day })
+        : t("watch.noteFull", { name: opts.worldName, day: opts.day });
+      if (freshBtn && opts.freeSlot !== null) {
+        freshBtn.textContent = t("watch.newSlot", { slot: opts.freeSlot + 1 });
+      }
+      replaceBtn.textContent = t("watch.connectCurrent", { name: opts.worldName });
+      cancelBtn.textContent = t("watch.cancel");
+    };
+    applyLocale();
+    const unsub = onLocaleChange(applyLocale);
+
     const finish = (choice: WatchChoice) => {
       removeEventListener("keydown", onKey);
+      unsub();
       root.remove();
       resolve(choice);
     };
@@ -75,27 +100,6 @@ export function askWatchTarget(opts: WatchPromptOptions): Promise<WatchChoice> {
       if (e.key === "Escape") finish({ action: "cancel" });
     };
     addEventListener("keydown", onKey);
-
-    if (opts.freeSlot !== null) {
-      const freshBtn = document.createElement("button");
-      freshBtn.type = "button";
-      freshBtn.className = "primary";
-      freshBtn.textContent = `Start in fresh world (Slot ${opts.freeSlot + 1})`;
-      freshBtn.onclick = () => finish({ action: "new-slot", slot: opts.freeSlot! });
-      actions.append(freshBtn);
-    }
-
-    const replaceBtn = document.createElement("button");
-    replaceBtn.type = "button";
-    if (opts.freeSlot === null) replaceBtn.className = "primary";
-    replaceBtn.textContent = `Connect to "${opts.worldName}"`;
-    replaceBtn.onclick = () => finish({ action: "replace" });
-
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "ghost";
-    cancelBtn.textContent = "Cancel";
-    cancelBtn.onclick = () => finish({ action: "cancel" });
 
     actions.append(replaceBtn, cancelBtn);
     card.append(title, lead, note, actions);
