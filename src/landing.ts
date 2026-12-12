@@ -34,10 +34,9 @@ const LANDING_CSS = `
   flex:1;gap:28px}
 .ai-land-nav{display:flex;align-items:center;justify-content:space-between;gap:12px;
   flex-wrap:wrap;padding:4px 0}
-.ai-land-brand{display:inline-flex;align-items:center;gap:9px;font-weight:700;font-size:16px;
+.ai-land-brand{display:inline-flex;align-items:center;gap:10px;font-weight:700;font-size:16px;
   letter-spacing:-.015em;color:#faf4e8}
-.ai-land-brand .mark{width:10px;height:10px;border-radius:50%;background:#9ad88c;
-  box-shadow:0 0 12px rgba(154,216,140,.75)}
+.ai-land-brand .mark{width:28px;height:28px;display:block;flex:none}
 .ai-land-nav-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;position:relative}
 .ai-land-link{color:rgba(244,238,227,.78);text-decoration:none;font-size:13px;font-weight:500;
   padding:6px 10px;border-radius:999px;transition:background .15s,color .15s}
@@ -166,7 +165,11 @@ export function createLandingPage(opts: LandingOptions) {
   nav.className = "ai-land-nav";
   const brand = document.createElement("div");
   brand.className = "ai-land-brand";
-  const mark = Object.assign(document.createElement("span"), { className: "mark" });
+  const mark = Object.assign(document.createElement("img"), {
+    className: "mark",
+    src: "favicon.svg",
+    alt: "",
+  });
   brand.append(mark, bdi("agent-inception", "ltr"));
 
   const navRight = document.createElement("div");
