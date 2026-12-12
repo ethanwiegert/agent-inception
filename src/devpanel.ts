@@ -25,6 +25,7 @@ export interface DevHandlers {
   quality: (q: "auto" | "low" | "medium" | "high") => void;
   sound: (muted: boolean) => void;
   share?: () => void;
+  home?: () => void;
 }
 
 export interface DevStatus {
@@ -179,7 +180,19 @@ export function createDevPanel(on: DevHandlers) {
     "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z",
   ]));
 
-  bar.append(connectBtn, soundBtn, shareBtn, settingsBtn);
+  const homeBtn = document.createElement("button");
+  homeBtn.type = "button";
+  homeBtn.className = "ai-hud-btn icon";
+  homeBtn.title = "Home";
+  homeBtn.setAttribute("aria-label", "Home");
+  homeBtn.append(svgIcon([
+    "M3 10.5L12 3l9 7.5",
+    "M5.5 9.5V20h13V9.5",
+  ]));
+  homeBtn.onclick = () => on.home?.();
+  if (!on.home) homeBtn.hidden = true;
+
+  bar.append(homeBtn, connectBtn, soundBtn, shareBtn, settingsBtn);
 
   const villagers = document.createElement("div");
   villagers.className = "ai-villagers";

@@ -24,6 +24,7 @@ export interface AppConfig {
   shareBase: string | null;
   paired: boolean;
   watchSecret: string | null;
+  skipLanding: boolean;
 }
 
 export function httpsOrigin(raw: string | null): string | null {
@@ -67,6 +68,10 @@ export function parseAppConfig(): AppConfig {
   const shareBase = devHost && !bridgeUrl ? httpsOrigin(params.get("share")) : null;
   const paired = !bridgeUrl &&
     (!devHost || params.get("relay") === "1" || !!shareBase || !!watchSecret);
+  const skipLanding = headless || !!watchSecret ||
+    ["play", "seed", "slot", "time", "speed", "weather", "sandbox", "quality", "debug"].some((k) =>
+      params.has(k)
+    );
 
   return {
     params,
@@ -90,5 +95,6 @@ export function parseAppConfig(): AppConfig {
     shareBase,
     paired,
     watchSecret,
+    skipLanding,
   };
 }

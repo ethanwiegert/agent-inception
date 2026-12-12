@@ -13,6 +13,8 @@ export interface GpuSessionCallbacks {
 }
 
 export function showFatal(message: string) {
+  const landing = document.querySelector<HTMLElement>(".ai-landing");
+  if (landing) landing.hidden = true;
   const el = document.getElementById("fatal")!;
   el.textContent = message;
   const retry = document.getElementById("fatal-retry") as HTMLButtonElement | null;

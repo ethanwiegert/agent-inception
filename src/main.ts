@@ -21,6 +21,7 @@ import {
   setLocale,
   t,
 } from "./i18n.ts";
+import { createLandingPage } from "./landing.ts";
 import { Overlay } from "./overlay.ts";
 import { createFrameStats } from "./perf.ts";
 import { pref, setPref } from "./prefs.ts";
@@ -37,7 +38,7 @@ import {
   WorldResources,
 } from "./render/renderer.ts";
 import { createShareStudio } from "./sharestudio.ts";
-import { FIRE_STRIDE } from "./sim/protocol.ts";
+import { FIRE_STRIDE, type SlotInfo } from "./sim/protocol.ts";
 import { mcpTools, TOOL_DEFS } from "./sim/tooldefs.ts";
 import { SimClient } from "./simclient.ts";
 import { createSupportLinks } from "./support.ts";
@@ -72,12 +73,42 @@ applyDocumentLocale();
 onLocaleChange(applyDocumentLocale);
 if (!config.headless) createSupportLinks();
 
+const relay = relayFor(location.origin);
+const client = new SimClient(config.seed, config.startSlot, config.size);
+let panelSink: {
+  worlds: (slots: SlotInfo[], current: number) => void;
+  notice: (text: string) => void;
+} | null = null;
+let landing: ReturnType<typeof createLandingPage> | null = null;
+
+const worldManager = createWorldManager(client, {
+  worlds: (slots, current) => {
+    landing?.worlds(slots, current);
+    panelSink?.worlds(slots, current);
+  },
+  notice: (text) => {
+    if (landing?.open) landing.notice(text);
+    else panelSink?.notice(text);
+  },
+});
+
+if (!config.headless) {
+  landing = createLandingPage({
+    startUrl: () => `${config.shareBase ?? relay.http}/mcp`,
+    onEnter: () => setPref("welcomed", "1"),
+    worlds: worldManager.handlers,
+  });
+  if (!config.skipLanding) {
+    landing.show();
+    void worldManager.refresh();
+  }
+}
+
 const gpuSession = GpuSession.create(canvas, {
   devHost: config.devHost,
   headless: config.headless,
   mobile: config.mobile,
 });
-const client = new SimClient(config.seed, config.startSlot, config.size);
 const meshPool = new MeshPool();
 bakeMaterialTiles();
 const gpu = await gpuSession;
@@ -359,6 +390,7 @@ async function handleTool(
     sessionAgents.delete(session);
     void whoIs(session);
     if (connectCard.open) connectCard.close();
+    if (landing?.open) landing.hide();
   }
   if (ANNOUNCED_TOOLS.has(name) && reply.isError) {
     overlay.log(label, `${name}: ${clip(reply.text, 160)}`, true);
@@ -379,7 +411,6 @@ function linkSecret(slot: number, fresh = false): string {
   return secret;
 }
 
-const relay = relayFor(location.origin);
 let pendingWatchSecret = config.watchSecret;
 if (pendingWatchSecret) {
   const cleanUrl = new URL(location.href);
@@ -430,16 +461,12 @@ async function startLink() {
       }
     },
   });
-  if (!fromInvite && !pref("welcomed") && !config.headless) {
+  if (!fromInvite && !landing?.open && !pref("welcomed") && !config.headless) {
     connectCard.show();
     setPref("welcomed", "1");
   }
 }
 
-const worldManager = createWorldManager(client, {
-  worlds: (slots, current) => panel.worlds(slots, current),
-  notice: (text) => panel.notice(text),
-});
 const panel = createDevPanel({
   quality: (q) => {
     if (governor.setUserQuality(q)) applyQualityToRenderer();
@@ -454,7 +481,14 @@ const panel = createDevPanel({
   follow: toggleFollow,
   sound: (muted) => sound.setMuted(muted),
   share: () => shareStudio?.toggle(),
+  home: landing
+    ? () => {
+      void worldManager.refresh();
+      landing?.show();
+    }
+    : undefined,
 });
+panelSink = panel;
 
 const chatBar = config.headless
   ? null
