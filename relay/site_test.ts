@@ -11,7 +11,7 @@ import {
   withOrigin,
 } from "./site.ts";
 import { RELAY_ORIGIN } from "./core.ts";
-import worker, { RoomObject } from "./worker.ts";
+import worker, { INVITE_TTL_MS, RoomObject } from "./worker.ts";
 import { mcpTools } from "../src/sim/tooldefs.ts";
 
 const repo = (path: string) => new URL(`../${path}`, import.meta.url);
@@ -62,11 +62,17 @@ Deno.test("site: filled-in pages carry the same security headers as web/_headers
 
 function site(files: Record<string, string>, siteUrl?: string) {
   const seen: Request[] = [];
+  let roomHits = 0;
   const env = {
     SITE_URL: siteUrl,
     ROOMS: {
       idFromName: () => null,
-      get: () => ({ fetch: () => Promise.resolve(new Response("room")) }),
+      get: () => ({
+        fetch: () => {
+          roomHits++;
+          return Promise.resolve(new Response("room"));
+        },
+      }),
     },
     ASSETS: {
       fetch(req: Request) {
@@ -85,7 +91,7 @@ function site(files: Record<string, string>, siteUrl?: string) {
   };
   const get = (path: string, init?: RequestInit) =>
     worker.fetch(new Request(`https://w.example${path}`, init), env as never);
-  return { get, seen };
+  return { get, seen, roomHits: () => roomHits };
 }
 
 Deno.test("worker: fills in the site's address on its pages, with the site's headers", async () => {
@@ -161,8 +167,8 @@ Deno.test("worker: the home page answers agents in Markdown and says where it is
   assertEquals([seen.at(-1)!.method, new URL(seen.at(-1)!.url).pathname], ["POST", "/"]);
 });
 
-Deno.test("worker: invalid world links return 404 while /mcp mints mobile-first watch sessions", async () => {
-  const { get, seen } = site({}, "https://ai.example");
+Deno.test("worker: invalid world links return 404 while /mcp filters stateless probes at edge", async () => {
+  const { get, seen, roomHits } = site({}, "https://ai.example");
   const bad = await get("/mcp/not-a-code", { method: "POST", body: "{}" });
   assertEquals(bad.status, 404);
   const text = await bad.text();
@@ -171,13 +177,49 @@ Deno.test("worker: invalid world links return 404 while /mcp mints mobile-first 
 
   assertEquals((await get("/mcp", { method: "GET" })).status, 405);
   assertEquals((await get("/mcp", { method: "DELETE" })).status, 204);
-  assertEquals((await get("/mcp", { method: "POST", body: "{}" })).status, 200);
+  // Sessionless probes and invalid bodies must NOT allocate a Durable Object:
+  assertEquals((await get("/mcp", { method: "POST", body: "{}" })).status, 202);
+  assertEquals((await get("/mcp", { method: "POST", body: "{bad json" })).status, 400);
+  assertEquals(
+    (await get("/mcp", {
+      method: "POST",
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    })).status,
+    200,
+  );
+  assertEquals(
+    (await get("/mcp", {
+      method: "POST",
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "join" },
+      }),
+    })).status,
+    400,
+  );
+  assertEquals(roomHits(), 0);
+  // Only an actual JSON-RPC `initialize` allocates a new Durable Object:
+  assertEquals(
+    (await get("/mcp", {
+      method: "POST",
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-06-18" },
+      }),
+    })).status,
+    200,
+  );
+  assertEquals(roomHits(), 1);
   assertEquals((await get("/tab/not-a-code")).status, 404);
   assertEquals(seen.length, 0);
   assertEquals(await (await get("/mcp/abcdefghijklmnopqrstuv")).text(), "room");
 });
 
-Deno.test("worker: universal /mcp and expired /mcp/<code> mint watch links and route calls after claim", async () => {
+Deno.test("worker: universal /mcp and expired /mcp/<code> enforce single-claim invites and alarm TTL cleanup", async () => {
   type MemSocket = WebSocket & {
     attachment: unknown;
     sent: string[];
@@ -204,7 +246,16 @@ Deno.test("worker: universal /mcp and expired /mcp/<code> mint watch links and r
     };
     return [mk(), mk()] as const;
   };
-  const rooms = new Map<string, { obj: RoomObject; sockets: MemSocket[] }>();
+  let clock = 1_700_000_000_000;
+  const rooms = new Map<
+    string,
+    {
+      obj: RoomObject;
+      sockets: MemSocket[];
+      store: Map<string, unknown>;
+      getAlarm: () => number | null;
+    }
+  >();
   const env = {
     SITE_URL: "https://ai.example",
     ROOMS: {
@@ -215,6 +266,7 @@ Deno.test("worker: universal /mcp and expired /mcp/<code> mint watch links and r
         if (!entry) {
           const store = new Map<string, unknown>();
           const sockets: MemSocket[] = [];
+          let alarmAt: number | null = null;
           const state = {
             acceptWebSocket(ws: WebSocket) {
               sockets.push(ws as MemSocket);
@@ -226,9 +278,28 @@ Deno.test("worker: universal /mcp and expired /mcp/<code> mint watch links and r
                 store.set(key, val);
                 return Promise.resolve();
               },
+              delete: (key: string) => Promise.resolve(store.delete(key)),
+              deleteAll: () => {
+                store.clear();
+                alarmAt = null;
+                return Promise.resolve();
+              },
+              setAlarm: (t: number | Date) => {
+                alarmAt = typeof t === "number" ? t : t.getTime();
+                return Promise.resolve();
+              },
+              deleteAlarm: () => {
+                alarmAt = null;
+                return Promise.resolve();
+              },
             },
           };
-          entry = { obj: new RoomObject(state, env as never), sockets };
+          entry = {
+            obj: new RoomObject(state, env as never, { now: () => clock, graceWaitMs: 0 }),
+            sockets,
+            store,
+            getAlarm: () => alarmAt,
+          };
           rooms.set(name, entry);
         }
         return entry.obj;
@@ -260,7 +331,8 @@ Deno.test("worker: universal /mcp and expired /mcp/<code> mint watch links and r
       env as never,
     );
 
-  // 1) Universal /mcp flow: initialize -> tools/list -> tools/call("join") returns #watch= link.
+  // 1) Universal /mcp flow: initialize -> tools/list -> tools/call("join") returns #watch= link,
+  //    and schedules an expiration alarm; if unclaimed after TTL, alarm() deletes all DO storage.
   const initRes = await post("/mcp", {
     jsonrpc: "2.0",
     id: 1,
@@ -284,7 +356,27 @@ Deno.test("worker: universal /mcp and expired /mcp/<code> mint watch links and r
   );
   assert(watchMatch, joinInvite.result.content[0].text);
 
-  // 2) Expired /mcp/<oldcode> flow: mints a fresh watch link without hijacking oldcode, then proxies!
+  const { pairingCode } = await import("./core.ts");
+  const universalCode = await pairingCode(watchMatch[1]);
+  const universalRoom = rooms.get(universalCode)!;
+  assertEquals(universalRoom.getAlarm(), clock + INVITE_TTL_MS);
+
+  // Advance past invite TTL and run alarm: unclaimed room wipes all SQLite state cleanly.
+  clock += INVITE_TTL_MS + 1000;
+  await universalRoom.obj.alarm();
+  assertEquals(universalRoom.store.size, 0);
+  assertEquals(universalRoom.getAlarm(), null);
+  const expiredJoin = await (await post("/mcp", {
+    jsonrpc: "2.0",
+    id: 4,
+    method: "tools/call",
+    params: { name: "join", arguments: { name: "Pip" } },
+  }, sid)).json();
+  assertEquals(expiredJoin.result.isError, true);
+  assert(!expiredJoin.result.content[0].text.includes("#watch="));
+
+  // 2) Expired /mcp/<oldcode> flow: mints a fresh watch link without hijacking oldcode, proxies
+  //    after claim, and NEVER re-issues the claimed secret if that tab later closes.
   const oldCode = "BBBBBBBBBBBBBBBBBBBBBB";
   const expInit = await post(`/mcp/${oldCode}`, {
     jsonrpc: "2.0",
@@ -305,7 +397,6 @@ Deno.test("worker: universal /mcp and expired /mcp/<code> mint watch links and r
   const expSecret = expMatch[1];
 
   // Tab opens the watch link and connects to the newly minted room code.
-  const { pairingCode } = await import("./core.ts");
   const mintedCode = await pairingCode(expSecret);
   assert(mintedCode !== oldCode);
   const upgrade = await worker.fetch(
@@ -322,6 +413,7 @@ Deno.test("worker: universal /mcp and expired /mcp/<code> mint watch links and r
     JSON.stringify({ type: "hello", secret: expSecret, tools: mcpTools() }),
   );
   assert(tabSock.sent.some((m) => m.includes('"welcome"')));
+  assertEquals(mintedRoom.store.get("claimed"), true);
 
   // Next call to expired /mcp/<oldcode> with the same session forwards cleanly to the new tab!
   const callPromise = post(`/mcp/${oldCode}`, {
@@ -346,6 +438,20 @@ Deno.test("worker: universal /mcp and expired /mcp/<code> mint watch links and r
   );
   const finalRes = await (await callPromise).json();
   assertEquals(finalRes.result.content[0].text, "Welcome, Moss.");
+
+  // Once the claimed tab closes, a subsequent call to /mcp/<oldcode> must NOT re-issue the
+  // previously claimed #watch= secret or chain another forward room.
+  mintedRoom.obj.webSocketClose(tabSock);
+  mintedRoom.sockets.length = 0;
+  const afterClose = await (await post(`/mcp/${oldCode}`, {
+    jsonrpc: "2.0",
+    id: 4,
+    method: "tools/call",
+    params: { name: "look", arguments: {} },
+  }, expSid)).json();
+  assertEquals(afterClose.result.isError, true);
+  assert(!afterClose.result.content[0].text.includes("#watch="));
+  assert(!afterClose.result.content[0].text.includes(expSecret));
 });
 
 Deno.test("worker: an itch embed may attach to a room; a random site is refused", async () => {

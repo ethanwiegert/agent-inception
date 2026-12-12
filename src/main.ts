@@ -44,6 +44,7 @@ import { SimClient } from "./simclient.ts";
 import { createSupportLinks } from "./support.ts";
 import { createChatBar } from "./ui/chat_bar.ts";
 import { WEATHER_PRESET_CLOUDS } from "./ui/dom.ts";
+import { askWatchTarget } from "./ui/watch_prompt.ts";
 import { createWorldManager } from "./worlds.ts";
 
 const QUIET_TOOLS = new Set([
@@ -434,13 +435,65 @@ const connectCard = createConnectCard(
   },
 );
 
+let linkStarted = false;
+
 async function startLink() {
+  if (linkStarted) return;
+  linkStarted = true;
   const fromInvite = pendingWatchSecret;
   pendingWatchSecret = null;
   let secret: string | null = null;
+  let claimedInvite = false;
   if (fromInvite) {
-    secret = fromInvite;
-    ephemeral = !setPref(`link.${client.slot}`, fromInvite);
+    const { slots } = await client.slots({ op: "list" });
+    const matchingSlot = slots.find((s) => pref(`link.${s.slot}`) === fromInvite);
+    if (matchingSlot && matchingSlot.slot !== client.slot) {
+      await client.slots({ op: "save" });
+      setPref("slot", String(matchingSlot.slot));
+      const url = new URL(location.href);
+      url.searchParams.delete("seed");
+      url.searchParams.delete("slot");
+      url.searchParams.set("play", "1");
+      location.href = url.href;
+      return;
+    }
+    const savedSecret = pref(`link.${client.slot}`);
+    const currentInfo = slots[client.slot];
+    const alreadySame = savedSecret === fromInvite;
+    const freshSlot = !savedSecret && (!currentInfo || currentInfo.empty);
+    if (alreadySame || freshSlot || config.headless) {
+      secret = fromInvite;
+      claimedInvite = true;
+      ephemeral = !setPref(`link.${client.slot}`, fromInvite);
+    } else {
+      const free = slots.find((s) => s.empty && !pref(`link.${s.slot}`)) ??
+        slots.find((s) => s.empty) ?? null;
+      const occupied = currentInfo && !currentInfo.empty ? currentInfo : null;
+      const choice = await askWatchTarget({
+        worldName: client.name || occupied?.name || `World ${client.slot + 1}`,
+        day: client.day || occupied?.day || 1,
+        freeSlot: free ? free.slot : null,
+      });
+      if (choice.action === "new-slot") {
+        await client.slots({ op: "save" });
+        setPref(`link.${choice.slot}`, fromInvite);
+        setPref("slot", String(choice.slot));
+        const url = new URL(location.href);
+        url.searchParams.delete("seed");
+        url.searchParams.delete("slot");
+        url.searchParams.set("play", "1");
+        url.searchParams.set("seed", String((Math.random() * 1e6) | 0));
+        location.href = url.href;
+        return;
+      }
+      if (choice.action === "replace") {
+        secret = fromInvite;
+        claimedInvite = true;
+        ephemeral = !setPref(`link.${client.slot}`, fromInvite);
+      } else if (config.paired) {
+        secret = linkSecret(client.slot);
+      }
+    }
   } else if (config.paired) {
     secret = linkSecret(client.slot);
   }
@@ -455,13 +508,13 @@ async function startLink() {
     onState: (state) => {
       linkState = state;
       connectCard.update();
-      if (fromInvite && state === "connected" && !announcedInvite) {
+      if (claimedInvite && state === "connected" && !announcedInvite) {
         announcedInvite = true;
         overlay.log(t("feed.world"), t("connect.stateConnected"));
       }
     },
   });
-  if (!fromInvite && !landing?.open && !pref("welcomed") && !config.headless) {
+  if (!claimedInvite && !landing?.open && !pref("welcomed") && !config.headless) {
     connectCard.show();
     setPref("welcomed", "1");
   }
@@ -528,10 +581,11 @@ shareStudio = createShareStudio({
 
 client.onReady = (world, caughtUp, notice) => {
   setPref("slot", String(client.slot));
-  if (config.params.has("seed") || config.params.has("slot")) {
+  if (config.params.has("seed") || config.params.has("slot") || config.params.has("play")) {
     const url = new URL(location.href);
     url.searchParams.delete("seed");
     url.searchParams.delete("slot");
+    url.searchParams.delete("play");
     history.replaceState(null, "", url);
   }
   if (notice) {
