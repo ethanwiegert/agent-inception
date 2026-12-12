@@ -124,6 +124,16 @@ async function handle(msg: ToWorker) {
       stateDirty = true;
       saveDirty = true;
       break;
+    case "chat":
+      if (!sim) break;
+      try {
+        sim.board.chat(msg.text, msg.for);
+      } catch (e) {
+        const text = `couldn't send message: ${e instanceof Error ? e.message : e}`;
+        sim.events.push({ type: "board", agent: 0, wish: 0, text });
+      }
+      stateDirty = true;
+      break;
     case "forgetSessions":
       sim?.forgetSessions();
       stateDirty = true;

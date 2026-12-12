@@ -58,7 +58,7 @@ export interface Layouts {
   samples: number;
 }
 
-const LOD_DISTANCES: Record<Quality, number> = { low: 28, medium: 48, high: 75 };
+const LOD_DISTANCES: Record<Quality, number> = { low: 22, medium: 46, high: 75 };
 
 export interface RendererOptions {
   lightweight?: boolean;
@@ -308,7 +308,8 @@ export class Renderer {
   private lightweightTier: boolean;
   private stampStarted = false;
   private destroyed = false;
-  private deferredCompile: Promise<void> | null = null;
+  private sceneCompile: Promise<void> | null = null;
+  private qualityCompile: Promise<void> | null = null;
 
   constructor(
     private device: GPUDevice,
@@ -381,14 +382,20 @@ export class Renderer {
     this.timer = device.features.has("timestamp-query") ? new GpuTimer(device) : null;
   }
 
-  get deferredReady(): boolean {
+  get sceneReady(): boolean {
     return (
       this.models !== null &&
       this.decals !== null &&
       this.crops !== null &&
       this.particles !== null &&
       this.rain !== null &&
-      this.life !== null &&
+      this.life !== null
+    );
+  }
+
+  get deferredReady(): boolean {
+    return (
+      this.sceneReady &&
       this.post.hasBloom &&
       this.compiled.depthDown !== null &&
       this.compiled.ao !== null &&
@@ -625,28 +632,30 @@ export class Renderer {
     this.stats.fieldMapMs = performance.now() - fieldStart;
     this.cropLooks.update(scene.crops, scene.cropsVersion, scene.catalog);
     this.crops?.update(this.cropLooks.blades, this.cropLooks.version);
-    this.bodies.instances.clear();
-    this.decals?.clear();
-    buildBodies(
-      scene.agents,
-      time,
-      this.bodies.instances,
-      this.bodyModels,
-      scene.catalog,
-      this.decals ?? undefined,
-      scene.animals,
-      scene.weather.rain,
-      scene.fires,
-      timeOfDay,
-    );
-    buildAnimals(scene.animals, time, this.bodies.instances, this.faunaModels, scene.catalog);
-    buildFish(scene.schools, this.world, time, this.bodies.instances, this.fishModels);
-    if (scene.objects) {
-      buildObjects(scene.objects, scene.bodies, this.bodies.instances, this.floraModels);
+    if (this.models) {
+      this.bodies.instances.clear();
+      this.decals?.clear();
+      buildBodies(
+        scene.agents,
+        time,
+        this.bodies.instances,
+        this.bodyModels,
+        scene.catalog,
+        this.decals ?? undefined,
+        scene.animals,
+        scene.weather.rain,
+        scene.fires,
+        timeOfDay,
+      );
+      buildAnimals(scene.animals, time, this.bodies.instances, this.faunaModels, scene.catalog);
+      buildFish(scene.schools, this.world, time, this.bodies.instances, this.fishModels);
+      if (scene.objects) {
+        buildObjects(scene.objects, scene.bodies, this.bodies.instances, this.floraModels);
+      }
+      this.models.upload(this.bodies);
+      this.decals?.upload();
+      this.updateFlora(scene, time);
     }
-    this.models?.upload(this.bodies);
-    this.decals?.upload();
-    this.updateFlora(scene, time);
     this.stats.bodyInstances = this.bodies.instances.count;
     this.stats.floraInstances = this.flora.instances.count + this.groundCover.instances.count;
     this.stats.estVramMB = this.estimateVramMB();
@@ -846,23 +855,77 @@ export class Renderer {
     this.models?.upload(this.groundCover);
   }
 
-  compileDeferredPipelines(outputFormats: readonly GPUTextureFormat[]): Promise<void> {
-    if (this.deferredCompile) {
-      return this.deferredCompile.then(() =>
-        this.destroyed
-          ? undefined
-          : Promise.all(outputFormats.map((format) => this.post.precompile(format))).then(() => {})
-      );
-    }
-    const run = this.runDeferredPipelines(outputFormats);
-    this.deferredCompile = run;
+  compileScenePipelines(): Promise<void> {
+    if (this.sceneCompile) return this.sceneCompile;
+    const run = this.runScenePipelines();
+    this.sceneCompile = run;
     run.catch(() => {
-      if (this.deferredCompile === run) this.deferredCompile = null;
+      if (this.sceneCompile === run) this.sceneCompile = null;
     });
     return run;
   }
 
-  private async runDeferredPipelines(outputFormats: readonly GPUTextureFormat[]): Promise<void> {
+  compileQualityPipelines(outputFormats: readonly GPUTextureFormat[] = []): Promise<void> {
+    if (this.qualityCompile) {
+      return this.qualityCompile.then(() =>
+        this.destroyed || !outputFormats.length
+          ? undefined
+          : Promise.all(outputFormats.map((format) => this.post.precompile(format))).then(() => {})
+      );
+    }
+    const run = this.runQualityPipelines(outputFormats);
+    this.qualityCompile = run;
+    run.catch(() => {
+      if (this.qualityCompile === run) this.qualityCompile = null;
+    });
+    return run;
+  }
+
+  compileDeferredPipelines(outputFormats: readonly GPUTextureFormat[]): Promise<void> {
+    return Promise.all([
+      this.compileScenePipelines(),
+      this.compileQualityPipelines(outputFormats),
+    ]).then(() => {});
+  }
+
+  private async runScenePipelines(): Promise<void> {
+    const compiled = this.compiled;
+    await Promise.all([
+      compiled.models ??
+        compileModels(this.device, compiled.layouts).then((p) => (compiled.models = p)),
+      compiled.decals ??
+        compileDecals(this.device, compiled.layouts).then((p) => (compiled.decals = p)),
+      compiled.crops ??
+        compileCrops(this.device, compiled.layouts).then((p) => (compiled.crops = p)),
+      compiled.particles ??
+        compileParticles(this.device, compiled.layouts).then((p) => (compiled.particles = p)),
+      compiled.rain ??
+        compileRain(this.device, compiled.layouts).then((p) => (compiled.rain = p)),
+      compiled.life ??
+        compileLife(this.device, compiled.layouts).then((p) => (compiled.life = p)),
+    ]);
+    if (this.destroyed) return;
+    if (compiled.models && !this.models) {
+      this.models = new ModelRenderer(this.device, this.library, compiled.models);
+      if (this.flora.instances.count) this.models.upload(this.flora);
+      if (this.groundCover.instances.count) this.models.upload(this.groundCover);
+    }
+    if (compiled.decals && !this.decals) {
+      this.decals = new FloatseeDecals(this.device, compiled.decals);
+    }
+    if (compiled.crops && !this.crops) this.crops = new CropRenderer(this.device, compiled.crops);
+    if (compiled.particles && !this.particles) {
+      this.particles = new ParticleRenderer(this.device, compiled.particles);
+    }
+    if (compiled.rain && !this.rain) {
+      this.rain = new RainRenderer(this.device, this.surface, compiled.rain);
+    }
+    if (compiled.life && !this.life) {
+      this.life = new LifeRenderer(this.device, this.surface, compiled.life);
+    }
+  }
+
+  private async runQualityPipelines(outputFormats: readonly GPUTextureFormat[]): Promise<void> {
     const compiled = this.compiled;
     const { water } = compiled;
     const high = true;
@@ -884,39 +947,8 @@ export class Renderer {
           compiled.shafts = p;
           return p.march.compileRest();
         }),
-      compiled.models ??
-        compileModels(this.device, compiled.layouts).then((p) => (compiled.models = p)),
-      compiled.decals ??
-        compileDecals(this.device, compiled.layouts).then((p) => (compiled.decals = p)),
-      compiled.crops ??
-        compileCrops(this.device, compiled.layouts).then((p) => (compiled.crops = p)),
-      compiled.particles ??
-        compileParticles(this.device, compiled.layouts).then((p) => (compiled.particles = p)),
-      compiled.rain ??
-        compileRain(this.device, compiled.layouts).then((p) => (compiled.rain = p)),
-      compiled.life ??
-        compileLife(this.device, compiled.layouts).then((p) => (compiled.life = p)),
       ...outputFormats.map((format) => this.post.precompile(format)),
     ]);
-    if (this.destroyed) return;
-    if (compiled.models && !this.models) {
-      this.models = new ModelRenderer(this.device, this.library, compiled.models);
-      if (this.flora.instances.count) this.models.upload(this.flora);
-      if (this.groundCover.instances.count) this.models.upload(this.groundCover);
-    }
-    if (compiled.decals && !this.decals) {
-      this.decals = new FloatseeDecals(this.device, compiled.decals);
-    }
-    if (compiled.crops && !this.crops) this.crops = new CropRenderer(this.device, compiled.crops);
-    if (compiled.particles && !this.particles) {
-      this.particles = new ParticleRenderer(this.device, compiled.particles);
-    }
-    if (compiled.rain && !this.rain) {
-      this.rain = new RainRenderer(this.device, this.surface, compiled.rain);
-    }
-    if (compiled.life && !this.life) {
-      this.life = new LifeRenderer(this.device, this.surface, compiled.life);
-    }
   }
 
   private estimateVramMB(): number {

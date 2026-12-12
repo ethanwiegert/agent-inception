@@ -198,3 +198,36 @@ Deno.test("board: the same Wishes and replies give the same world", () => {
   };
   assertEquals(play(), play());
 });
+
+Deno.test("chat: spectator chat wakes wait and listen immediately and surfaces on join", () => {
+  const sim = new Sim(1337, { sizeX: 256, sizeZ: 256, genVersion: 1 });
+  sim.board.chat("Make me a cozy lighthouse!");
+  const joined = ok(run(sim, "a", "join", { name: "Fern" }));
+  assert(joined.includes("Startup task (5–10 min"), joined);
+  assert(joined.includes("how you see your human"), joined);
+  assert(joined.includes("Make me a cozy lighthouse!"), joined);
+
+  const waitCall = nextCall++;
+  callTool(sim, "a", "wait", { seconds: 30 }, waitCall);
+  for (let i = 0; i < 5; i++) sim.step();
+  assert(!sim.results.some((r) => r.callId === waitCall));
+  sim.board.chat("Can you plant flowers too?", "fern");
+  for (let i = 0; i < 3; i++) sim.step();
+  const waitRes = sim.results.find((r) => r.callId === waitCall);
+  assert(waitRes && !waitRes.isError, "wait woke early on chat");
+  assert(waitRes.text.includes("Can you plant flowers too?"), waitRes.text);
+  assert(sim.events.some((e) => e.type === "chat" && e.to === "Fern"));
+
+  const listenCall = nextCall++;
+  callTool(sim, "a", "listen", { seconds: 30 }, listenCall);
+  for (let i = 0; i < 4; i++) sim.step();
+  assert(!sim.results.some((r) => r.callId === listenCall));
+  sim.board.chat("Awesome job!");
+  for (let i = 0; i < 3; i++) sim.step();
+  const listenRes = sim.results.find((r) => r.callId === listenCall);
+  assert(listenRes && !listenRes.isError, "listen woke early on chat");
+  assert(listenRes.text.includes("Awesome job!"), listenRes.text);
+
+  const quiet = ok(run(sim, "a", "listen", { seconds: 1 }));
+  assert(quiet.includes("No new chat messages"), quiet);
+});

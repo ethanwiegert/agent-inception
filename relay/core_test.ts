@@ -406,3 +406,33 @@ Deno.test("relay: a tab's tool list is cleaned and kept for after a restart", as
   const res = await again.handleMcp(post({ jsonrpc: "2.0", id: 3, method: "tools/list" }, session));
   assertEquals((await res.json()).result.tools.length, 3);
 });
+
+Deno.test("relay: session room codes round-trip and graceWaitMs rides out brief mobile tab reconnects", async () => {
+  const { makeSessionForCode, sessionRoomCode, watchUrl } = await import("./core.ts");
+  const { parseWatchSecret } = await import("../src/config.ts");
+  const secret = newSecret();
+  const code = await pairingCode(secret);
+  const sid = makeSessionForCode(code);
+  assertEquals(sessionRoomCode(sid), code);
+  assertEquals(sessionRoomCode("not-a-code"), null);
+  assertEquals(parseWatchSecret("", `#watch=${secret}`), secret);
+  assertEquals(parseWatchSecret(`?watch=${secret}`, ""), secret);
+  assertEquals(parseWatchSecret("?watch=short", ""), null);
+  assertEquals(watchUrl("https://ai.example", secret), `https://ai.example/#watch=${secret}`);
+
+  const room = new Room({ code, tools: TOOLS, graceWaitMs: 300 });
+  const tab1 = new FakeTab();
+  await room.message(tab1, JSON.stringify({ type: "hello", secret, tools: TOOLS }));
+  room.closed(tab1);
+
+  const session = await init(room);
+  const pending = call(room, session, "look", {});
+  setTimeout(() => {
+    const tab2 = new FakeTab();
+    void room.message(tab2, JSON.stringify({ type: "hello", secret, tools: TOOLS })).then(() =>
+      answer(room, tab2, "back online!")
+    );
+  }, 20);
+  const res = await pending;
+  assertEquals(res.result, { content: [{ type: "text", text: "back online!" }], isError: false });
+});

@@ -42,8 +42,19 @@ export function cleanText(raw: unknown, what: string, optional = false): string 
   return text;
 }
 
+export const CHAT_MAX_TEXT = 240;
+const MAX_RECENT_CHAT = 20;
+const CHAT_JOIN_WINDOW_TICKS = TICK_HZ * 120;
+
+export interface ChatMessage {
+  text: string;
+  for: string | null;
+  tick: number;
+}
+
 export class Board {
   wishes: Wish[] = [];
+  recentChat: ChatMessage[] = [];
   serial = 0;
   version = 0;
 
@@ -51,6 +62,45 @@ export class Board {
 
   get open(): Wish[] {
     return this.wishes.filter((wish) => !wish.done);
+  }
+
+  chat(raw: unknown, forName: string | null = null): ChatMessage {
+    const sim = this.sim;
+    if (typeof raw !== "string") throw new Error("A chat message is a string of text.");
+    const text = plainText(raw);
+    if (!text) throw new Error("Message is empty.");
+    if (text.length > CHAT_MAX_TEXT) {
+      throw new Error(`Message is ${text.length} characters; at most ${CHAT_MAX_TEXT}.`);
+    }
+    let target: Agent | null = null;
+    if (forName !== null && forName !== "") {
+      const lowered = String(forName).toLowerCase();
+      target = sim.agents.find((agent) => agent.name.toLowerCase() === lowered) ?? null;
+      if (!target) throw new Error(`No villager is called ${forName}.`);
+    }
+    const msg: ChatMessage = { text, for: target?.name ?? null, tick: sim.tick };
+    this.recentChat.push(msg);
+    if (this.recentChat.length > MAX_RECENT_CHAT) this.recentChat.shift();
+    const note = `Chat from the human watching${target ? " (to you)" : ""}: “${text}” ` +
+      "(Reply out loud with say and act on it if you like.)";
+    for (const agent of target ? [target] : sim.agents) {
+      agent.notes.push(note);
+      agent.chatPending = true;
+    }
+    sim.events.push({
+      type: "chat",
+      agent: 0,
+      text,
+      ...(target ? { to: target.name } : {}),
+    });
+    return msg;
+  }
+
+  recentChatFor(agentName: string): ChatMessage[] {
+    const cutoff = this.sim.tick - CHAT_JOIN_WINDOW_TICKS;
+    return this.recentChat.filter((m) =>
+      m.tick >= cutoff && (!m.for || m.for.toLowerCase() === agentName.toLowerCase())
+    );
   }
 
   pin(raw: unknown, forName: string | null = null): Wish {
@@ -80,7 +130,10 @@ export class Board {
     this.version++;
     const note = `A spectator pinned a Wish on the Notice Board${target ? " for you" : ""}: ` +
       `#${wish.id} “${text}” (board to read and reply; a Wish is never an order).`;
-    for (const agent of target ? [target] : sim.agents) agent.notes.push(note);
+    for (const agent of target ? [target] : sim.agents) {
+      agent.notes.push(note);
+      agent.chatPending = true;
+    }
     sim.events.push({
       type: "board",
       agent: 0,

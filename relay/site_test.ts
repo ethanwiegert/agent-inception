@@ -161,18 +161,191 @@ Deno.test("worker: the home page answers agents in Markdown and says where it is
   assertEquals([seen.at(-1)!.method, new URL(seen.at(-1)!.url).pathname], ["POST", "/"]);
 });
 
-Deno.test("worker: an MCP client without a world link learns where links come from", async () => {
+Deno.test("worker: invalid world links return 404 while /mcp mints mobile-first watch sessions", async () => {
   const { get, seen } = site({}, "https://ai.example");
-  for (const path of ["/mcp", "/mcp/", "/mcp/not-a-code"]) {
-    const res = await get(path, { method: "POST", body: "{}" });
-    assertEquals(res.status, 404, path);
-    const text = await res.text();
-    assertEquals(text, noWorldText("https://ai.example"));
-    assert(text.includes("https://ai.example/llms.txt") && text.includes("/mcp/<code>"), text);
-  }
+  const bad = await get("/mcp/not-a-code", { method: "POST", body: "{}" });
+  assertEquals(bad.status, 404);
+  const text = await bad.text();
+  assertEquals(text, noWorldText("https://ai.example"));
+  assert(text.includes("https://ai.example/llms.txt") && text.includes("/mcp/<code>"), text);
+
+  assertEquals((await get("/mcp", { method: "GET" })).status, 405);
+  assertEquals((await get("/mcp", { method: "DELETE" })).status, 204);
+  assertEquals((await get("/mcp", { method: "POST", body: "{}" })).status, 200);
   assertEquals((await get("/tab/not-a-code")).status, 404);
   assertEquals(seen.length, 0);
   assertEquals(await (await get("/mcp/abcdefghijklmnopqrstuv")).text(), "room");
+});
+
+Deno.test("worker: universal /mcp and expired /mcp/<code> mint watch links and route calls after claim", async () => {
+  type MemSocket = WebSocket & {
+    attachment: unknown;
+    sent: string[];
+    serializeAttachment(v: unknown): void;
+    deserializeAttachment(): unknown;
+  };
+  const makePair = () => {
+    const mk = (): MemSocket => {
+      const sock: MemSocket = {
+        attachment: null,
+        sent: [],
+        send(text: string) {
+          sock.sent.push(text);
+        },
+        close() {},
+        serializeAttachment(v: unknown) {
+          sock.attachment = v;
+        },
+        deserializeAttachment() {
+          return sock.attachment;
+        },
+      } as unknown as MemSocket;
+      return sock;
+    };
+    return [mk(), mk()] as const;
+  };
+  const rooms = new Map<string, { obj: RoomObject; sockets: MemSocket[] }>();
+  const env = {
+    SITE_URL: "https://ai.example",
+    ROOMS: {
+      idFromName: (name: string) => name,
+      get(id: unknown) {
+        const name = String(id);
+        let entry = rooms.get(name);
+        if (!entry) {
+          const store = new Map<string, unknown>();
+          const sockets: MemSocket[] = [];
+          const state = {
+            acceptWebSocket(ws: WebSocket) {
+              sockets.push(ws as MemSocket);
+            },
+            getWebSockets: () => sockets,
+            storage: {
+              get: <T>(key: string) => Promise.resolve(store.get(key) as T | undefined),
+              put: (key: string, val: unknown) => {
+                store.set(key, val);
+                return Promise.resolve();
+              },
+            },
+          };
+          entry = { obj: new RoomObject(state, env as never), sockets };
+          rooms.set(name, entry);
+        }
+        return entry.obj;
+      },
+    },
+    ASSETS: { fetch: () => Promise.resolve(new Response("ok")) },
+  };
+  (globalThis as unknown as { WebSocketPair: new () => { 0: WebSocket; 1: WebSocket } })
+    .WebSocketPair = class {
+      0: WebSocket;
+      1: WebSocket;
+      constructor() {
+        const [a, b] = makePair();
+        this[0] = a;
+        this[1] = b;
+      }
+    };
+
+  const post = (path: string, body: unknown, session?: string) =>
+    worker.fetch(
+      new Request(`https://ai.example${path}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(session ? { "mcp-session-id": session } : {}),
+        },
+        body: JSON.stringify(body),
+      }),
+      env as never,
+    );
+
+  // 1) Universal /mcp flow: initialize -> tools/list -> tools/call("join") returns #watch= link.
+  const initRes = await post("/mcp", {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: { protocolVersion: "2025-06-18" },
+  });
+  assertEquals(initRes.status, 200);
+  const sid = initRes.headers.get("mcp-session-id")!;
+  const listRes = await post("/mcp", { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid);
+  assert((await listRes.json()).result.tools.some((t: { name: string }) => t.name === "listen"));
+
+  const joinInvite = await (await post("/mcp", {
+    jsonrpc: "2.0",
+    id: 3,
+    method: "tools/call",
+    params: { name: "join", arguments: { name: "Pip" } },
+  }, sid)).json();
+  assertEquals(joinInvite.result.isError, false);
+  const watchMatch = joinInvite.result.content[0].text.match(
+    /https:\/\/ai\.example\/#watch=([\w-]+)/,
+  );
+  assert(watchMatch, joinInvite.result.content[0].text);
+
+  // 2) Expired /mcp/<oldcode> flow: mints a fresh watch link without hijacking oldcode, then proxies!
+  const oldCode = "BBBBBBBBBBBBBBBBBBBBBB";
+  const expInit = await post(`/mcp/${oldCode}`, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: { protocolVersion: "2025-06-18" },
+  });
+  const expSid = expInit.headers.get("mcp-session-id")!;
+  const expInvite = await (await post(`/mcp/${oldCode}`, {
+    jsonrpc: "2.0",
+    id: 2,
+    method: "tools/call",
+    params: { name: "join", arguments: { name: "Moss" } },
+  }, expSid)).json();
+  assertEquals(expInvite.result.isError, false);
+  const expMatch = expInvite.result.content[0].text.match(/https:\/\/ai\.example\/#watch=([\w-]+)/);
+  assert(expMatch, expInvite.result.content[0].text);
+  const expSecret = expMatch[1];
+
+  // Tab opens the watch link and connects to the newly minted room code.
+  const { pairingCode } = await import("./core.ts");
+  const mintedCode = await pairingCode(expSecret);
+  assert(mintedCode !== oldCode);
+  const upgrade = await worker.fetch(
+    new Request(`https://ai.example/tab/${mintedCode}`, {
+      headers: { upgrade: "websocket", origin: "https://ai.example" },
+    }),
+    env as never,
+  );
+  assertEquals(upgrade.status, 101);
+  const mintedRoom = rooms.get(mintedCode)!;
+  const tabSock = mintedRoom.sockets[0];
+  await mintedRoom.obj.webSocketMessage(
+    tabSock,
+    JSON.stringify({ type: "hello", secret: expSecret, tools: mcpTools() }),
+  );
+  assert(tabSock.sent.some((m) => m.includes('"welcome"')));
+
+  // Next call to expired /mcp/<oldcode> with the same session forwards cleanly to the new tab!
+  const callPromise = post(`/mcp/${oldCode}`, {
+    jsonrpc: "2.0",
+    id: 3,
+    method: "tools/call",
+    params: { name: "join", arguments: { name: "Moss" } },
+  }, expSid);
+  for (let i = 0; i < 50 && !tabSock.sent.some((m) => m.includes('"call"')); i++) {
+    await new Promise((r) => setTimeout(r, 1));
+  }
+  const callMsg = JSON.parse(tabSock.sent.find((m) => m.includes('"call"'))!);
+  assertEquals(callMsg.name, "join");
+  await mintedRoom.obj.webSocketMessage(
+    tabSock,
+    JSON.stringify({
+      type: "result",
+      id: callMsg.id,
+      content: [{ type: "text", text: "Welcome, Moss." }],
+      isError: false,
+    }),
+  );
+  const finalRes = await (await callPromise).json();
+  assertEquals(finalRes.result.content[0].text, "Welcome, Moss.");
 });
 
 Deno.test("worker: an itch embed may attach to a room; a random site is refused", async () => {

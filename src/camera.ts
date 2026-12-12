@@ -21,6 +21,7 @@ const CAMERA_CSS = `
   -webkit-tap-highlight-color:transparent;touch-action:manipulation}
 @media (hover:hover){.ai-cam button:hover{background:rgba(36,33,46,.78);border-color:rgba(255,244,218,.52)}}
 @media (pointer:coarse){.ai-cam{gap:8px}.ai-cam button{width:42px;height:42px;font-size:16px}}
+@media (max-width:640px){.ai-cam{bottom:calc(66px + env(safe-area-inset-bottom))}}
 .ai-cam button.on{border-color:#b8df90;background:rgba(36,58,36,.78)}
 .ai-cam .needle{display:inline-block;transition:none;color:#f09c8a}
 `;

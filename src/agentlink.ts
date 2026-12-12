@@ -86,11 +86,19 @@ export async function connectLink(o: LinkOptions & { socketUrl?: string }): Prom
     };
   };
 
-  const retakeIfReplaced = () => {
-    if (state === "replaced" && !document.hidden) open();
+  const resumeNow = () => {
+    if (document.hidden) return;
+    if (state === "replaced" || state === "offline") open();
+    else if (
+      socket && socket.readyState !== WebSocket.OPEN && socket.readyState !== WebSocket.CONNECTING
+    ) {
+      open();
+    }
   };
-  addEventListener("focus", retakeIfReplaced);
-  document.addEventListener("visibilitychange", retakeIfReplaced);
+  addEventListener("focus", resumeNow);
+  addEventListener("pageshow", resumeNow);
+  addEventListener("online", resumeNow);
+  document.addEventListener("visibilitychange", resumeNow);
   open();
 
   return {

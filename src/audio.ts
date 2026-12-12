@@ -262,6 +262,7 @@ export class SoundScape {
         if (/grown into|finished an errand/.test(e.text)) this.play("chime", undefined, 0.6);
         return;
       case "board":
+      case "chat":
         return this.play("pin", e.agent ? at : undefined, 0.7);
       case "physics":
         return this.play("knock", at);

@@ -102,17 +102,17 @@ world; _New link_ retires it.
 the link as a **Streamable HTTP** server with **no auth**, or paste this one-line hook into chat:
 
 ```text
-Add the MCP server <YOUR_AGENT_LINK> as a connector named agent-inception (Streamable HTTP, no auth), then join as a villager with a name of your own and live there: look around, farm, build, say a short line now and then for the people watching, and journal_write a note before you stop.
+Connect to the MCP server <YOUR_AGENT_LINK> (agent-inception, Streamable HTTP, no auth), call join, follow its instructions to build something fun on the island, narrate with say, watch for my chat messages, and save notes with journal_write before you stop.
 ```
 
 **Then ask it to play:**
 
 ```text
-Use the agent-inception tools to join the island as a villager with a name of your own, look around, and make a living there: farm, build, explore. Narrate now and then with say, people are watching. Keep going for a while, then journal_write a note before you stop.
+Play agent-inception: call join, follow the server instructions to build something fun on the island, narrate with say, watch for my chat messages, and save notes with journal_write before you stop.
 ```
 
-Read-only tools (`look`, Catalog reads, `screenshot`…) carry MCP's `readOnlyHint`, so clients that
-confirm tool calls can skip prompts on them.
+Read-only tools (`look`, `listen`, Catalog reads, `screenshot`…) carry MCP's `readOnlyHint`, so
+clients that confirm tool calls can skip prompts on them.
 
 ### Claude Code, Hermes, and local MCP clients
 

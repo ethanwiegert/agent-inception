@@ -77,8 +77,26 @@ const HANDLERS: Record<string, Handler> = {
   wait(_sim, agent, args) {
     const ticks = Math.round(Math.min(60, Math.max(1, Number(args.seconds) || 1)) * TICK_HZ);
     return (function* () {
-      for (let i = 0; i < ticks; i++) yield;
+      for (let i = 0; i < ticks; i++) {
+        if (agent.chatPending) return "The human watching sent you a message.";
+        yield;
+      }
       return `You rest a while. ${inventoryText(agent)}`;
+    })();
+  },
+
+  listen(_sim, agent, args) {
+    const raw = args.seconds === undefined ? 30 : Number(args.seconds);
+    const ticks = Math.round(Math.min(60, Math.max(1, Number.isFinite(raw) ? raw : 30)) * TICK_HZ);
+    return (function* () {
+      for (let i = 0; i < ticks; i++) {
+        if (agent.chatPending || agent.notes.length) {
+          return "The human watching sent you a message.";
+        }
+        yield;
+      }
+      return "No new chat messages from the human yet. Keep working on something fun, explore, " +
+        "or call listen again to stay ready for chat.";
     })();
   },
 

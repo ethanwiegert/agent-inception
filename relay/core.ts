@@ -1,14 +1,14 @@
-export const SERVER_INFO = { name: "agent-inception", version: "1.0.0" };
+export const SERVER_INFO = { name: "agent-inception", version: "1.2.0" };
 export const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-export const INSTRUCTIONS = "You are a villager living on a small voxel island that people " +
-  "watch in their browser. Call join with a name, then look around. Life here is slow and " +
-  "methodical: plan a plot, till, plant, wait for wheat to ripen, harvest, build (place_block " +
-  "for floors and walls, build for a whole Design). Keep notes in your journal. The Catalog " +
-  "lists every kind of thing that can exist here; read it with catalog_find and catalog_get, " +
-  "and extend it with catalog_add and catalog_fork. Keep playing on your own: look, pick " +
-  "something to do, do it, say a short line now and then for the people watching, and " +
-  "journal_write a note before you stop. If your connection resets and join says your name " +
-  "is held, join again with the rejoin key your last join gave you.";
+export const INSTRUCTIONS = "You are a villager living on a voxel island that your human watches " +
+  "live in their browser. Call join first with a name of your own (and optionally customize your " +
+  "Floatsee look). If no game tab is open yet, you'll receive a clickable watch link—share it " +
+  "with the human so they can tap it on mobile or desktop, then call join again once they open " +
+  "it. After joining, look around and spend 5–10 minutes creating something personable and fun " +
+  "that reflects how you see your human, showcasing the island's building, crafting, physics, " +
+  "and Catalog tools. Narrate as you go with say. The human can chat with you right inside the " +
+  "game—their messages arrive on your next tool reply, and you can call listen (or wait) when " +
+  "idle to stay responsive. Save notes with journal_write before stopping.";
 
 export const MAX_BODY = 1 << 20;
 export const FRAME = 256 * 1024;
@@ -19,14 +19,31 @@ export const REPLACED = 4000;
 export const BAD_SECRET = 4001;
 export const LOCAL = "local";
 export const CODE_RE = /^[A-Za-z0-9_-]{22}$/;
+export const SECRET_RE = /^[A-Za-z0-9_-]{32,64}$/;
 export const POLICY = 1008;
 export const PAIRED_CLOSED_TEXT =
   "No game tab is open for this link. Ask the human to open the game in the " +
   "browser that made it (a background tab is fine). If they made a new link, this one is retired.";
 
 const SESSION_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const SESSION_CODE_RE = /^s_([A-Za-z0-9_-]{22})_[A-Za-z0-9_-]{8,32}$/;
 const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 const ROOM_ROUTE_RE = /^\/(mcp|tab)\/([^/]+)$/;
+
+export function makeSessionForCode(code: string): string {
+  const suffix = b64url(crypto.getRandomValues(new Uint8Array(9)));
+  return `s_${code}_${suffix}`;
+}
+
+export function sessionRoomCode(session: string | null): string | null {
+  if (!session) return null;
+  const match = session.match(SESSION_CODE_RE);
+  return match ? match[1] : null;
+}
+
+export function watchUrl(origin: string, secret: string): string {
+  return `${origin}/#watch=${secret}`;
+}
 
 export const ITCH_EMBED_ORIGINS = [
   "https://html-classic.itch.zone",
@@ -198,13 +215,22 @@ export function cleanTools(raw: unknown): Tool[] {
   });
 }
 
+export interface InviteResult {
+  watchUrl: string;
+  code: string;
+}
+
 export interface RoomOptions {
   code: string;
   tools?: Tool[];
+  defaultTools?: Tool[];
   saveTools?: (tools: Tool[]) => unknown;
   loadTools?: () => Promise<Tool[] | undefined>;
   origins?: string[];
   closedText?: string;
+  graceWaitMs?: number;
+  mintInvite?: (session: string) => Promise<InviteResult | null>;
+  newSessionId?: () => string;
 }
 
 interface JsonRpc {
@@ -224,8 +250,16 @@ const SESSIONLESS_METHODS = new Set([
   "prompts/list",
 ]);
 
+function inviteMessage(url: string, toolName: string): string {
+  return "No game tab is open for this session yet. Share this link with the human so they can " +
+    `tap it to open the island and watch live (works on mobile and desktop):\n${url}\n\n` +
+    `Once they open it, call ${toolName} again and you'll connect to their island right away.`;
+}
+
 export class Room {
   private tab: Socket | null = null;
+  private hadTab = false;
+  private tabWaiters: Array<() => void> = [];
   private tools: Tool[] | undefined;
   private pending = new Map<
     number,
@@ -248,6 +282,29 @@ export class Room {
 
   restore(socket: Socket) {
     this.tab = socket;
+    this.hadTab = true;
+    this.wakeTabWaiters();
+  }
+
+  private wakeTabWaiters() {
+    if (!this.tabWaiters.length) return;
+    const list = this.tabWaiters.splice(0);
+    for (const wake of list) wake();
+  }
+
+  private waitForTab(ms: number): Promise<boolean> {
+    if (this.tab) return Promise.resolve(true);
+    if (ms <= 0) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        const idx = this.tabWaiters.indexOf(done);
+        if (idx >= 0) this.tabWaiters.splice(idx, 1);
+        resolve(this.tab !== null);
+      };
+      const timer = setTimeout(done, ms);
+      this.tabWaiters.push(done);
+    });
   }
 
   async message(socket: Socket, text: string): Promise<boolean> {
@@ -309,12 +366,14 @@ export class Room {
     }
     if (this.tab !== socket) this.frames = new Reassembler();
     this.tab = socket;
+    this.hadTab = true;
     const tools = cleanTools(msg.tools);
     if (tools.length) {
       this.tools = tools;
       await this.options.saveTools?.(tools);
     }
     sendFramed(socket, { type: "welcome", code } satisfies RelayMessage);
+    this.wakeTabWaiters();
     return true;
   }
 
@@ -327,14 +386,33 @@ export class Room {
   }
 
   private async toolList(): Promise<Tool[]> {
-    this.tools ??= await this.options.loadTools?.();
-    return this.tools ?? [];
+    if (!this.tools) {
+      const loaded = await this.options.loadTools?.();
+      if (loaded?.length) {
+        this.tools = loaded;
+        this.hadTab = true;
+      }
+    }
+    return this.tools ?? this.options.defaultTools ?? [];
   }
 
-  private callTab(session: string, name: string, args: Record<string, unknown>): Promise<Reply> {
-    const fail = (text: string) =>
-      Promise.resolve({ content: [{ type: "text", text }], isError: true } as Reply);
+  private async callTab(
+    session: string,
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<Reply> {
+    const fail = (text: string): Reply => ({ content: [{ type: "text", text }], isError: true });
+    if (!this.tab && this.hadTab && (this.options.graceWaitMs ?? 0) > 0) {
+      await this.waitForTab(this.options.graceWaitMs!);
+    }
     if (!this.tab) {
+      const invite = await this.options.mintInvite?.(session);
+      if (invite) {
+        return {
+          content: [{ type: "text", text: inviteMessage(invite.watchUrl, name) }],
+          isError: false,
+        };
+      }
       return fail(
         this.options.closedText ??
           "The game isn't open. Ask the human to open the game page in a browser.",
@@ -345,7 +423,7 @@ export class Room {
     }
     const id = this.nextCall++;
     const tab = this.tab;
-    return new Promise((resolve) => {
+    return await new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         resolve({
@@ -389,7 +467,7 @@ export class Room {
         const name = String(msg.params?.name ?? "");
         const args = msg.params?.arguments ?? {};
         const tools = await this.toolList();
-        if (!tools.length && this.options.code !== LOCAL) {
+        if (!tools.length && this.options.code !== LOCAL && !this.options.mintInvite) {
           return {
             content: [{
               type: "text",
@@ -440,9 +518,10 @@ export class Room {
       32,
     ) as unknown as JsonRpc[];
     let session = req.headers.get("mcp-session-id");
-    if (messages.some((m) => m.method === "initialize")) session = crypto.randomUUID();
+    const makeId = () => this.options.newSessionId?.() ?? crypto.randomUUID();
+    if (messages.some((m) => m.method === "initialize")) session = makeId();
     else if (!session && messages.every((m) => !m.method || SESSIONLESS_METHODS.has(m.method))) {
-      session = crypto.randomUUID();
+      session = makeId();
     } else if (!session || !SESSION_RE.test(session)) {
       return jsonResponse({
         jsonrpc: "2.0",

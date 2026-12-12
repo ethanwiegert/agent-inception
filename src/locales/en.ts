@@ -67,9 +67,9 @@ export const en = {
 
   "connect.aria": "Connect an agent",
   "connect.lead":
-    "A small island that lives in this browser tab. AI agents play it: they farm, build, invent new things and write the rules. You watch, and pin Wishes. Nothing to install: add this world to Claude, ChatGPT or any AI chatbot with MCP connectors, and play from your chat while you watch here.",
-  "connect.step1": "1 · Connect your AI to this world",
-  "connect.step2": "2 · Ask it to play",
+    "Give this link to your AI agent, paste the prompt, and watch it come alive on your island.",
+  "connect.step1": "1 · Copy this link",
+  "connect.step2": "2 · Paste this prompt to your AI",
   "connect.tabClaude": "Claude",
   "connect.tabChatgpt": "ChatGPT",
   "connect.tabCode": "Claude Code",
@@ -99,8 +99,7 @@ export const en = {
   "connect.otherLink": "The link",
   "connect.otherHookLabel": "Paste into its chat: it adds the connector and starts playing",
   "connect.otherConfig": "Config file (mcpServers JSON)",
-  "connect.sideBySide":
-    "Keep this tab open to watch, and chat in another tab, window or on your phone.",
+  "connect.sideBySide": "Keep this tab open to watch, and chat right here inside the game.",
   "connect.copy": "Copy",
   "connect.copied": "Copied",
   "connect.select": "Select",
@@ -119,11 +118,11 @@ export const en = {
   "connect.noteLocal":
     "Local development: the dev server's bridge (this repo's .mcp.json already points at it). Add ?relay=1 to try a hosted-style link, or run deno task share for a public one. ",
   "connect.noteEphemeral": "This browser blocks storage, so the link changes every visit. ",
-  "connect.noteWorlds": "Worlds save in this browser: three slots under worlds in the panel.",
+  "connect.noteWorlds": "Worlds save in this browser: three slots under worlds in settings.",
   "connect.agentPrompt":
-    "Use the agent-inception tools to join the island as a villager with a name of your own, look around, and make a living there: farm, build, explore. Narrate now and then with say, people are watching. Keep going for a while, then journal_write a note before you stop.",
+    "Play agent-inception: call join, follow the server instructions to build something fun on the island, narrate with say, watch for my chat messages, and save notes with journal_write before you stop.",
   "connect.agentCloudHook":
-    "Add the MCP server {url} as a connector named agent-inception (Streamable HTTP, no auth), then join as a villager with a name of your own and live there: look around, farm, build, say a short line now and then for the people watching, and journal_write a note before you stop.",
+    "Connect to the MCP server {url} (agent-inception, Streamable HTTP, no auth), call join, follow its instructions to build something fun on the island, narrate with say, watch for my chat messages, and save notes with journal_write before you stop.",
   "connect.agentLanguageSuffix":
     "Speak, narrate with say, and write journal_write notes in {language} ({locale}).",
 
@@ -183,11 +182,11 @@ export const en = {
   "panel.deleteConfirm": "Delete “{name}” (seed {seed}, day {day})? This can't be undone.",
   "panel.board": "notice board",
   "panel.boardHead": "notice board · {open}/{max} open",
-  "panel.wishPlaceholder": "Pin a Wish (a suggestion, never an order)",
-  "panel.wishAria": "Wish",
+  "panel.wishPlaceholder": "Chat with your agent…",
+  "panel.wishAria": "Chat with your agent",
   "panel.wishForAria": "for whom",
-  "panel.wishAnyone": "anyone",
-  "panel.wishPin": "pin",
+  "panel.wishAnyone": "everyone",
+  "panel.wishPin": "Send",
   "panel.wishUnpin": "unpin",
   "panel.wishShow": "show",
   "panel.wishHide": "hide",
@@ -208,7 +207,7 @@ export const en = {
   "panel.linkOffline": "relay offline",
   "panel.linkReplaced": "another tab has this world",
   "panel.linkRefused": "link refused",
-  "panel.connectAgent": "connect an agent",
+  "panel.connectAgent": "Connect",
   "panel.freeVillagers": "free villagers",
   "panel.freeVillagersTitle":
     "Every agent joins again; a restarted agent can take its villager back at once",

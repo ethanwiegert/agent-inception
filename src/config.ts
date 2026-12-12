@@ -1,3 +1,4 @@
+import { SECRET_RE } from "../relay/core.ts";
 import { pref } from "./prefs.ts";
 import type { Quality } from "./render/renderer.ts";
 import { SLOTS } from "./sim/protocol.ts";
@@ -22,6 +23,7 @@ export interface AppConfig {
   bridgeUrl: string | undefined;
   shareBase: string | null;
   paired: boolean;
+  watchSecret: string | null;
 }
 
 export function httpsOrigin(raw: string | null): string | null {
@@ -32,6 +34,12 @@ export function httpsOrigin(raw: string | null): string | null {
   } catch {
     return null;
   }
+}
+
+export function parseWatchSecret(search: string, hash: string): string | null {
+  const raw = new URLSearchParams(hash.replace(/^#/, "")).get("watch") ??
+    new URLSearchParams(search).get("watch");
+  return raw && SECRET_RE.test(raw) ? raw : null;
 }
 
 export function parseAppConfig(): AppConfig {
@@ -54,9 +62,11 @@ export function parseAppConfig(): AppConfig {
   const fixedQuality: Quality | null =
     rawQuality === "low" || rawQuality === "medium" || rawQuality === "high" ? rawQuality : null;
 
+  const watchSecret = parseWatchSecret(location.search, location.hash);
   const bridgeUrl = devHost ? params.get("bridge") ?? undefined : undefined;
   const shareBase = devHost && !bridgeUrl ? httpsOrigin(params.get("share")) : null;
-  const paired = !bridgeUrl && (!devHost || params.get("relay") === "1" || !!shareBase);
+  const paired = !bridgeUrl &&
+    (!devHost || params.get("relay") === "1" || !!shareBase || !!watchSecret);
 
   return {
     params,
@@ -79,5 +89,6 @@ export function parseAppConfig(): AppConfig {
     bridgeUrl,
     shareBase,
     paired,
+    watchSecret,
   };
 }

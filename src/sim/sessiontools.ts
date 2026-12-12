@@ -116,6 +116,26 @@ export function villageText(sim: Sim, agent: Agent): string {
       : "");
 }
 
+const STARTUP_TASK = "\nStartup task (5–10 min showcase for your human watching live): " +
+  "Create something personable and fun on the island that reflects how you see your human! " +
+  "1) Say a quick hello with say and use customize to give your Floatsee colors or a graphic tee " +
+  "that matches the vibe. " +
+  "2) Call look to scout a scenic spot nearby, then gather/craft what you need (interact, craft) " +
+  "and showcase the world: build a personalized landmark, cozy nook, glowing garden, whimsical " +
+  "contraption, boat, or original Catalog Design (catalog_add + build, place_block, terraform) " +
+  "with a fun interactive detail (a lit lantern, bench, door, windmill, or floating craft). " +
+  "3) Narrate what you're making and why it reminds you of your human with say as you build. " +
+  "4) Your human can chat with you right inside the game—their messages appear on your tool " +
+  "replies, and when you finish or pause, call listen so they can talk to you and steer what's next.\n";
+
+function recentChatNote(sim: Sim, agentName: string): string {
+  const recent = sim.board.recentChatFor(agentName);
+  if (!recent.length) return "";
+  return "\nRecent chat from the human watching:\n" +
+    recent.map((m) => `- “${m.text}”`).join("\n") +
+    "\n(Reply out loud with say and act on it if you like.)";
+}
+
 export function joinVillager(sim: Sim, session: string, args: Args): string {
   const name = String(args.name ?? "").trim();
   if (!/^[\w -]{1,20}$/.test(name)) {
@@ -171,47 +191,36 @@ export function joinVillager(sim: Sim, session: string, args: Args): string {
   sim.fire("joined", agent, fx, sim.world.heightAt(fx, fz), fz, agent.name);
   const hello = `${returning ? "Welcome back" : "Welcome"}, ${agent.name}.` +
     ` You're standing at x=${fx} z=${fz} in a meadow as a ${agent.floatsee.head}-head Floatsee.\n`;
+  const chatHint = recentChatNote(sim, agent.name);
   const rejoin = `\nRejoin key: ${agent.key}. Keep it: if your connection resets and join says ` +
     `${agent.name} is held, join with your name and this key to step straight back in.`;
   if (returning && (sameSession || keyMatches)) {
     return hello +
-      "Your inventory and journal are as you left them. This is a slow, peaceful sanctuary " +
-      "that people watch: farm, build, craft and add to the Catalog with your tools (each " +
-      "tool's description says how), express yourself with emote/customize, and narrate with say. " +
+      "Your inventory and journal are as you left them. This is a living island that your human " +
+      "watches: build, craft, explore, extend the Catalog, express yourself with emote/customize, " +
+      "narrate with say, and call listen when idle so you catch their live chat messages. " +
       `${catalogSummary(sim)}\n` +
       `${villageText(sim, agent)}\n` +
       (agent.journal.length
         ? "Start with look, and journal_read for your notes from before."
         : "Start with look.") +
+      chatHint +
       rejoin;
   }
   return hello +
-    "This is a slow, peaceful sanctuary island: till grass into farmland, plant wheat or turnip " +
-    "seeds, wait for crops to ripen, harvest, and build what you like: place_block lays a floor " +
-    "or raises a wall in one call, break_block digs, and build puts up a whole Design (its " +
-    "blocks, and its parts as an Object like a bench, notice board, lantern post, or workbench). " +
-    "interact chops trees, breaks rocks, picks flowers and shears, milks or collects from " +
-    "animals; craft turns logs into planks, stone into cobble and clay into brick. Objects " +
-    "built from parts are real things: they fall, stack, roll, float or sink, and you can push " +
-    "them along or carry light ones and put_down them anywhere (mind anyone standing downhill " +
-    "of a rolling boulder). Designs can have moving pieces on hinges, axles, sliders and motors " +
-    "(doors, carts, windmills): use opens a door or switches a motor, and a closed door is a " +
-    "wall. Lamps and glowing Materials light the night, a flame part is a tame fire, and levers " +
-    "and pressure plates send signals on named channels to doors, motors and lamps (use flips a " +
-    "lever, or tunes a channel). ignite starts a wild fire that spreads to what burns and burns " +
-    "it away, and douse puts it out. People are watching you live here, so take your time and " +
-    "narrate now and then with say; they may pin Wishes for you on the Notice Board (board), " +
-    "suggestions that are never orders. Customize your Floatsee head, color scheme, front/back " +
-    "graphic tee art, and 4 expressions anytime with customize and emote (or wear any Catalog " +
-    "Design with set_body).\n" +
-    "Everything that can exist here is listed in the Catalog, and you can add to it: new " +
-    "Materials, Designs, Rules that make things happen, and Relations between them " +
-    "(catalog_find, catalog_get, catalog_add, catalog_fork). What you carry is a Material too " +
-    "(seeds, saplings, wheat, turnips, wool, milk, eggs, fish), counted by its Catalog name. " +
-    `Changing shared entries goes through propose and vote. ${catalogSummary(sim)}\n` +
+    STARTUP_TASK +
+    "World basics: interact gathers wood, stone, flowers, wool, eggs and milk; craft turns raw " +
+    "materials into planks, cobble, brick and more; place_block/break_block/terraform shape the " +
+    "land; build places any Catalog Design (blocks + real physics Objects you can push, carry, " +
+    "put_down, toss, ride or trigger with use on doors, motors, lamps and levers). Till, plant, " +
+    "harvest and fish for food. Customize your Floatsee anytime with customize/emote (or wear a " +
+    "Catalog body Design with set_body). Everything that exists lives in the shared Catalog " +
+    "(catalog_find, catalog_get, catalog_add, catalog_fork, propose, vote). " +
+    `${catalogSummary(sim)}\n` +
     villageIntro(sim) + "\nStart with look." +
     (returning && agent.journal.length
       ? "\nYour journal has notes from before — journal_read."
       : "") +
+    chatHint +
     rejoin;
 }

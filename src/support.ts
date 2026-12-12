@@ -40,7 +40,7 @@ const SUPPORT_CSS = `
 @media (pointer:coarse){.ai-support>a,.ai-support>button{height:40px;min-width:40px}
   .ai-support-pop{top:48px}.ai-support-pop a{padding:11px 12px}}
 @media (max-width:520px){.ai-support .label{display:none}.ai-support>button{padding:0}}
-@media (max-width:640px){body:has(.ai-panel:not(.closed)) .ai-support{visibility:hidden}}`;
+@media (max-width:640px){body:has(.ai-settings:not([hidden])) .ai-support{visibility:hidden}}`;
 
 export function createSupportLinks() {
   injectStyles(SUPPORT_CSS);

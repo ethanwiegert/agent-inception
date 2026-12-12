@@ -72,6 +72,7 @@ export type ToWorker =
     preset?: "natural" | "clear" | "breezy" | "cloudy" | "rain" | "storm";
   }
   | { type: "wish"; text: string; for: string | null }
+  | { type: "chat"; text: string; for: string | null }
   | { type: "unpin"; id: number }
   | { type: "hideReply"; wish: number; index: number; hidden: boolean }
   | { type: "forgetSessions" }

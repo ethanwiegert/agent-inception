@@ -47,6 +47,7 @@ export { BODY_SIZE, type ToolDef };
 
 const READ_ONLY_TOOLS = new Set([
   "look",
+  "listen",
   "journal_read",
   "screenshot",
   "catalog_find",
@@ -655,11 +656,29 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     name: "wait",
     description: "Rest for a while, e.g. while crops grow. 1-60 real seconds (at 1× speed a " +
-      "game hour is 25 real seconds, so a 60-second wait is about 2.4 game hours).",
+      "game hour is 25 real seconds, so a 60-second wait is about 2.4 game hours). Wakes early " +
+      "immediately if the human watching sends you a chat message.",
     inputSchema: {
       type: "object",
       properties: { seconds: { type: "number", minimum: 1, maximum: 60 } },
       required: ["seconds"],
+    },
+  },
+  {
+    name: "listen",
+    description: "Wait calmly for a chat message from the human watching (default 30s, max 60s). " +
+      "Returns the instant they send a message so you can reply with say and act on it without " +
+      "them leaving the game.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        seconds: {
+          type: "number",
+          minimum: 1,
+          maximum: 60,
+          description: "How many real seconds to listen before returning (default 30).",
+        },
+      },
     },
   },
   {

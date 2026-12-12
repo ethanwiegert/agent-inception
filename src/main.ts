@@ -41,11 +41,13 @@ import { FIRE_STRIDE } from "./sim/protocol.ts";
 import { mcpTools, TOOL_DEFS } from "./sim/tooldefs.ts";
 import { SimClient } from "./simclient.ts";
 import { createSupportLinks } from "./support.ts";
+import { createChatBar } from "./ui/chat_bar.ts";
 import { WEATHER_PRESET_CLOUDS } from "./ui/dom.ts";
 import { createWorldManager } from "./worlds.ts";
 
 const QUIET_TOOLS = new Set([
   "look",
+  "listen",
   "journal_read",
   "_whoami",
   "wait",
@@ -152,15 +154,35 @@ const sound = new SoundScape();
 attachReverseCaptcha(canvas);
 const stats = createFrameStats();
 
+function lowEndHardware(): boolean {
+  return (navigator.hardwareConcurrency || 8) <= 4 ||
+    ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
+}
+
+function useLightweightTier(): boolean {
+  return config.mobile || gpu.softwareGpu || (lowEndHardware() && config.fixedQuality !== "high");
+}
+
 function applyQualityToRenderer() {
   if (!renderer) return;
-  renderer.quality = governor.quality;
-  renderer.grassDensity = grassForQuality(governor.quality, config.fixedGrass, gpu.softwareGpu);
+  const target = renderer;
+  target.grassDensity = grassForQuality(governor.quality, config.fixedGrass, gpu.softwareGpu);
+  if (governor.quality === "low" || target.deferredReady) {
+    target.quality = governor.quality;
+    return;
+  }
+  target.quality = "low";
+  void target.compileQualityPipelines([]).then(() => {
+    if (renderer === target) {
+      target.quality = governor.quality;
+      target.grassDensity = grassForQuality(governor.quality, config.fixedGrass, gpu.softwareGpu);
+    }
+  }, reportPipelineError);
 }
 
 function compilePipelines(): Promise<RendererPipelines> {
   return compileRendererPipelines(gpu.device, {
-    lightweight: config.mobile || gpu.softwareGpu,
+    lightweight: useLightweightTier(),
     outputFormat: gpu.format,
   });
 }
@@ -183,6 +205,19 @@ function reportPipelineError(e: unknown) {
   console.error(message);
 }
 
+function ensureScene(target: Renderer): Promise<void> {
+  deferredStartedFor = target;
+  const work = governor.quality === "low"
+    ? target.compileScenePipelines()
+    : target.compileDeferredPipelines([]);
+  return work.then(() => {
+    if (renderer === target) {
+      startupMs.deferred ||= performance.now();
+      applyQualityToRenderer();
+    }
+  }, reportPipelineError);
+}
+
 function ensureDeferred(target: Renderer): Promise<void> {
   deferredStartedFor = target;
   return target.compileDeferredPipelines(["rgba8unorm"]).then(() => {
@@ -202,7 +237,7 @@ async function rebuildRenderer(world: NonNullable<SimClient["world"]>) {
   void meshing.then(() => {
     startupMs.meshing ||= performance.now();
   });
-  const resources = new WorldResources(gpu.device, world, config.mobile || gpu.softwareGpu);
+  const resources = new WorldResources(gpu.device, world, useLightweightTier());
   resources.prepare(client.props, client.tick);
   startupMs.resources ||= performance.now();
   let compiled: RendererPipelines;
@@ -230,11 +265,13 @@ async function rebuildRenderer(world: NonNullable<SimClient["world"]>) {
   pendingMeshing = meshing.then((premeshed) => {
     if (renderer === instance) instance.setPremeshed(premeshed);
   });
-  if (instance.deferredReady) {
+  if (instance.sceneReady && (governor.quality === "low" || instance.deferredReady)) {
     deferredStartedFor = instance;
     startupMs.deferred ||= performance.now();
-  } else if (config.headless || document.hidden) {
+  } else if (config.headless) {
     void ensureDeferred(instance);
+  } else if (document.hidden) {
+    void ensureScene(instance);
   }
 }
 
@@ -321,6 +358,7 @@ async function handleTool(
   if (name === "join" && !reply.isError) {
     sessionAgents.delete(session);
     void whoIs(session);
+    if (connectCard.open) connectCard.close();
   }
   if (ANNOUNCED_TOOLS.has(name) && reply.isError) {
     overlay.log(label, `${name}: ${clip(reply.text, 160)}`, true);
@@ -342,6 +380,13 @@ function linkSecret(slot: number, fresh = false): string {
 }
 
 const relay = relayFor(location.origin);
+let pendingWatchSecret = config.watchSecret;
+if (pendingWatchSecret) {
+  const cleanUrl = new URL(location.href);
+  cleanUrl.searchParams.delete("watch");
+  if (cleanUrl.hash.includes("watch=")) cleanUrl.hash = "";
+  history.replaceState(null, "", cleanUrl);
+}
 
 const connectCard = createConnectCard(
   () => ({
@@ -359,19 +404,33 @@ const connectCard = createConnectCard(
 );
 
 async function startLink() {
+  const fromInvite = pendingWatchSecret;
+  pendingWatchSecret = null;
+  let secret: string | null = null;
+  if (fromInvite) {
+    secret = fromInvite;
+    ephemeral = !setPref(`link.${client.slot}`, fromInvite);
+  } else if (config.paired) {
+    secret = linkSecret(client.slot);
+  }
+  let announcedInvite = false;
   link = await connectLink({
     socketBase: relay.socket,
     httpBase: config.shareBase ?? relay.http,
     socketUrl: config.bridgeUrl,
-    secret: config.paired ? linkSecret(client.slot) : null,
+    secret,
     tools: mcpTools(),
     handle: handleTool,
     onState: (state) => {
       linkState = state;
       connectCard.update();
+      if (fromInvite && state === "connected" && !announcedInvite) {
+        announcedInvite = true;
+        overlay.log(t("feed.world"), t("connect.stateConnected"));
+      }
     },
   });
-  if (!pref("welcomed") && !config.headless) {
+  if (!fromInvite && !pref("welcomed") && !config.headless) {
     connectCard.show();
     setPref("welcomed", "1");
   }
@@ -385,11 +444,6 @@ const panel = createDevPanel({
   quality: (q) => {
     if (governor.setUserQuality(q)) applyQualityToRenderer();
   },
-  weather: (preset) => {
-    client.send({ type: "weather", clouds: WEATHER_PRESET_CLOUDS[preset], preset });
-  },
-  time: (timeOfDay) => client.send({ type: "setTime", timeOfDay }),
-  speed: (speed) => client.send({ type: "speed", speed }),
   worlds: worldManager.handlers,
   connect: () => connectCard.show(),
   freeVillagers: () => {
@@ -398,13 +452,13 @@ const panel = createDevPanel({
     overlay.log(t("feed.world"), t("feed.freedVillagers"));
   },
   follow: toggleFollow,
-  villageLife: (on) => client.send({ type: "villageLife", on }),
-  wish: (text, forName) => client.send({ type: "wish", text, for: forName }),
-  unpin: (id) => client.send({ type: "unpin", id }),
-  hideReply: (wish, index, hidden) => client.send({ type: "hideReply", wish, index, hidden }),
   sound: (muted) => sound.setMuted(muted),
   share: () => shareStudio?.toggle(),
 });
+
+const chatBar = config.headless
+  ? null
+  : createChatBar((text, forName) => client.send({ type: "chat", text, for: forName }));
 
 shareStudio = createShareStudio({
   canvas,
@@ -471,6 +525,9 @@ client.onEvent = (event) => {
     case "say":
       overlay.say(event.agent, event.text, now);
       overlay.log(agentName(event.agent), t("feed.says", { text: event.text }));
+      break;
+    case "chat":
+      overlay.log(event.to ? `You → ${event.to}` : "You", event.text, false, "you");
       break;
     case "catch":
       overlay.say(event.agent, t("feed.caughtFish", { fish: event.fish }), now);
@@ -577,8 +634,6 @@ function nearestFire(): [number, number, number] | null {
 function updatePanel(now: number, agents: { id: number; name: string }[]) {
   if (!renderer || !camera || now - lastPanel <= 250) return;
   lastPanel = now;
-  const frameStats = stats.summary();
-  const renderStats = renderer.stats;
   if (!config.headless && client.hasClock && client.name) {
     if (
       (client.day > 0 && lastChronicleDay === -1) ||
@@ -588,37 +643,18 @@ function updatePanel(now: number, agents: { id: number; name: string }[]) {
       void shareStudio?.moment(`Day ${client.day} on ${client.name}`, "daily");
     }
   }
-  const qLabel = governor.quality === "low" ? t("panel.qualityLow") : t("panel.qualityMedium");
+  const agentList = agents.map((a) => ({ id: a.id, name: a.name }));
   panel.update({
-    timeOfDay: client.timeOfDay,
-    day: client.day,
-    speed: client.speed,
     seed: client.seed,
     link: linkState,
     worldName: client.name,
-    agents: agents.map((a) => ({ id: a.id, name: a.name })),
+    agents: agentList,
     following: camera.follow,
-    catalog: client.catalog,
-    village: client.village,
-    clouds: client.clouds,
-    heldClouds: client.heldClouds,
-    board: client.board,
-    boardVersion: client.boardVersion,
     muted: sound.muted,
     quality: governor.quality,
     qualityAuto: !governor.qualityFixed,
-    stats: [
-      t("panel.statFps", { fps: (1000 / frameStats.meanMs).toFixed(0) }),
-      t("panel.statGpu", {
-        ms: renderStats.gpuMs ? `${renderStats.gpuMs.toFixed(2)} ms` : t("panel.statNa"),
-      }),
-      t("panel.statBlades", { k: (renderStats.grassBlades / 1000).toFixed(0) }),
-      ...(governor.renderScale < 1
-        ? [t("panel.statRes", { pct: Math.round(governor.renderScale * 100) })]
-        : []),
-      ...(governor.quality !== "high" ? [qLabel] : []),
-    ],
   });
+  chatBar?.updateAgents(agentList.map((a) => a.name));
 }
 
 function draw(now: number, out: RenderTarget, capture = false) {
@@ -699,6 +735,7 @@ function frame(now: number) {
     lastFrame ? now - lastFrame : 0,
     renderer.stats.gpuMs ?? 0,
     gpu.softwareGpu,
+    renderer.sceneReady,
   );
   if (adapted.qualityChanged) applyQualityToRenderer();
   if (adapted.scaleChanged) resize();
@@ -716,7 +753,7 @@ function scheduleDeferred(target: Renderer) {
   startupMs.firstFrame ||= performance.now();
   void gpu.device.queue.onSubmittedWorkDone().then(() => {
     startupMs.firstFrameDone ||= performance.now();
-    if (renderer === target) void ensureDeferred(target);
+    if (renderer === target) void ensureScene(target);
   }, () => {});
 }
 requestAnimationFrame(frame);
