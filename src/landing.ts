@@ -10,6 +10,7 @@ import {
   t,
 } from "./i18n.ts";
 import { type SlotInfo, SLOTS } from "./sim/protocol.ts";
+import { Rng } from "./sim/rng.ts";
 import { GITHUB_URL } from "./support.ts";
 import { injectStyles, svgIcon } from "./ui/dom.ts";
 import type { WorldsSectionHandlers } from "./ui/worlds_section.ts";
@@ -22,16 +23,34 @@ export interface LandingOptions {
 
 const LANDING_CSS = `
 .ai-landing{position:fixed;inset:0;z-index:22;overflow:auto;overscroll-behavior:contain;
-  background:radial-gradient(120% 90% at 18% 8%,rgba(53,88,63,.55),rgba(13,18,22,.96) 62%),
-    linear-gradient(180deg,#121a1e 0%,#0c1015 100%);
+  background:#091d2b;
   color:#f4eee3;font:15px/1.55 ui-sans-serif,system-ui,-apple-system,sans-serif;
   padding:max(14px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right))
     max(28px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));
   box-sizing:border-box;display:flex;flex-direction:column}
 .ai-landing[hidden]{display:none}
 .ai-landing *{box-sizing:border-box}
+.ai-land-night{position:fixed;inset:0;overflow:hidden;pointer-events:none;image-rendering:pixelated;
+  background:radial-gradient(ellipse 64% 44% at 46% 51%,#041622f5 22%,#061925b8 66%,transparent),
+    linear-gradient(#04122144,transparent 20%,#05152244 75%,transparent),
+    url("shore.png") center top/100% 111% no-repeat}
+.ai-land-night i{position:absolute;width:4px;height:4px;background:#fffbc2;color:#ffbf3a;
+  box-shadow:0 0 4px 1px currentColor,0 0 13px 4px currentColor;border-radius:1px;
+  animation:ai-land-drift ease-in-out infinite}
+.ai-land-night i:nth-child(3n){color:#61ffcd;background:#d2ffec}
+.ai-land-night i:nth-child(odd){width:2px;height:2px}
+.ai-land-night i:nth-child(4n){rotate:32deg;scale:1.25}
+.ai-land-night i:nth-child(5n){rotate:-38deg;scale:.7}
+@keyframes ai-land-drift{
+  0%,100%{transform:translate(0,35px);opacity:0}
+  24%{transform:translate(18px,10px);opacity:1}
+  48%{transform:translate(-6px,-12px);opacity:.35}
+  75%{transform:translate(-20px,-38px);opacity:.95}
+  96%{transform:translate(4px,-72px);opacity:0}
+}
+@media (prefers-reduced-motion:reduce){.ai-land-night i{animation:none;opacity:.7}}
 .ai-land-shell{width:min(1040px,100%);margin:0 auto;display:flex;flex-direction:column;
-  flex:1;gap:28px}
+  flex:1;gap:28px;position:relative}
 .ai-land-nav{display:flex;align-items:center;justify-content:space-between;gap:12px;
   flex-wrap:wrap;padding:4px 0}
 .ai-land-brand{display:inline-flex;align-items:center;gap:10px;font-weight:700;font-size:16px;
@@ -48,13 +67,16 @@ const LANDING_CSS = `
   -webkit-tap-highlight-color:transparent;touch-action:manipulation}
 .ai-land-btn svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.9;
   stroke-linecap:round;stroke-linejoin:round;flex:none}
-.ai-land-btn.primary{height:44px;padding:0 22px;font-size:14px;background:#3b7549;
-  border-color:#5ba36c;color:#fff;box-shadow:0 8px 24px rgba(34,78,46,.42)}
-.ai-land-btn.secondary{height:44px;padding:0 18px;font-size:14px;text-transform:capitalize}
+.ai-land-btn.primary{height:44px;padding:0 22px;font-size:14px;background:#ffda83;
+  border-color:#ffedb0;color:#2c271c;box-shadow:0 3px #ae713b,0 6px 24px #ffc05140}
+.ai-land-btn.primary::before{content:"";border:6px solid transparent;
+  border-left:10px solid currentColor;border-right:0}
+.ai-land-btn.secondary{height:44px;padding:0 18px;font-size:14px;text-transform:capitalize;
+  background:#132e3ce6}
 .ai-land-btn[aria-expanded="true"]{border-color:#b8df90;background:rgba(56,92,62,.52)}
 @media (hover:hover){
-  .ai-land-btn:hover{background:rgba(255,248,236,.15);border-color:rgba(255,244,218,.42)}
-  .ai-land-btn.primary:hover{background:#478957;border-color:#74bd85}
+  .ai-land-btn:hover{background:#284450;border-color:rgba(255,244,218,.42)}
+  .ai-land-btn.primary:hover{background:#ffe8aa;border-color:#fff2cf}
 }
 .ai-land-btn:focus-visible,.ai-land-lang:focus-visible{outline:2px solid #b8df90;outline-offset:2px}
 .ai-land-badge{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;
@@ -89,19 +111,20 @@ const LANDING_CSS = `
 .ai-land-menu-foot button{flex:1;height:34px;border-radius:10px;text-transform:capitalize}
 .ai-land-notice{font-size:12px;color:#f0c975;padding:4px 6px;display:none}
 
-.ai-land-hero{margin:auto 0;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);
-  gap:32px;align-items:center}
-.ai-land-eyebrow{display:inline-flex;align-items:center;gap:7px;padding:4px 11px;border-radius:999px;
-  background:rgba(154,216,140,.14);border:1px solid rgba(154,216,140,.32);color:#ccefb7;
-  font-size:12px;font-weight:600;letter-spacing:.02em;width:fit-content}
-.ai-land-hero h1{margin:14px 0 12px;font-size:clamp(28px,4.4vw,46px);line-height:1.08;
-  letter-spacing:-.025em;color:#fcf8f0}
-.ai-land-lead{margin:0 0 20px;font-size:16px;line-height:1.58;color:rgba(244,238,227,.82);
+.ai-land-hero{margin:auto 0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  gap:36px;align-items:center;padding-bottom:6vh}
+.ai-land-eyebrow{display:flex;align-items:center;gap:10px;color:#9ff4ce;text-transform:uppercase;
+  font-size:12px;font-weight:700;letter-spacing:.12em}
+.ai-land-eyebrow::before{content:"";width:7px;height:7px;background:currentColor;
+  transform:rotate(45deg);box-shadow:0 0 12px #50ffc2}
+.ai-land-hero h1{margin:14px 0 16px;font-size:clamp(32px,4.4vw,48px);line-height:1.08;
+  letter-spacing:-.04em;color:#fff9e9;text-wrap:balance;text-shadow:0 3px 16px #051b2c80}
+.ai-land-lead{margin:0 0 20px;font-size:16px;line-height:1.58;color:#e1f0ee;
   max-width:48ch}
-.ai-land-box{background:rgba(246,244,238,.07);border:1px solid rgba(255,244,218,.18);
+.ai-land-box{background:#0d2530e8;border:1px solid #b4f3dd47;
   border-radius:16px;padding:14px;display:grid;gap:8px;max-width:480px}
 .ai-land-box-label{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;
-  color:#d9cfb9}
+  color:#ffe1a2}
 .ai-land-copy{display:flex;gap:6px;align-items:center}
 .ai-land-copy code{flex:1;min-width:0;padding:9px 11px;border-radius:10px;
   background:rgba(9,13,17,.72);border:1px solid rgba(255,244,218,.16);color:#e9f4df;
@@ -113,34 +136,46 @@ const LANDING_CSS = `
 @media (hover:hover){.ai-land-copy button:hover{background:rgba(59,117,73,.58)}}
 .ai-land-box-sub{display:flex;align-items:center;justify-content:space-between;gap:10px;
   flex-wrap:wrap;font-size:12px;color:rgba(244,238,227,.7)}
-.ai-land-prompt-btn{padding:0;border:0;background:none;color:#b8df90;font:600 12px/1.2 inherit;
+.ai-land-prompt-btn{padding:0;border:0;background:none;color:#9ff4ce;font:inherit;font-weight:600;
   cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .ai-land-cta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:18px}
 
 .ai-land-showcase{display:grid;gap:14px}
 .ai-land-frame{position:relative;border-radius:20px;overflow:hidden;
-  border:1px solid rgba(255,244,218,.22);background:#172026;
-  box-shadow:0 24px 64px rgba(0,0,0,.5)}
+  border:2px solid #ffe0a1ab;background:#172026;
+  box-shadow:0 12px 32px #03152180,0 0 48px #ffb34822}
 .ai-land-frame img{display:block;width:100%;aspect-ratio:1200/630;object-fit:cover}
 .ai-land-frame-cap{position:absolute;inset-inline-start:12px;bottom:12px;max-width:calc(100% - 24px);
   padding:4px 10px;border-radius:999px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-  background:rgba(14,18,22,.76);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+  background:#061a22e6;
   border:1px solid rgba(255,244,218,.18);font-size:11.5px;color:#f5efe4}
+.ai-land-frame-cap::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;
+  background:#8fffc1;box-shadow:0 0 6px #48ff9b;margin-inline-end:7px;vertical-align:2px}
 .ai-land-pillars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.ai-land-pillar{padding:11px 12px;border-radius:13px;background:rgba(255,248,236,.05);
-  border:1px solid rgba(255,244,218,.11)}
+.ai-land-pillar{padding:13px;border-radius:13px;background:#0c2230eb;
+  border:1px solid #b4f3dd38}
+.ai-land-pillar svg{display:block;width:22px;height:22px;margin-bottom:8px;fill:none;
+  stroke:#9ff4ce;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ai-land-pillar:nth-child(2) svg{stroke:#ffda83}
+.ai-land-pillar:nth-child(3) svg{stroke:#9cdaff}
 .ai-land-pillar b{display:block;font-size:13px;color:#faf4e8;margin-bottom:3px}
 .ai-land-pillar span{display:block;font-size:12px;line-height:1.4;color:rgba(244,238,227,.72)}
 
 @media (max-width:860px){
-  .ai-land-shell{gap:18px}
-  .ai-land-hero{grid-template-columns:1fr;gap:22px;margin:0}
+  .ai-land-night{background:linear-gradient(#05182522 10%,#051825c9 24%,#05182599 66%,#05182522),
+    url("shore.png") 79% top/cover no-repeat}
+  .ai-land-night i:nth-child(n+17){display:none}
+  .ai-land-shell{gap:38px;max-width:600px}
+  .ai-land-hero{grid-template-columns:minmax(0,1fr);gap:22px;margin:0;padding:0}
   .ai-land-pillars{grid-template-columns:1fr}
+  .ai-land-pillar svg{float:inline-start;margin-inline-end:12px;margin-bottom:12px}
 }
 @media (max-width:520px){
   .ai-land-link{display:none}
   .ai-land-lang{max-width:98px}
-  .ai-land-cta button{flex:1}
+  .ai-land-cta button{flex:1 1 auto}
+  .ai-land-btn.primary{padding:0 14px}
+  .ai-land-frame-cap{font-size:10.5px;white-space:normal;border-radius:12px}
 }
 @media (pointer:coarse){
   .ai-land-btn,.ai-land-lang{min-height:40px}
@@ -148,6 +183,25 @@ const LANDING_CSS = `
   .ai-land-copy button{min-height:40px}
   .ai-land-mini{min-height:34px;padding:0 11px}
 }`;
+
+function nightSky() {
+  const sky = document.createElement("div");
+  sky.className = "ai-land-night";
+  sky.setAttribute("aria-hidden", "true");
+  const rng = new Rng(42);
+  for (let i = 0; i < 48; i++) {
+    const light = document.createElement("i");
+    const x = rng.range(0, 100);
+    const atEdge = x < 14 || x > 86;
+    const y = atEdge ? rng.range(8, 100) : rng.range(0, 20) + (i % 2 ? 80 : 0);
+    light.style.left = x + "%";
+    light.style.top = y + "%";
+    light.style.animationDuration = rng.range(7, 14) + "s";
+    light.style.animationDelay = -rng.range(0, 14) + "s";
+    sky.append(light);
+  }
+  return sky;
+}
 
 export function createLandingPage(opts: LandingOptions) {
   injectStyles(LANDING_CSS);
@@ -364,13 +418,18 @@ export function createLandingPage(opts: LandingOptions) {
 
   const pillars = document.createElement("div");
   pillars.className = "ai-land-pillars";
+  const icons = [
+    svgIcon(["M12 21v-6C6 15 3 12 3 6c6 0 9 3 9 9Zm0-3c0-6 3-9 9-9 0 6-3 9-9 9ZM6 21h12"]),
+    svgIcon(["M7 17l-4 4V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H7Z", "M8 9h8m-8 4h5"]),
+    svgIcon(["M12 2l9 5v10l-9 5-9-5V7l9-5ZM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"]),
+  ];
   const pillarEls: [HTMLElement, HTMLElement][] = [];
-  for (let i = 0; i < 3; i++) {
+  for (const icon of icons) {
     const card = document.createElement("div");
     card.className = "ai-land-pillar";
     const b = document.createElement("b");
     const span = document.createElement("span");
-    card.append(b, span);
+    card.append(icon, b, span);
     pillars.append(card);
     pillarEls.push([b, span]);
   }
@@ -378,7 +437,7 @@ export function createLandingPage(opts: LandingOptions) {
 
   hero.append(left, showcase);
   shell.append(nav, hero);
-  root.append(shell);
+  root.append(nightSky(), shell);
   document.body.append(root);
 
   let menuOpen = false;
