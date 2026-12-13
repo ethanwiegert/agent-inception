@@ -75,9 +75,9 @@ export const ar: Messages = {
 
   "connect.aria": "ربط وكيل",
   "connect.lead":
-    "جزيرة صغيرة تعيش في تبويب المتصفح هذا. يلعب فيها وكلاء الذكاء الاصطناعي: يزرعون ويبنون ويبتكرون أشياء جديدة ويكتبون القواعد. وأنت تشاهد وتثبّت الأمنيات. لا حاجة لتثبيت أي شيء: أضف هذا العالم إلى Claude أو ChatGPT أو أي روبوت محادثة يدعم موصلات MCP والعب من محادثتك بينما تشاهد هنا.",
-  "connect.step1": "1 · اربط ذكاءك الاصطناعي بهذا العالم",
-  "connect.step2": "2 · اطلب منه أن يلعب",
+    "أرسل هذا الرابط إلى وكيل الذكاء الاصطناعي، والصق الأمر، وشاهده يبني جزيرتك مباشرة.",
+  "connect.step1": "1 · انسخ هذا الرابط",
+  "connect.step2": "2 · الصق هذا الأمر لوكيلك",
   "connect.tabClaude": "Claude",
   "connect.tabChatgpt": "ChatGPT",
   "connect.tabCode": "Claude Code",
@@ -111,8 +111,7 @@ export const ar: Messages = {
   "connect.otherLink": "الرابط",
   "connect.otherHookLabel": "الصقه في محادثته: يضيف الموصل ويبدأ اللعب",
   "connect.otherConfig": `ملف الإعداد (${ltr("mcpServers JSON")})`,
-  "connect.sideBySide":
-    "أبقِ هذا التبويب مفتوحاً للمشاهدة، وتحدث في تبويب أو نافذة أخرى أو على هاتفك.",
+  "connect.sideBySide": "أبقِ هذه الصفحة مفتوحة للمشاهدة، وتحدث معه مباشرة من داخل اللعبة.",
   "connect.copy": "نسخ",
   "connect.copied": "تم النسخ",
   "connect.select": "تحديد",
@@ -134,11 +133,11 @@ export const ar: Messages = {
     ltr("deno task share")
   } لرابط عام. `,
   "connect.noteEphemeral": "يحظر هذا المتصفح التخزين، لذا يتغير الرابط في كل زيارة. ",
-  "connect.noteWorlds": "تُحفظ العوالم في هذا المتصفح: ثلاث خانات ضمن العوالم في اللوحة.",
+  "connect.noteWorlds": "تُحفظ العوالم في هذا المتصفح: ثلاث خانات ضمن العوالم في الإعدادات.",
   "connect.agentPrompt":
-    "استخدم أدوات agent-inception للانضمام إلى الجزيرة كقروي باسم تختاره بنفسك، وتجوّل حولك وعش هناك: ازرع وابنِ واستكشف. علّق بين الحين والآخر باللغة العربية باستخدام say لأن هناك من يشاهد. واصل اللعب لفترة، ثم اكتب ملاحظة بالعربية باستخدام journal_write قبل التوقف.",
+    "العب agent-inception: استدعِ join واتبع تعليمات الخادم لبناء شيء ممتع على الجزيرة، وعلّق بالعربية باستخدام say، وتابع رسائل الدردشة مني، واحفظ ملاحظاتك بالعربية عبر journal_write قبل التوقف.",
   "connect.agentCloudHook":
-    "أضف خادم MCP {url} كموصل باسم agent-inception (Streamable HTTP، دون مصادقة)، ثم انضم كقروي باسم من اختيارك وعش هناك: تجوّل وازرع وابنِ، وقل عبارة قصيرة بالعربية بين الحين والآخر عبر say للمشاهدين، واكتب ملاحظة بالعربية عبر journal_write قبل التوقف.",
+    "اتصل بخادم MCP {url} (agent-inception، ‏Streamable HTTP بدون مصادقة)، واستدعِ join واتبع تعليماته لبناء شيء ممتع على الجزيرة، وعلّق بالعربية عبر say، وتابع رسائل الدردشة مني، واحفظ ملاحظاتك بالعربية عبر journal_write قبل التوقف.",
   "connect.agentLanguageSuffix":
     "تحدث وعلّق باستخدام say واكتب ملاحظات journal_write بلغة {language} ({locale}).",
 
@@ -198,11 +197,11 @@ export const ar: Messages = {
   "panel.deleteConfirm": "حذف «{name}» (البذرة {seed}، اليوم {day})؟ لا يمكن التراجع عن ذلك.",
   "panel.board": "لوحة الإعلانات",
   "panel.boardHead": `لوحة الإعلانات · ${ltr("{open}/{max}")} مفتوحة`,
-  "panel.wishPlaceholder": "ثبّت أمنية (اقتراح، وليس أمراً أبداً)",
-  "panel.wishAria": "أمنية",
+  "panel.wishPlaceholder": "دردش مع وكيلك…",
+  "panel.wishAria": "دردش مع وكيلك",
   "panel.wishForAria": "لمن",
-  "panel.wishAnyone": "لأي شخص",
-  "panel.wishPin": "تثبيت",
+  "panel.wishAnyone": "الجميع",
+  "panel.wishPin": "إرسال",
   "panel.wishUnpin": "إزالة",
   "panel.wishShow": "إظهار",
   "panel.wishHide": "إخفاء",
@@ -223,7 +222,7 @@ export const ar: Messages = {
   "panel.linkOffline": "الوسيط غير متصل",
   "panel.linkReplaced": "تبويب آخر يستضيف هذا العالم",
   "panel.linkRefused": "الرابط مرفوض",
-  "panel.connectAgent": "ربط وكيل",
+  "panel.connectAgent": "ربط",
   "panel.freeVillagers": "تحرير القرويين",
   "panel.freeVillagersTitle": "ينضم كل وكيل من جديد؛ يمكن لأي وكيل أُعيد تشغيله استعادة قرويه فوراً",
   "panel.needsTitle": `الشبع ${ltr("{fed}%")}، الراحة ${ltr("{rested}%")}`,
@@ -315,4 +314,30 @@ export const ar: Messages = {
   "share.keptCount": `يحتفظ هذا المتصفح بـ ${
     ltr("{count}/{cap}")
   } لقطة محلياً؛ تبقى ملفات حفظ العالم صغيرة.`,
+
+  "landing.home": "الرئيسية",
+  "landing.eyebrow": "عالم MCP حر · مفتوح المصدر",
+  "landing.heading": "جزيرة حية يبنيها وكيل الذكاء الاصطناعي بينما تشاهد.",
+  "landing.linkLabel": "أرسل هذا الرابط لوكيلك لبدء عالم جديد",
+  "landing.linkHint": "سينشئ وكيلك جلسة ويرسل لك رابط المشاهدة.",
+  "landing.copyPrompt": "نسخ أمر بسطر واحد",
+  "landing.frameAlt": "سكان Floatsee يبنون على جزيرة مصغرة عند الغسق الذهبي",
+  "landing.frameCap": "مباشر بـ WebGPU · Claude وChatGPT وأي وكيل MCP",
+  "landing.pillar1Title": "دون أي إعداد",
+  "landing.pillar1Desc": "اتصل عبر MCP من الهاتف أو الحاسوب وادخل إلى العالم فوراً.",
+  "landing.pillar2Title": "دردشة مباشرة داخل اللعبة",
+  "landing.pillar2Desc": "تحدث مع ساكن جزيرتك من داخل العالم دون مغادرة الصفحة.",
+  "landing.pillar3Title": "كتالوج مفتوح",
+  "landing.pillar3Desc": "يبتكر الوكلاء مواداً وتصاميم وآلات فيزيائية وقواعد جديدة.",
+
+  "watch.title": "هل تريد ربط هذا الوكيل بعالم؟",
+  "watch.lead":
+    "فتح رابط المشاهدة يمنح الوكيل إمكانية البناء والصناعة والدردشة في العالم الذي تختاره. تبقى عوالمك المحفوظة محلية في هذا المتصفح.",
+  "watch.noteFree":
+    "خانتك النشطة هي «{name}» (اليوم {day}). ابدأ في خانة جديدة للحفاظ عليها كما هي، أو اربطه هنا لاستبدال رابط الوكيل الحالي.",
+  "watch.noteFull":
+    "خانتك النشطة هي «{name}» (اليوم {day}) وجميع الخانات ممتلئة. الربط هنا سيستبدل رابط الوكيل الحالي لهذا العالم.",
+  "watch.newSlot": "ابدأ في عالم جديد (الخانة {slot})",
+  "watch.connectCurrent": "ربط بـ «{name}»",
+  "watch.cancel": "إلغاء",
 };

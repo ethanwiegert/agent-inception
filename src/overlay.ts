@@ -33,23 +33,27 @@ const OVERLAY_CSS = `
   border:1px solid rgba(182,148,104,.35);box-shadow:0 4px 14px rgba(16,12,8,.25);opacity:0;
   transition:opacity .3s;text-align:center}
 .ai-feed{position:fixed;left:calc(12px + env(safe-area-inset-left));
-  bottom:calc(12px + env(safe-area-inset-bottom));width:min(360px,calc(100vw - 24px));
-  max-height:40vh;overflow:hidden;
-  display:flex;flex-direction:column-reverse;gap:3px;font:12px/1.4 ui-monospace,monospace;
-  pointer-events:none;mask-image:linear-gradient(to top,#000 70%,transparent)}
-.ai-feed div{background:rgba(24,22,30,.58);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
-  border:1px solid rgba(255,244,218,.1);color:#ece5d8;padding:4px 9px;border-radius:8px}
+  bottom:calc(62px + env(safe-area-inset-bottom));width:min(380px,calc(100vw - 24px));
+  max-height:36vh;overflow:hidden;
+  display:flex;flex-direction:column-reverse;gap:4px;font:12px/1.4 ui-sans-serif,system-ui,sans-serif;
+  pointer-events:none;mask-image:linear-gradient(to top,#000 72%,transparent)}
+.ai-feed div{background:rgba(20,19,26,.62);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+  border:1px solid rgba(255,244,218,.12);color:#ece5d8;padding:5px 10px;border-radius:10px}
+.ai-feed div.you{background:rgba(42,66,46,.78);border-color:rgba(184,223,144,.38)}
 .ai-feed b{color:#b8df90;font-weight:600;unicode-bidi:isolate}
 .ai-feed span{unicode-bidi:isolate}
 .ai-feed .err{color:#f09c8a}
 .ai-feed i{color:#a89f94;font-style:normal;unicode-bidi:isolate}
 @media (pointer:coarse){.ai-name{font-size:12px;padding:7px 11px}}
 @media (pointer:coarse) and (hover:none){
-  .ai-name:not(.followed),.ai-feed div{background:rgba(24,22,30,.84)}
+  .ai-name:not(.followed),.ai-feed div{background:rgba(20,19,26,.84)}
+  .ai-feed div.you{background:rgba(42,66,46,.88)}
   .ai-name,.ai-feed div{backdrop-filter:none;-webkit-backdrop-filter:none}
 }
-@media (max-width:640px){.ai-feed{bottom:calc(66px + env(safe-area-inset-bottom));
-  max-height:24vh;font-size:11px}.ai-bubble{font-size:12px}}
+@media (max-width:640px){.ai-feed{left:calc(10px + env(safe-area-inset-left));
+  right:calc(10px + env(safe-area-inset-right));width:auto;
+  bottom:calc(114px + env(safe-area-inset-bottom));
+  max-height:22vh;font-size:12px}.ai-bubble{font-size:12px}}
 `;
 
 export const TAG_HEIGHT = 2.15;
@@ -97,9 +101,9 @@ export class Overlay {
     tag.until = now + 5000 + text.length * 60;
   }
 
-  log(who: string, text: string, isError = false) {
+  log(who: string, text: string, isError = false, tone?: "you") {
     const newest = this.feed.firstElementChild as HTMLDivElement | null;
-    const key = `${who}\u0000${text}\u0000${isError}`;
+    const key = `${who}\u0000${text}\u0000${isError}\u0000${tone ?? ""}`;
     if (newest?.dataset.key === key) {
       const count = Number(newest.dataset.count ?? 1) + 1;
       newest.dataset.count = String(count);
@@ -108,6 +112,7 @@ export class Overlay {
     }
     const line = document.createElement("div");
     line.dataset.key = key;
+    if (tone) line.className = tone;
     const name = document.createElement("b");
     name.dir = "auto";
     name.textContent = who;

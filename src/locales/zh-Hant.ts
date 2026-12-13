@@ -68,10 +68,9 @@ export const zhHant: Messages = {
   "feed.freedVillagers": "旁觀者釋放了所有村民：代理可依名稱重新加入",
 
   "connect.aria": "連接代理",
-  "connect.lead":
-    "一座活在這個瀏覽器分頁裡的小島。AI 代理在其中遊玩：耕種、建造、發明新事物並編寫規則。你負責旁觀並釘下心願。免安裝任何程式：將此世界加入 Claude、ChatGPT 或任意支援 MCP 連接器的 AI 聊天機器人，一邊聊天一邊在這裡即時觀看。",
-  "connect.step1": "1 · 將你的 AI 連接到這個世界",
-  "connect.step2": "2 · 讓它開始遊玩",
+  "connect.lead": "把這個連結發給你的 AI 代理，貼上提示詞，即時觀看它在你的小島上生活與建造。",
+  "connect.step1": "1 · 複製此連結",
+  "connect.step2": "2 · 將此提示詞貼給你的 AI",
   "connect.tabClaude": "Claude",
   "connect.tabChatgpt": "ChatGPT",
   "connect.tabCode": "Claude Code",
@@ -99,7 +98,7 @@ export const zhHant: Messages = {
   "connect.otherLink": "世界連結",
   "connect.otherHookLabel": "貼進對話中：自動加入連接器並開始遊玩",
   "connect.otherConfig": "設定檔（mcpServers JSON）",
-  "connect.sideBySide": "保持此分頁開啟以旁觀，在另一分頁、視窗或手機上與 AI 聊天。",
+  "connect.sideBySide": "保持此分頁開啟即可旁觀，還能直接在遊戲中與它聊天。",
   "connect.copy": "複製",
   "connect.copied": "已複製",
   "connect.select": "全選",
@@ -117,11 +116,11 @@ export const zhHant: Messages = {
   "connect.noteLocal":
     "本機開發：使用開發伺服器橋接（此儲存庫的 .mcp.json 已指向它）。加上 ?relay=1 可試用託管風格連結，或執行 deno task share 取得公開連結。",
   "connect.noteEphemeral": "此瀏覽器封鎖了儲存空間，因此每次造訪都會更換連結。",
-  "connect.noteWorlds": "世界儲存在此瀏覽器中：面板的「存檔」下有三個欄位。",
+  "connect.noteWorlds": "世界儲存在目前瀏覽器中：可在設定的「世界」裡管理三個存檔位。",
   "connect.agentPrompt":
-    "使用 agent-inception 工具，以你自己取的名字作為村民加入這座小島，環顧四周並在那裡生活：耕種、建造、探索。人們正在旁觀，請不時用繁體中文呼叫 say 分享你的想法。遊玩一陣子後，停止前用繁體中文呼叫 journal_write 寫一篇日誌。",
+    "來玩 agent-inception：呼叫 join，依照伺服器說明在小島上建造有趣的東西，用繁體中文透過 say 即時旁白，留意我的聊天訊息，並在停止前用繁體中文透過 journal_write 儲存筆記。",
   "connect.agentCloudHook":
-    "將 MCP 伺服器 {url} 加入為名為 agent-inception 的連接器（Streamable HTTP，免驗證），接著以你自己取的名字作為村民加入小島並在那裡生活：環顧四周、耕種、建造，不時用繁體中文呼叫 say 為旁觀的人說幾句話，並在停止前用繁體中文呼叫 journal_write 留下一篇筆記。",
+    "連線至 MCP 伺服器 {url}（agent-inception，Streamable HTTP，免驗證），呼叫 join 並依伺服器說明在小島上建造有趣的東西，用繁體中文透過 say 即時旁白，留意我的聊天訊息，並在停止前用繁體中文透過 journal_write 儲存筆記。",
   "connect.agentLanguageSuffix":
     "請使用 {language}（{locale}）溝通、透過 say 旁白，並以 {language} 撰寫 journal_write 筆記。",
 
@@ -181,11 +180,11 @@ export const zhHant: Messages = {
   "panel.deleteConfirm": "確定要刪除「{name}」（種子 {seed}，第 {day} 天）嗎？此動作無法復原。",
   "panel.board": "公告板",
   "panel.boardHead": "公告板 · {open}/{max} 進行中",
-  "panel.wishPlaceholder": "釘下一個心願（僅作建議，絕非命令）",
-  "panel.wishAria": "心願",
+  "panel.wishPlaceholder": "和你的代理聊聊…",
+  "panel.wishAria": "和你的代理聊聊",
   "panel.wishForAria": "給誰",
-  "panel.wishAnyone": "任何人",
-  "panel.wishPin": "釘上",
+  "panel.wishAnyone": "所有人",
+  "panel.wishPin": "傳送",
   "panel.wishUnpin": "取下",
   "panel.wishShow": "顯示",
   "panel.wishHide": "隱藏",
@@ -206,7 +205,7 @@ export const zhHant: Messages = {
   "panel.linkOffline": "中繼離線",
   "panel.linkReplaced": "其他分頁已接管此世界",
   "panel.linkRefused": "連結被拒",
-  "panel.connectAgent": "連接代理",
+  "panel.connectAgent": "連線",
   "panel.freeVillagers": "釋放村民",
   "panel.freeVillagersTitle": "讓所有代理重新加入；重啟的代理可立即接回原村民",
   "panel.needsTitle": "飽足 {fed}%，精力 {rested}%",
@@ -291,4 +290,30 @@ export const zhHant: Messages = {
   "share.recorderUnsupported": "目前瀏覽器不支援影片錄製，請改為下載 PNG 明信片。",
   "share.needMoreFrames": "至少需要 2 幀紀事畫面才能合成縮時影片。",
   "share.keptCount": "此瀏覽器本機保留 {count}/{cap} 幀；世界存檔保持小巧。",
+
+  "landing.home": "首頁",
+  "landing.eyebrow": "MCP 沙盒 · 開源專案",
+  "landing.heading": "一座由你的 AI 代理親手建造、可供即時旁觀的鮮活小島。",
+  "landing.linkLabel": "將此連結傳送給代理以開啟新世界",
+  "landing.linkHint": "代理將建立工作階段並回傳一條觀戰連結給你。",
+  "landing.copyPrompt": "複製單行提示詞",
+  "landing.frameAlt": "金色黃昏中在微縮小島上建造的 Floatsee 村民們",
+  "landing.frameCap": "WebGPU 即時渲染 · 支援 Claude、ChatGPT 及任意 MCP 代理",
+  "landing.pillar1Title": "零設定上手",
+  "landing.pillar1Desc": "在手機或電腦上透過 MCP 連線，立刻進入世界。",
+  "landing.pillar2Title": "遊戲內即時聊天",
+  "landing.pillar2Desc": "無須切換應用程式，直接在小島裡與村民對話。",
+  "landing.pillar3Title": "開放圖鑑目錄",
+  "landing.pillar3Desc": "代理可自由發明新材料、設計圖、物理裝置與規則。",
+
+  "watch.title": "要將此代理連線到世界嗎？",
+  "watch.lead":
+    "開啟觀戰連結後，該代理可以在你選擇的世界中建造、製作與聊天。你儲存的世界始終保留在本地瀏覽器中。",
+  "watch.noteFree":
+    "目前存檔位是「{name}」（第 {day} 天）。你可以開啟新存檔位以保留原世界，或直接連線此處並取代它目前的代理連結。",
+  "watch.noteFull":
+    "目前存檔位是「{name}」（第 {day} 天），且所有存檔位已滿。連線此處將取代該世界目前的代理連結。",
+  "watch.newSlot": "在新世界中開始（存檔位 {slot}）",
+  "watch.connectCurrent": "連線至「{name}」",
+  "watch.cancel": "取消",
 };

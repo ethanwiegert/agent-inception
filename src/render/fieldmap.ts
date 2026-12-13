@@ -205,13 +205,14 @@ export class FieldMapData {
         for (let k = 0; k < 8; k++) {
           const dx = DIRS[k * 2];
           const dz = DIRS[k * 2 + 1];
+          const diagScale = k < 4 ? 1 : Math.SQRT2;
           let horizon = 0;
           for (let s = 0; s < HORIZON_STEPS.length; s++) {
             const d = HORIZON_STEPS[s];
             const nx = x + dx * d;
             const nz = z + dz * d;
             if (nx < 0 || nz < 0 || nx >= w || nz >= h) continue;
-            horizon = Math.max(horizon, (texels[(nz * w + nx) * 4] - top) / d);
+            horizon = Math.max(horizon, (texels[(nz * w + nx) * 4] - top) / (d * diagScale));
           }
           lost += Math.min(1, horizon * 0.42);
         }
@@ -254,30 +255,34 @@ export class FieldMapData {
     const raw = this.occRaw;
     const tmp = this.blurTmp;
     const dst = this.occ;
+    // Separable 5-tap binomial Gaussian [1, 4, 6, 4, 1] avoids the square footprint of a box blur.
+    const weights = [1, 4, 6, 4, 1];
     for (let z = src.z0; z < src.z1; z++) {
       for (let x = src.x0; x < src.x1; x++) {
         let sum = 0;
-        let count = 0;
+        let wsum = 0;
         for (let k = -2; k <= 2; k++) {
           const nx = x + k;
           if (nx < 0 || nx >= w) continue;
-          sum += raw[z * w + nx];
-          count++;
+          const wt = weights[k + 2];
+          sum += raw[z * w + nx] * wt;
+          wsum += wt;
         }
-        tmp[z * w + x] = sum / count;
+        tmp[z * w + x] = sum / wsum;
       }
     }
     for (let z = out.z0; z < out.z1; z++) {
       for (let x = out.x0; x < out.x1; x++) {
         let sum = 0;
-        let count = 0;
+        let wsum = 0;
         for (let k = -2; k <= 2; k++) {
           const nz = z + k;
           if (nz < 0 || nz >= h) continue;
-          sum += tmp[nz * w + x];
-          count++;
+          const wt = weights[k + 2];
+          sum += tmp[nz * w + x] * wt;
+          wsum += wt;
         }
-        dst[z * w + x] = sum / count;
+        dst[z * w + x] = sum / wsum;
       }
     }
   }

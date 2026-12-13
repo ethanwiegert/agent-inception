@@ -35,6 +35,57 @@ function cachedRig(design: DesignContent): Rig {
 
 const movesAlone = (part: string) => part === "lever" || part === "plate";
 
+interface MovablePartMeta {
+  index: number;
+  piece: number;
+  isLever: boolean;
+  turnRad: number;
+  pivot: Vec3;
+}
+
+interface ObjectDesignMeta {
+  hasTether: boolean;
+  lampsByPiece: number[][];
+  movablesByPiece: MovablePartMeta[][];
+}
+
+const objectMetaCache = new WeakMap<DesignContent, ObjectDesignMeta>();
+
+function cachedObjectMeta(design: DesignContent): ObjectDesignMeta {
+  let meta = objectMetaCache.get(design);
+  if (meta) return meta;
+  const pieceOf = cachedRig(design).pieceOf;
+  const lampsByPiece: number[][] = [];
+  const movablesByPiece: MovablePartMeta[][] = [];
+  let hasTether = false;
+  for (let i = 0; i < design.parts.length; i++) {
+    const part = design.parts[i];
+    const piece = pieceOf[i];
+    if (part.part === "tether") hasTether = true;
+    if (deviceKind(part.part) === "lamp") {
+      (lampsByPiece[piece] ??= []).push(i);
+    }
+    if (movesAlone(part.part)) {
+      const isLever = part.part === "lever";
+      const turnRad = part.turn * DEG_TO_RAD;
+      const cosTilt = Math.cos(part.tilt * DEG_TO_RAD);
+      const sinTilt = Math.sin(part.tilt * DEG_TO_RAD);
+      const halfH = part.size[1] / 2;
+      const pivot: Vec3 = isLever
+        ? [
+          part.at[0] - Math.sin(turnRad) * sinTilt * halfH,
+          part.at[1] - cosTilt * halfH,
+          part.at[2] - Math.cos(turnRad) * sinTilt * halfH,
+        ]
+        : [part.at[0], part.at[1], part.at[2]];
+      (movablesByPiece[piece] ??= []).push({ index: i, piece, isLever, turnRad, pivot });
+    }
+  }
+  meta = { hasTether, lampsByPiece, movablesByPiece };
+  objectMetaCache.set(design, meta);
+  return meta;
+}
+
 export class FloraModels {
   private ids = new Map<number, number>();
   private still = new Map<number, number>();
@@ -258,56 +309,46 @@ export function buildObjects(
     const obj = objects.list[oi];
     const design = objects.design(obj);
     if (!design) continue;
-    const pieceOf = cachedRig(design).pieceOf;
+    const meta = cachedObjectMeta(design);
     const pieceCount = obj.pieces?.length ?? 0;
-    const hasTether = Boolean(obj.anchor) && design.parts.some((p) => p.part === "tether");
+    const hasTether = Boolean(obj.anchor) && meta.hasTether;
     for (let k = 0; k <= pieceCount; k++) {
       const pose = poses.get(obj.id * 16 + k);
       if (!pose) continue;
-      let lamps = 0;
+      const lampIndices = meta.lampsByPiece[k];
       let lit = 0;
-      for (let i = 0; i < design.parts.length; i++) {
-        if (pieceOf[i] !== k || deviceKind(design.parts[i].part) !== "lamp") continue;
-        lamps++;
-        if (deviceOn(obj, i, "lamp")) lit++;
+      if (lampIndices) {
+        for (let li = 0; li < lampIndices.length; li++) {
+          if (deviceOn(obj, lampIndices[li], "lamp")) lit++;
+        }
       }
       addPose(
         out,
         pose,
         models.stillTemplate(objects.catalog, obj.design, k),
-        lamps && !lit ? -1 : 1,
+        lampIndices && !lit ? -1 : 1,
       );
       if (k === 0 && hasTether && obj.anchor) {
         addTetherRope(out, models.ropeTemplate(), obj.anchor, pose);
       }
-      for (let i = 0; i < design.parts.length; i++) {
-        const part = design.parts[i];
-        if (pieceOf[i] !== k || !movesAlone(part.part)) continue;
-        const isLever = part.part === "lever";
-        const active = deviceOn(obj, i, isLever ? "lever" : "plate");
-        const cosTilt = Math.cos(part.tilt * DEG_TO_RAD);
-        const sinTilt = Math.sin(part.tilt * DEG_TO_RAD);
-        const halfH = part.size[1] / 2;
-        const pivot: Vec3 = isLever
-          ? [
-            part.at[0] - Math.sin(part.turn * DEG_TO_RAD) * sinTilt * halfH,
-            part.at[1] - cosTilt * halfH,
-            part.at[2] - Math.cos(part.turn * DEG_TO_RAD) * sinTilt * halfH,
-          ]
-          : [part.at[0], part.at[1], part.at[2]];
-        const tid = models.partTemplate(objects.catalog, obj.design, i, pivot);
+      const movables = meta.movablesByPiece[k];
+      if (!movables) continue;
+      for (let mi = 0; mi < movables.length; mi++) {
+        const m = movables[mi];
+        const active = deviceOn(obj, m.index, m.isLever ? "lever" : "plate");
+        const tid = models.partTemplate(objects.catalog, obj.design, m.index, m.pivot);
         if (tid < 0) continue;
         writePoseMatrix(pose);
         translate(
           transformMat,
-          pivot[0],
-          pivot[1] - (!isLever && active ? PLATE_SINK : 0),
-          pivot[2],
+          m.pivot[0],
+          m.pivot[1] - (!m.isLever && active ? PLATE_SINK : 0),
+          m.pivot[2],
         );
-        if (isLever) {
-          rotateY(transformMat, part.turn * DEG_TO_RAD);
+        if (m.isLever) {
+          rotateY(transformMat, m.turnRad);
           rotateX(transformMat, active ? LEVER_SWING : -LEVER_SWING);
-          rotateY(transformMat, -part.turn * DEG_TO_RAD);
+          rotateY(transformMat, -m.turnRad);
         }
         out.add(tid, transformMat, 1, 1, 1, 1);
       }

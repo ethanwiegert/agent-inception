@@ -74,6 +74,7 @@ export class ShadowCascades {
     multiply(nearMatrix, this.lightProj, this.lightView);
     snapMatrixToTexel(nearMatrix, texels);
     frustumPlanes(this.nearPlanes, nearMatrix);
+    if (quality === "low") return;
 
     const farEye: Vec3 = [
       target[0] + dir[0] * 520,

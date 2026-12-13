@@ -47,7 +47,7 @@ export async function connectLink(o: LinkOptions & { socketUrl?: string }): Prom
     o.onState(next);
   };
   const socketUrl = () =>
-    o.socketUrl ?? (code ? `${o.socketBase}/tab/${code}` : `${o.socketBase}/bridge`);
+    code ? `${o.socketBase}/tab/${code}` : (o.socketUrl ?? `${o.socketBase}/bridge`);
   const agentUrl = () => (code ? `${o.httpBase}/mcp/${code}` : `${o.httpBase}/mcp`);
 
   const open = () => {
@@ -86,11 +86,19 @@ export async function connectLink(o: LinkOptions & { socketUrl?: string }): Prom
     };
   };
 
-  const retakeIfReplaced = () => {
-    if (state === "replaced" && !document.hidden) open();
+  const resumeNow = () => {
+    if (document.hidden) return;
+    if (state === "replaced" || state === "offline") open();
+    else if (
+      socket && socket.readyState !== WebSocket.OPEN && socket.readyState !== WebSocket.CONNECTING
+    ) {
+      open();
+    }
   };
-  addEventListener("focus", retakeIfReplaced);
-  document.addEventListener("visibilitychange", retakeIfReplaced);
+  addEventListener("focus", resumeNow);
+  addEventListener("pageshow", resumeNow);
+  addEventListener("online", resumeNow);
+  document.addEventListener("visibilitychange", resumeNow);
   open();
 
   return {
@@ -100,7 +108,9 @@ export async function connectLink(o: LinkOptions & { socketUrl?: string }): Prom
     get state() {
       return state;
     },
-    paired: secret !== null,
+    get paired() {
+      return secret !== null;
+    },
     async renew(next: string) {
       secret = next;
       code = await pairingCode(next);

@@ -563,6 +563,7 @@ export class Sim {
 
   finish(agent: Agent | null, callId: number, text: string, isError: boolean) {
     if (agent?.notes.length) text += "\n" + agent.notes.splice(0).join("\n");
+    if (agent) agent.chatPending = false;
     this.results.push({ callId, text, isError });
   }
 

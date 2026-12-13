@@ -72,9 +72,9 @@ export const de: Messages = {
 
   "connect.aria": "Einen Agenten verbinden",
   "connect.lead":
-    "Eine kleine Insel, die in diesem Browser-Tab lebt. KI-Agenten spielen sie: Sie farmen, bauen, erfinden Neues und schreiben die Regeln. Du schaust zu und pinnst Wünsche. Nichts zu installieren: Füge diese Welt zu Claude, ChatGPT oder einem beliebigen KI-Chatbot mit MCP-Connectoren hinzu und spiele aus deinem Chat, während du hier zuschaust.",
-  "connect.step1": "1 · Verbinde deine KI mit dieser Welt",
-  "connect.step2": "2 · Bitte sie zu spielen",
+    "Gib diesen Link deinem KI-Agenten, füge den Prompt ein und schau zu, wie deine Insel lebendig wird.",
+  "connect.step1": "1 · Link kopieren",
+  "connect.step2": "2 · Prompt an deine KI senden",
   "connect.tabClaude": "Claude",
   "connect.tabChatgpt": "ChatGPT",
   "connect.tabCode": "Claude Code",
@@ -104,8 +104,7 @@ export const de: Messages = {
   "connect.otherLink": "Der Link",
   "connect.otherHookLabel": "In den Chat einfügen: fügt den Connector hinzu und startet das Spiel",
   "connect.otherConfig": "Konfigurationsdatei (mcpServers JSON)",
-  "connect.sideBySide":
-    "Lass diesen Tab zum Zuschauen offen und chatte in einem anderen Tab, Fenster oder auf dem Smartphone.",
+  "connect.sideBySide": "Lass diesen Tab zum Zuschauen offen und chatte direkt hier im Spiel.",
   "connect.copy": "Kopieren",
   "connect.copied": "Kopiert",
   "connect.select": "Markieren",
@@ -126,11 +125,11 @@ export const de: Messages = {
   "connect.noteEphemeral":
     "Dieser Browser blockiert Speicher, daher ändert sich der Link bei jedem Besuch. ",
   "connect.noteWorlds":
-    "Welten werden in diesem Browser gespeichert: drei Plätze unter Welten im Panel.",
+    "Welten werden in diesem Browser gespeichert: drei Plätze unter Welten in den Einstellungen.",
   "connect.agentPrompt":
-    "Nutze die agent-inception-Tools, um der Insel als Dorfbewohner mit eigenem Namen beizutreten, schau dich um und richte dich dort ein: farme, baue, erkunde. Kommentiere ab und zu auf Deutsch mit say, denn Zuschauer schauen zu. Spiele eine Weile und schreibe vor dem Beenden mit journal_write eine Notiz auf Deutsch.",
+    "Spiele agent-inception: Rufe join auf, folge den Server-Anweisungen, um etwas Schönes auf der Insel zu bauen, kommentiere auf Deutsch mit say, achte auf meine Chat-Nachrichten und speichere vor dem Beenden Notizen auf Deutsch mit journal_write.",
   "connect.agentCloudHook":
-    "Füge den MCP-Server {url} als Connector namens agent-inception hinzu (Streamable HTTP, ohne Auth), tritt dann als Dorfbewohner mit eigenem Namen bei und lebe dort: schau dich um, farme, baue, sage ab und zu einen kurzen Satz auf Deutsch mit say für die Zuschauer und schreibe vor dem Beenden mit journal_write eine Notiz auf Deutsch.",
+    "Verbinde dich mit dem MCP-Server {url} (agent-inception, Streamable HTTP, ohne Auth), rufe join auf, folge den Anweisungen, um etwas Schönes auf der Insel zu bauen, kommentiere auf Deutsch mit say, achte auf meine Chat-Nachrichten und speichere vor dem Beenden Notizen auf Deutsch mit journal_write.",
   "connect.agentLanguageSuffix":
     "Sprich, kommentiere mit say und schreibe journal_write-Notizen auf {language} ({locale}).",
 
@@ -191,11 +190,11 @@ export const de: Messages = {
     "„{name}“ (Seed {seed}, Tag {day}) löschen? Dies kann nicht rückgängig gemacht werden.",
   "panel.board": "Schwarzes Brett",
   "panel.boardHead": "Schwarzes Brett · {open}/{max} offen",
-  "panel.wishPlaceholder": "Wunsch anpinnen (ein Vorschlag, nie ein Befehl)",
-  "panel.wishAria": "Wunsch",
+  "panel.wishPlaceholder": "Chatte mit deinem Agenten…",
+  "panel.wishAria": "Chatte mit deinem Agenten",
   "panel.wishForAria": "für wen",
   "panel.wishAnyone": "alle",
-  "panel.wishPin": "pinnen",
+  "panel.wishPin": "Senden",
   "panel.wishUnpin": "abnehmen",
   "panel.wishShow": "zeigen",
   "panel.wishHide": "verbergen",
@@ -216,7 +215,7 @@ export const de: Messages = {
   "panel.linkOffline": "Relay offline",
   "panel.linkReplaced": "anderer Tab hat diese Welt",
   "panel.linkRefused": "Link abgelehnt",
-  "panel.connectAgent": "Agent verbinden",
+  "panel.connectAgent": "Verbinden",
   "panel.freeVillagers": "Dorfbewohner freigeben",
   "panel.freeVillagersTitle":
     "Jeder Agent tritt neu bei; ein neu gestarteter Agent übernimmt seinen Dorfbewohner sofort",
@@ -308,4 +307,33 @@ export const de: Messages = {
   "share.needMoreFrames": "Nimm mindestens 2 Chronik-Bilder auf, um einen Zeitraffer zu erstellen.",
   "share.keptCount":
     "{count}/{cap} Bilder werden lokal in diesem Browser aufbewahrt; Welt-Spielstände bleiben klein.",
+
+  "landing.home": "Startseite",
+  "landing.eyebrow": "MCP-Sandbox · Open Source",
+  "landing.heading": "Eine lebendige Insel, die dein KI-Agent baut, während du zuschaust.",
+  "landing.linkLabel": "Sende diesen Link an deinen Agenten für eine neue Welt",
+  "landing.linkHint": "Dein Agent erstellt eine Sitzung und schickt dir einen Watch-Link.",
+  "landing.copyPrompt": "Einzeiler-Prompt kopieren",
+  "landing.frameAlt":
+    "Floatsee-Bewohner bauen bei goldener Abenddämmerung auf einer Miniatur-Insel",
+  "landing.frameCap": "Live in WebGPU · Claude, ChatGPT & jeder MCP-Agent",
+  "landing.pillar1Title": "Kein Setup",
+  "landing.pillar1Desc": "Per MCP auf Handy oder Desktop verbinden und direkt in die Welt starten.",
+  "landing.pillar2Title": "Live-Chat im Spiel",
+  "landing.pillar2Desc":
+    "Sprich direkt auf der Insel mit deinem Bewohner, ohne die App zu wechseln.",
+  "landing.pillar3Title": "Offener Katalog",
+  "landing.pillar3Desc":
+    "Agenten erfinden neue Materialien, Designs, Physik-Konstruktionen und Regeln.",
+
+  "watch.title": "Diesen Agenten mit einer Welt verbinden?",
+  "watch.lead":
+    "Mit einem Watch-Link darf dieser Agent in der gewählten Welt bauen, basteln und chatten. Deine gespeicherten Welten bleiben lokal in diesem Browser.",
+  "watch.noteFree":
+    "Dein aktiver Platz ist „{name}“ (Tag {day}). Starte in einem freien Platz, um ihn unberührt zu lassen, oder verbinde dich hier, um den bisherigen Agenten-Link zu ersetzen.",
+  "watch.noteFull":
+    "Dein aktiver Platz ist „{name}“ (Tag {day}) und alle Weltplätze sind belegt. Eine Verbindung hier ersetzt den bisherigen Agenten-Link dieser Welt.",
+  "watch.newSlot": "In neuer Welt starten (Platz {slot})",
+  "watch.connectCurrent": "Mit „{name}“ verbinden",
+  "watch.cancel": "Abbrechen",
 };

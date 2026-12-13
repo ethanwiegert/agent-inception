@@ -24,6 +24,7 @@ export function createWorldManager(client: SimClient, ui: WorldManagerUi) {
     const url = new URL(location.href);
     url.searchParams.delete("seed");
     url.searchParams.delete("slot");
+    url.searchParams.set("play", "1");
     if (seed !== undefined) url.searchParams.set("seed", String(seed));
     location.href = url.href;
   };

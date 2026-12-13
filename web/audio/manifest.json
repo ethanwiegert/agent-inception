@@ -2,5 +2,6 @@
   "music": [],
   "sounds": {},
   "voices": [],
-  "midday": "midday.ogg"
+  "dayMusic": "sunlit.m4a",
+  "nightMusic": "moonlit.m4a"
 }

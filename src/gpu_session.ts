@@ -13,6 +13,8 @@ export interface GpuSessionCallbacks {
 }
 
 export function showFatal(message: string) {
+  const landing = document.querySelector<HTMLElement>(".ai-landing");
+  if (landing) landing.hidden = true;
   const el = document.getElementById("fatal")!;
   el.textContent = message;
   const retry = document.getElementById("fatal-retry") as HTMLButtonElement | null;
@@ -66,7 +68,7 @@ export class GpuSession {
     this.softwareGpu = softwareGpu;
     this.context = context;
     this.format = format;
-    this.liveFrames = mobile ? createFrameQueue(device.queue) : null;
+    this.liveFrames = mobile || softwareGpu ? createFrameQueue(device.queue) : null;
     this.watchDevice(device);
     this.configureCanvas();
   }
@@ -153,7 +155,7 @@ export class GpuSession {
     }
     this.device = next.device;
     this.softwareGpu = next.softwareGpu;
-    this.liveFrames = this.mobile ? createFrameQueue(this.device.queue) : null;
+    this.liveFrames = this.mobile || this.softwareGpu ? createFrameQueue(this.device.queue) : null;
     this.watchDevice(this.device);
     this.configureCanvas();
     this.callbacks?.onRecovered();

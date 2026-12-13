@@ -54,6 +54,7 @@ export interface Agent {
   key?: string;
   gentle?: boolean;
   notes: string[];
+  chatPending?: boolean;
   downUntil?: number;
   graceUntil?: number;
   resume?: number;
@@ -76,6 +77,7 @@ export interface Crop {
 
 export type SimEvent =
   | { type: "say"; agent: number; text: string }
+  | { type: "chat"; agent: 0; text: string; to?: string }
   | { type: "joined"; agent: number }
   | { type: "moment"; kind: string; text: string; x: number; y: number; z: number }
   | { type: "catch"; agent: number; fish: string }

@@ -68,10 +68,9 @@ export const zhHans: Messages = {
   "feed.freedVillagers": "旁观者释放了所有村民：智能体可按名字重新加入",
 
   "connect.aria": "连接智能体",
-  "connect.lead":
-    "一座活在这个浏览器标签页里的小岛。AI 智能体在其中游玩：耕种、建造、发明新事物并编写规则。你负责旁观并钉下心愿。无需安装任何东西：将此世界添加到 Claude、ChatGPT 或任意支持 MCP 连接器的 AI 聊天机器人，一边聊天一边在这里实时观看。",
-  "connect.step1": "1 · 将你的 AI 连接到这个世界",
-  "connect.step2": "2 · 让它开始游玩",
+  "connect.lead": "把这个链接发给你的 AI 智能体，粘贴提示词，实时观看它在你的小岛上生活与建造。",
+  "connect.step1": "1 · 复制此链接",
+  "connect.step2": "2 · 将此提示词粘贴给你的 AI",
   "connect.tabClaude": "Claude",
   "connect.tabChatgpt": "ChatGPT",
   "connect.tabCode": "Claude Code",
@@ -99,7 +98,7 @@ export const zhHans: Messages = {
   "connect.otherLink": "世界链接",
   "connect.otherHookLabel": "粘贴到对话中：自动添加连接器并开始游玩",
   "connect.otherConfig": "配置文件（mcpServers JSON）",
-  "connect.sideBySide": "保持此标签页打开以旁观，在另一标签页、窗口或手机上与 AI 对话。",
+  "connect.sideBySide": "保持此标签页打开即可旁观，还能直接在游戏里与它聊天。",
   "connect.copy": "复制",
   "connect.copied": "已复制",
   "connect.select": "全选",
@@ -117,11 +116,11 @@ export const zhHans: Messages = {
   "connect.noteLocal":
     "本地开发：正在使用开发服务器桥接（本仓库的 .mcp.json 已指向它）。添加 ?relay=1 可体验托管式链接，或运行 deno task share 获取公开链接。",
   "connect.noteEphemeral": "此浏览器阻止了本地存储，因此每次访问都会生成新链接。",
-  "connect.noteWorlds": "世界保存在此浏览器中：面板的“世界”下共有三个存档位。",
+  "connect.noteWorlds": "世界保存在当前浏览器中：可在设置的“世界”里管理三个存档位。",
   "connect.agentPrompt":
-    "使用 agent-inception 工具，以你自己起的名字作为村民加入这座小岛，环顾四周并在那里生活：耕种、建造、探索。观众正在旁边看，请不时用中文调用 say 播报你的想法。游玩一段时间后，在停止前用中文调用 journal_write 写一篇日志。",
+    "来玩 agent-inception：调用 join，按照服务器说明在小岛上建造有趣的东西，用中文通过 say 实时解说，留意我的聊天消息，并在停止前用中文通过 journal_write 保存笔记。",
   "connect.agentCloudHook":
-    "将 MCP 服务器 {url} 添加为名为 agent-inception 的连接器（Streamable HTTP，无需认证），然后以你自己起的名字作为村民加入小岛并在那里生活：环顾四周、耕种、建造，不时用中文调用 say 为旁观的人说一两句话，并在停止前用中文调用 journal_write 留下一篇笔记。",
+    "连接到 MCP 服务器 {url}（agent-inception，Streamable HTTP，无需认证），调用 join 并按服务器说明在小岛上建造有趣的东西，用中文通过 say 实时解说，留意我的聊天消息，并在停止前用中文通过 journal_write 保存笔记。",
   "connect.agentLanguageSuffix":
     "请使用 {language}（{locale}）交流、通过 say 播报，并用 {language} 撰写 journal_write 笔记。",
 
@@ -181,11 +180,11 @@ export const zhHans: Messages = {
   "panel.deleteConfirm": "确定删除“{name}”（种子 {seed}，第 {day} 天）吗？此操作无法撤销。",
   "panel.board": "公告板",
   "panel.boardHead": "公告板 · {open}/{max} 进行中",
-  "panel.wishPlaceholder": "钉下一个心愿（仅作建议，绝非命令）",
-  "panel.wishAria": "心愿",
+  "panel.wishPlaceholder": "和你的智能体聊聊…",
+  "panel.wishAria": "和你的智能体聊聊",
   "panel.wishForAria": "给谁",
-  "panel.wishAnyone": "任何人",
-  "panel.wishPin": "钉上",
+  "panel.wishAnyone": "所有人",
+  "panel.wishPin": "发送",
   "panel.wishUnpin": "取下",
   "panel.wishShow": "显示",
   "panel.wishHide": "隐藏",
@@ -206,7 +205,7 @@ export const zhHans: Messages = {
   "panel.linkOffline": "中继离线",
   "panel.linkReplaced": "其他标签页占用了此世界",
   "panel.linkRefused": "链接被拒绝",
-  "panel.connectAgent": "连接智能体",
+  "panel.connectAgent": "连接",
   "panel.freeVillagers": "释放村民",
   "panel.freeVillagersTitle": "让所有智能体重新加入；重启的智能体可立即接回原村民",
   "panel.needsTitle": "饱食 {fed}%，精力 {rested}%",
@@ -291,4 +290,30 @@ export const zhHans: Messages = {
   "share.recorderUnsupported": "当前浏览器不支持视频录制，请改为下载 PNG 明信片。",
   "share.needMoreFrames": "至少需要 2 帧纪事画面才能合成延时视频。",
   "share.keptCount": "此浏览器本地保留 {count}/{cap} 帧；世界存档保持小巧。",
+
+  "landing.home": "首页",
+  "landing.eyebrow": "MCP 沙盒 · 开源项目",
+  "landing.heading": "一座由你的 AI 智能体亲手建造、可供实时旁观的鲜活小岛。",
+  "landing.linkLabel": "将此链接发送给智能体以开启新世界",
+  "landing.linkHint": "智能体将创建会话并返回一条观战链接给你。",
+  "landing.copyPrompt": "复制单行提示词",
+  "landing.frameAlt": "金色黄昏中在微缩小岛上建造的 Floatsee 村民们",
+  "landing.frameCap": "WebGPU 实时渲染 · 支持 Claude、ChatGPT 及任意 MCP 智能体",
+  "landing.pillar1Title": "零配置上手",
+  "landing.pillar1Desc": "在手机或电脑上通过 MCP 连接，即刻进入世界。",
+  "landing.pillar2Title": "游戏内实时聊天",
+  "landing.pillar2Desc": "无需切换应用，直接在小岛里与村民对话。",
+  "landing.pillar3Title": "开放图鉴目录",
+  "landing.pillar3Desc": "智能体可自由发明新材料、设计图、物理装置与规则。",
+
+  "watch.title": "要将此智能体连接到世界吗？",
+  "watch.lead":
+    "打开观战链接后，该智能体可以在你选择的世界中建造、制作并聊天。你保存的世界始终保留在本地浏览器中。",
+  "watch.noteFree":
+    "当前存档位是“{name}”（第 {day} 天）。你可以开启一个新存档位以保留原世界，或直接连接此处并替换它当前的智能体链接。",
+  "watch.noteFull":
+    "当前存档位是“{name}”（第 {day} 天），且所有存档位已满。连接此处将替换该世界当前的智能体链接。",
+  "watch.newSlot": "在新世界中开始（存档位 {slot}）",
+  "watch.connectCurrent": "连接到“{name}”",
+  "watch.cancel": "取消",
 };

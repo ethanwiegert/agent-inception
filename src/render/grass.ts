@@ -9,6 +9,7 @@ const MAX_FLOWERS = 32_768;
 const WORKGROUP = 64;
 const DETAIL_RADIUS = 32;
 const CANOPY_BUDGET = 600_000;
+const CANOPY_BUDGET_LIGHT = 180_000;
 
 const makeCommon = (maxBlades: number) =>
   frameWgsl + lightingWgsl + slopeDropWgsl + grassWeightWgsl + `
@@ -53,25 +54,26 @@ fn rand(seed: ptr<function, u32>) -> f32 {
   let grid = (extent + stride - 1u) / stride;
   let canopyCount = grid.x * grid.y * canopy;
   let side = u32(radius * 2);
+  let detailCount = side * side * detail;
   let ii = gid.x;
-  if (ii >= canopyCount + side * side * detail) { return; }
+  if (ii >= canopyCount + detailCount) { return; }
 
   var k: u32;
   var cell: vec2i;
-  if (ii < canopyCount) {
-    let tile = ii / canopy;
-    k = ii % canopy;
+  if (ii < detailCount) {
+    let tile = ii / detail;
+    k = canopy + ii % detail;
+    cell = vec2i(vec2u(tile % side, tile / side)) - radius + vec2i(frame.grassCenter.xy);
+  } else {
+    let j = ii - detailCount;
+    let tile = j / canopy;
+    k = j % canopy;
     var col = vec2u(tile % grid.x, tile / grid.x) * stride;
     if (stride > 1u) {
-      let pick = pcg(ii);
+      let pick = pcg(j);
       col += vec2u(pick, pcg(pick)) % min(vec2u(stride), extent - col);
     }
     cell = vec2i(col);
-  } else {
-    let j = ii - canopyCount;
-    let tile = j / detail;
-    k = canopy + j % detail;
-    cell = vec2i(vec2u(tile % side, tile / side)) - radius + vec2i(frame.grassCenter.xy);
   }
   let cx = cell.x;
   let cz = cell.y;
@@ -471,10 +473,17 @@ export class GrassRenderer {
     this.flowerPipeline = compiled.flower;
   }
 
-  static candidates(frame: Float32Array, width: number, depth: number, bladesPerBlock: number) {
+  static candidates(
+    frame: Float32Array,
+    width: number,
+    depth: number,
+    bladesPerBlock: number,
+    lightweight = false,
+  ) {
     const canopy = Math.max(1, Math.round(bladesPerBlock / 8));
-    let stride = Math.max(1, Math.ceil(Math.sqrt((width * depth * canopy) / CANOPY_BUDGET)));
-    while (Math.ceil(width / stride) * Math.ceil(depth / stride) * canopy > CANOPY_BUDGET) stride++;
+    const budget = lightweight ? CANOPY_BUDGET_LIGHT : CANOPY_BUDGET;
+    let stride = Math.max(1, Math.ceil(Math.sqrt((width * depth * canopy) / budget)));
+    while (Math.ceil(width / stride) * Math.ceil(depth / stride) * canopy > budget) stride++;
     frame[F.wind + 3] = stride;
     frame[F.grass + 3] = DETAIL_RADIUS;
     return Math.ceil(width / stride) * Math.ceil(depth / stride) * canopy +

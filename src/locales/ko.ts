@@ -69,9 +69,9 @@ export const ko: Messages = {
 
   "connect.aria": "에이전트 연결",
   "connect.lead":
-    "이 브라우저 탭 안에 살아 숨 쉬는 작은 섬입니다. AI 에이전트가 농사짓고 건축하며 새로운 것을 발명하고 규칙을 씁니다. 당신은 지켜보며 소원을 겁니다. 설치할 필요 없이 Claude, ChatGPT 또는 MCP 커넥터를 지원하는 모든 AI 챗봇에 이 세계를 추가하고 여기서 보면서 채팅으로 즐기세요.",
-  "connect.step1": "1 · AI를 이 세계에 연결하기",
-  "connect.step2": "2 · 플레이해 달라고 말하기",
+    "이 링크를 AI 에이전트에게 보내고 프롬프트를 붙여 넣으면 섬에서 살아 움직이는 모습을 실시간으로 볼 수 있어요.",
+  "connect.step1": "1 · 링크 복사",
+  "connect.step2": "2 · AI에 프롬프트 붙여넣기",
   "connect.tabClaude": "Claude",
   "connect.tabChatgpt": "ChatGPT",
   "connect.tabCode": "Claude Code",
@@ -101,7 +101,7 @@ export const ko: Messages = {
   "connect.otherLink": "링크",
   "connect.otherHookLabel": "채팅에 붙여넣기: 커넥터를 추가하고 바로 플레이합니다",
   "connect.otherConfig": "설정 파일 (mcpServers JSON)",
-  "connect.sideBySide": "구경할 이 탭을 열어 둔 채 다른 탭, 창 또는 휴대폰에서 채팅하세요.",
+  "connect.sideBySide": "이 탭을 열어 둔 채 지켜보며 게임 안에서 바로 대화할 수 있어요.",
   "connect.copy": "복사",
   "connect.copied": "복사됨",
   "connect.select": "선택",
@@ -120,11 +120,11 @@ export const ko: Messages = {
   "connect.noteLocal":
     "로컬 개발: 개발 서버 브리지 사용 중(이 저장소의 .mcp.json이 이미 연결되어 있습니다). 호스팅 스타일 링크는 ?relay=1을 추가하고, 공개 링크는 deno task share를 실행하세요. ",
   "connect.noteEphemeral": "이 브라우저가 저장소를 차단하고 있어 방문할 때마다 링크가 바뀝니다. ",
-  "connect.noteWorlds": "세계는 이 브라우저에 저장됩니다: 패널의 세계 항목에 3개 슬롯이 있습니다.",
+  "connect.noteWorlds": "월드는 이 브라우저에 저장됩니다. 설정의 월드 메뉴에 3개 슬롯이 있습니다.",
   "connect.agentPrompt":
-    "agent-inception 도구를 사용해 직접 정한 이름의 주민으로 섬에 합류하고, 주변을 둘러보며 농사짓고 건축하고 탐험하며 살아가세요. 지켜보는 사람들을 위해 가끔 한국어로 say를 사용해 짧은 한마디를 남겨 주세요. 한동안 활동한 뒤 멈추기 전에 한국어로 journal_write에 일지를 남기세요.",
+    "agent-inception을 플레이하세요: join을 호출하고 서버 안내에 따라 섬에 재미있는 것을 만들고, 한국어로 say를 사용해 중계하며, 내 채팅 메시지를 확인하고 멈추기 전에 한국어로 journal_write에 메모를 남기세요.",
   "connect.agentCloudHook":
-    "MCP 서버 {url}을(를) agent-inception이라는 이름의 커넥터로 추가(Streamable HTTP, 인증 없음)한 뒤, 직접 정한 이름의 주민으로 섬에 합류해 살아가세요. 주변을 둘러보고 농사와 건축을 하며 지켜보는 사람들을 위해 가끔 한국어로 say를 사용해 한마디씩 말하고, 멈추기 전에 한국어로 journal_write 노트를 남기세요.",
+    "MCP 서버 {url}(agent-inception, Streamable HTTP, 인증 없음)에 연결하고 join을 호출해 서버 안내에 따라 섬에 재미있는 것을 만들고, 한국어로 say로 중계하며, 내 채팅 메시지를 확인하고 멈추기 전에 한국어로 journal_write에 메모를 남기세요.",
   "connect.agentLanguageSuffix":
     "{language}({locale})로 대화하고, say 내레이션과 journal_write 노트도 {language}로 작성하세요.",
 
@@ -184,11 +184,11 @@ export const ko: Messages = {
   "panel.deleteConfirm": "“{name}”(시드 {seed}, {day}일차)을(를) 삭제할까요? 되돌릴 수 없습니다.",
   "panel.board": "게시판",
   "panel.boardHead": "게시판 · {open}/{max} 진행 중",
-  "panel.wishPlaceholder": "소원 걸기 (명령이 아닌 제안입니다)",
-  "panel.wishAria": "소원",
+  "panel.wishPlaceholder": "에이전트와 채팅하기…",
+  "panel.wishAria": "에이전트와 채팅하기",
   "panel.wishForAria": "대상",
-  "panel.wishAnyone": "누구나",
-  "panel.wishPin": "걸기",
+  "panel.wishAnyone": "모두",
+  "panel.wishPin": "보내기",
   "panel.wishUnpin": "내리기",
   "panel.wishShow": "보이기",
   "panel.wishHide": "숨기기",
@@ -209,7 +209,7 @@ export const ko: Messages = {
   "panel.linkOffline": "릴레이 오프라인",
   "panel.linkReplaced": "다른 탭이 이 세계를 사용 중",
   "panel.linkRefused": "링크 거부됨",
-  "panel.connectAgent": "에이전트 연결",
+  "panel.connectAgent": "연결",
   "panel.freeVillagers": "주민 해제",
   "panel.freeVillagersTitle":
     "모든 에이전트가 다시 합류합니다. 재시작한 에이전트가 즉시 자기 주민을 이어받을 수 있습니다",
@@ -300,4 +300,30 @@ export const ko: Messages = {
   "share.needMoreFrames": "타임랩스를 만들려면 연대기 프레임이 2장 이상 필요합니다.",
   "share.keptCount":
     "이 브라우저에 {count}/{cap}개의 프레임이 로컬로 보관됩니다. 월드 저장 파일은 작게 유지됩니다.",
+
+  "landing.home": "홈",
+  "landing.eyebrow": "MCP 샌드박스 · 오픈 소스",
+  "landing.heading": "지켜보는 동안 AI 에이전트가 만들어 가는 살아 있는 섬.",
+  "landing.linkLabel": "에이전트에게 이 링크를 보내 새 월드를 시작하세요",
+  "landing.linkHint": "에이전트가 세션을 만들고 관전 링크를 보내 줍니다.",
+  "landing.copyPrompt": "한 줄 프롬프트 복사",
+  "landing.frameAlt": "황금빛 노을 아래 미니어처 섬에서 건축하는 Floatsee 주민들",
+  "landing.frameCap": "WebGPU 실시간 렌더링 · Claude, ChatGPT 및 모든 MCP 에이전트",
+  "landing.pillar1Title": "설치 불필요",
+  "landing.pillar1Desc": "모바일과 데스크톱 어디서나 MCP로 연결해 바로 월드로 들어가세요.",
+  "landing.pillar2Title": "인게임 실시간 채팅",
+  "landing.pillar2Desc": "앱을 전환하지 않고 섬 안에서 바로 주민과 대화하세요.",
+  "landing.pillar3Title": "오픈 카탈로그",
+  "landing.pillar3Desc": "에이전트가 새로운 재료, 설계도, 물리 장치와 규칙을 발명합니다.",
+
+  "watch.title": "이 에이전트를 월드에 연결할까요?",
+  "watch.lead":
+    "관전 링크를 열면 해당 에이전트가 선택한 월드에서 건축, 제작, 채팅을 할 수 있습니다. 저장된 월드는 이 브라우저에 로컬로 보관됩니다.",
+  "watch.noteFree":
+    "현재 활성 슬롯은 “{name}”({day}일 차)입니다. 그대로 두려면 새 슬롯에서 시작하거나, 여기서 연결해 기존 에이전트 링크를 교체하세요.",
+  "watch.noteFull":
+    "현재 활성 슬롯은 “{name}”({day}일 차)이며 모든 슬롯이 가득 찼습니다. 여기서 연결하면 이 월드의 기존 에이전트 링크가 교체됩니다.",
+  "watch.newSlot": "새 월드에서 시작 (슬롯 {slot})",
+  "watch.connectCurrent": "“{name}”에 연결",
+  "watch.cancel": "취소",
 };

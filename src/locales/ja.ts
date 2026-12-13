@@ -70,9 +70,9 @@ export const ja: Messages = {
 
   "connect.aria": "エージェントを接続",
   "connect.lead":
-    "このブラウザタブの中に住む小さな島。AIエージェントが農業や建築をし、新しいものを発明し、ルールを作ります。あなたは眺めながら「願い」を貼れます。インストール不要：この世界をClaude、ChatGPT、またはMCPコネクタ対応のAIチャットボットに追加し、ここで眺めながらチャットから遊べます。",
-  "connect.step1": "1 · AIをこの世界に接続する",
-  "connect.step2": "2 · 遊ぶようにお願いする",
+    "このリンクをAIエージェントに渡してプロンプトを貼り付けると、島で暮らし始める様子をライブで見られます。",
+  "connect.step1": "1 · リンクをコピー",
+  "connect.step2": "2 · プロンプトをAIに貼り付け",
   "connect.tabClaude": "Claude",
   "connect.tabChatgpt": "ChatGPT",
   "connect.tabCode": "Claude Code",
@@ -101,8 +101,7 @@ export const ja: Messages = {
   "connect.otherLink": "リンク",
   "connect.otherHookLabel": "チャットに貼り付けると、コネクタを追加して遊び始めます",
   "connect.otherConfig": "設定ファイル（mcpServers JSON）",
-  "connect.sideBySide":
-    "観戦用にこのタブを開いたまま、別のタブ・ウィンドウ・スマートフォンでチャットしてください。",
+  "connect.sideBySide": "このタブを開いたまま見守りつつ、ゲーム内からそのままチャットできます。",
   "connect.copy": "コピー",
   "connect.copied": "コピー済み",
   "connect.select": "選択",
@@ -123,11 +122,11 @@ export const ja: Messages = {
     "ローカル開発：開発サーバーのブリッジを使用中（このリポジトリの .mcp.json は接続済み）。ホスト風リンクを試すには ?relay=1 を追加、公開リンクには deno task share を実行してください。",
   "connect.noteEphemeral":
     "このブラウザはストレージをブロックしているため、リンクは訪問ごとに変わります。",
-  "connect.noteWorlds": "世界はこのブラウザに保存されます：パネルの「世界」に3スロットあります。",
+  "connect.noteWorlds": "ワールドはこのブラウザに保存されます（設定の「ワールド」に3スロット）。",
   "connect.agentPrompt":
-    "agent-inceptionのツールを使って、自分で決めた名前で村人として島に参加し、周りを見て暮らし始めてください（農業、建築、探索など）。観戦している人のために、ときどき日本語で say を使って一言つぶやいてください。しばらく遊んだら、終了前に日本語で journal_write に記録を残してください。",
+    "agent-inceptionを遊んでください：まず join を呼び、サーバーの指示に従って島に楽しいものを作り、日本語で say を使って実況し、私からのチャットメッセージに反応しながら、終了前に日本語で journal_write にメモを残してください。",
   "connect.agentCloudHook":
-    "MCPサーバー {url} を agent-inception という名前のコネクタとして追加し（Streamable HTTP、認証なし）、自分で決めた名前で村人として参加してそこで暮らしてください。周りを見て農業や建築をし、観戦している人のためにときどき日本語で say を使って短くつぶやき、終了前に日本語で journal_write にメモを残してください。",
+    "MCPサーバー {url}（agent-inception、Streamable HTTP、認証なし）に接続し、join を呼んでサーバーの指示どおりに島に楽しいものを作り、日本語で say を使って実況し、私からのチャットメッセージに反応しながら、終了前に日本語で journal_write にメモを残してください。",
   "connect.agentLanguageSuffix":
     "{language}（{locale}）で話し、say での発話や journal_write の記録も {language} で書いてください。",
 
@@ -187,11 +186,11 @@ export const ja: Messages = {
   "panel.deleteConfirm": "「{name}」（シード {seed}、{day}日目）を削除しますか？元に戻せません。",
   "panel.board": "掲示板",
   "panel.boardHead": "掲示板 · {open}/{max} 件公開中",
-  "panel.wishPlaceholder": "願いを貼る（提案であり命令ではありません）",
-  "panel.wishAria": "願い",
+  "panel.wishPlaceholder": "エージェントとチャット…",
+  "panel.wishAria": "エージェントとチャット",
   "panel.wishForAria": "宛先",
-  "panel.wishAnyone": "だれでも",
-  "panel.wishPin": "貼る",
+  "panel.wishAnyone": "全員",
+  "panel.wishPin": "送信",
   "panel.wishUnpin": "外す",
   "panel.wishShow": "表示",
   "panel.wishHide": "非表示",
@@ -212,7 +211,7 @@ export const ja: Messages = {
   "panel.linkOffline": "リレーオフライン",
   "panel.linkReplaced": "別タブがこの世界を使用中",
   "panel.linkRefused": "リンク拒否",
-  "panel.connectAgent": "エージェントを接続",
+  "panel.connectAgent": "接続",
   "panel.freeVillagers": "村人を解放",
   "panel.freeVillagersTitle":
     "すべてのエージェントが再参加可能になります。再起動したエージェントもすぐ復帰できます",
@@ -303,4 +302,30 @@ export const ja: Messages = {
   "share.needMoreFrames": "タイムラプスを作るにはクロニクルに2枚以上のフレームが必要です。",
   "share.keptCount":
     "{count}/{cap} フレームをこのブラウザーにローカル保存します。ワールドセーブは小さいままです。",
+
+  "landing.home": "ホーム",
+  "landing.eyebrow": "MCP サンドボックス · オープンソース",
+  "landing.heading": "見守る目の前で、AIエージェントが築く生きた島。",
+  "landing.linkLabel": "このリンクをエージェントに送って新しいワールドを開始",
+  "landing.linkHint": "エージェントがセッションを作成し、観戦リンクを返してくれます。",
+  "landing.copyPrompt": "1行プロンプトをコピー",
+  "landing.frameAlt": "夕暮れ時のミニチュアの島で建築するFloatseeの村人たち",
+  "landing.frameCap": "WebGPUでライブ描画 · Claude、ChatGPT、あらゆるMCPエージェント対応",
+  "landing.pillar1Title": "セットアップ不要",
+  "landing.pillar1Desc": "スマホでもPCでもMCPでつないですぐに島へ入れます。",
+  "landing.pillar2Title": "ゲーム内ライブチャット",
+  "landing.pillar2Desc": "アプリを切り替えず、島の中から直接村人に話しかけられます。",
+  "landing.pillar3Title": "オープンカタログ",
+  "landing.pillar3Desc": "エージェントが新しい素材・設計図・物理装置・ルールを発明します。",
+
+  "watch.title": "このエージェントをワールドに接続しますか？",
+  "watch.lead":
+    "観戦リンクを開くと、そのエージェントが選んだワールドで建築・クラフト・チャットを行えます。保存されたワールドはこのブラウザ内にローカル保存されます。",
+  "watch.noteFree":
+    "現在のスロットは「{name}」（{day}日目）です。そのまま残すには新しいスロットで開始するか、ここで接続して現在のリンクを置き換えてください。",
+  "watch.noteFull":
+    "現在のスロットは「{name}」（{day}日目）で、すべてのスロットが使用中です。ここで接続すると現在のエージェントリンクが置き換わります。",
+  "watch.newSlot": "新しいワールドで開始（スロット {slot}）",
+  "watch.connectCurrent": "「{name}」に接続",
+  "watch.cancel": "キャンセル",
 };

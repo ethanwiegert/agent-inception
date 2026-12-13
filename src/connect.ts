@@ -20,32 +20,35 @@ export interface ConnectInfo {
 }
 
 const CONNECT_CSS = `
-.ai-connect{position:fixed;inset:0;display:grid;background:rgba(5,8,12,.35);
+.ai-connect{position:fixed;inset:0;display:grid;background:rgba(5,8,12,.42);
   z-index:19;font:14px/1.5 ui-sans-serif,system-ui,sans-serif;color:#1d232c;padding:16px;
   padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right))
   max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
   box-sizing:border-box;overflow:auto;overscroll-behavior:contain}
-.ai-connect>div{margin:auto;width:min(520px,100%);background:#f6f4ee;border-radius:14px;
-  padding:20px 22px 16px;box-shadow:0 14px 48px rgba(0,0,0,.45);box-sizing:border-box}
+.ai-connect>div{margin:auto;width:min(480px,100%);background:#f6f4ee;border-radius:16px;
+  padding:20px 22px 18px;box-shadow:0 16px 52px rgba(0,0,0,.46);box-sizing:border-box}
 .ai-connect .head-row{display:flex;justify-content:space-between;align-items:center;gap:10px;
   flex-wrap:wrap}
-.ai-connect h1{margin:0;font-size:20px;letter-spacing:-.01em}
+.ai-connect h1{margin:0;font-size:19px;letter-spacing:-.01em}
 .ai-connect .lang{padding:3px 8px;border-radius:7px;border:1px solid #c9c3b4;background:#fff;
-  color:#1d232c;font:inherit;font-size:12px;max-width:170px}
-.ai-connect .lead{margin:6px 0 14px;color:#3c4450}
-.ai-connect h2{margin:14px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;
+  color:#1d232c;font:inherit;font-size:12px;max-width:160px}
+.ai-connect .lead{margin:8px 0 14px;color:#3c4450;font-size:14px}
+.ai-connect h2{margin:14px 0 5px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;
   color:#6b6556}
 .ai-connect .copy{display:flex;gap:6px;align-items:flex-start;margin:4px 0}
-.ai-connect code,.ai-connect pre{flex:1;min-width:0;margin:0;padding:7px 9px;border-radius:7px;
+.ai-connect code,.ai-connect pre{flex:1;min-width:0;margin:0;padding:8px 10px;border-radius:8px;
   background:#fff;border:1px solid #d6d0c1;font:12px/1.45 ui-monospace,monospace;
   white-space:pre-wrap;overflow-wrap:anywhere;color:#1d232c}
 .ai-connect code.ltr,.ai-connect pre.ltr{direction:ltr;text-align:left}
-.ai-connect details{margin-top:8px}
-.ai-connect summary{font-size:12px;color:#6b6556;cursor:pointer}
-.ai-connect button{padding:5px 12px;border-radius:7px;border:1px solid #8a8576;background:#fff;
+.ai-connect details{margin-top:12px;border-top:1px solid #e2ddd0;padding-top:10px}
+.ai-connect summary{font-size:13px;font-weight:600;color:#4e493d;cursor:pointer;list-style:none}
+.ai-connect summary::-webkit-details-marker{display:none}
+.ai-connect summary::before{content:"▸ ";opacity:.7}
+.ai-connect details[open]>summary::before{content:"▾ "}
+.ai-connect button{padding:6px 13px;border-radius:8px;border:1px solid #8a8576;background:#fff;
   font:inherit;font-size:13px;cursor:pointer;color:#1d232c}
-.ai-connect button.primary{background:#2f5d3a;border-color:#2f5d3a;color:#fff}
-.ai-connect small{display:block;color:#6b6556;margin-top:4px}
+.ai-connect button.primary{background:#2f5d3a;border-color:#2f5d3a;color:#fff;font-weight:600}
+.ai-connect small{display:block;color:#6b6556;margin-top:5px;font-size:12px}
 .ai-connect .label{font-size:12px;color:#6b6556;margin-top:8px}
 .ai-connect .status{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#3c4450}
 .ai-connect .dot{width:8px;height:8px;border-radius:50%;background:#c9a13b}
@@ -56,20 +59,21 @@ const CONNECT_CSS = `
 .ai-connect .tabs{display:flex;gap:4px;flex-wrap:wrap;margin:10px 0 6px}
 .ai-connect .tabs button{padding:4px 10px;font-size:12px}
 .ai-connect .tabs button[aria-selected=true]{background:#2f5d3a;border-color:#2f5d3a;color:#fff}
-.ai-connect ol{margin:4px 0;padding-inline-start:20px}
+.ai-connect ol{margin:6px 0;padding-inline-start:20px;font-size:13px}
 .ai-connect li{margin:4px 0}
 .ai-connect .warn{color:#8a4b2a}
-@media (pointer:coarse){.ai-connect button{min-height:40px;padding:8px 14px}
+@media (pointer:coarse){.ai-connect button{min-height:42px;padding:8px 14px}
   .ai-connect .lang{min-height:36px;font-size:14px}
   .ai-connect summary{padding:6px 0}}
 @media (max-width:520px){.ai-connect{padding:10px}.ai-connect>div{padding:16px 14px 14px}
   .ai-connect h1{font-size:18px}
-  .ai-connect .tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px}.ai-connect .row>div{display:flex;gap:6px;width:100%}
+  .ai-connect .tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .ai-connect .row>div{display:flex;gap:6px;width:100%}
   .ai-connect .row>div>button{flex:1}}`;
 
-export const PROMPT = "Use the agent-inception tools to join the island as a villager with a " +
-  "name of your own, look around, and make a living there: farm, build, explore. Narrate now " +
-  "and then with say, people are watching. Keep going for a while, then journal_write a note " +
+export const PROMPT =
+  "Play agent-inception: call join, follow the server instructions to build something fun on " +
+  "the island, narrate with say, watch for my chat messages, and save notes with journal_write " +
   "before you stop.";
 
 type Tab = "claude" | "chatgpt" | "code" | "other";
@@ -113,10 +117,9 @@ const renderBoldRuns = (text: string) => {
 };
 
 export const cloudHook = (url: string) =>
-  `Add the MCP server ${url} as a connector named agent-inception (Streamable HTTP, no auth), ` +
-  "then join as a villager with a name of your own and live there: look around, farm, build, " +
-  "say a short line now and then for the people watching, and journal_write a note before you " +
-  "stop.";
+  `Connect to the MCP server ${url} (agent-inception, Streamable HTTP, no auth), call join, ` +
+  "follow its instructions to build something fun on the island, narrate with say, watch for my " +
+  "chat messages, and save notes with journal_write before you stop.";
 
 export const reachableFromCloud = (url: string) =>
   /^https:\/\//.test(url) && !/^https:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(url);
@@ -212,14 +215,26 @@ export function createConnectCard(
     const lead = document.createElement("p");
     lead.className = "lead";
 
+    const rows: { set: () => void }[] = [];
+    const trackRow = <T extends { row: HTMLElement; set: () => void }>(r: T) => (rows.push(r), r);
+
     const h1 = document.createElement("h2");
+    const primaryLink = trackRow(copyRow(() => info().agentUrl, { ltr: true }));
+    const localWarn = document.createElement("small");
+    localWarn.className = "warn";
+
+    const h2 = document.createElement("h2");
+    const prompt = trackRow(copyRow(() => agentPrompt(), { block: true }));
+
+    // Collapsible client-specific guides keep the default modal ultra-clean.
+    const guidesBox = document.createElement("details");
+    const guidesSummary = document.createElement("summary");
+
     const label = () => {
       const d = document.createElement("div");
       d.className = "label";
       return d;
     };
-    const rows: { set: () => void }[] = [];
-    const trackRow = <T extends { row: HTMLElement; set: () => void }>(r: T) => (rows.push(r), r);
 
     const tabs = document.createElement("div");
     tabs.className = "tabs";
@@ -250,9 +265,6 @@ export function createConnectCard(
       p.setAttribute("role", "tabpanel");
       panels.set(tabId, p);
     }
-
-    const localWarn = document.createElement("small");
-    localWarn.className = "warn";
 
     const chatTextSlots: { el: HTMLElement; key: MessageKey }[] = [];
     const chatNotes: { el: HTMLElement; key: MessageKey }[] = [];
@@ -289,25 +301,18 @@ export function createConnectCard(
       { block: true, ltr: true },
     ));
     const otherIntro = document.createElement("small");
-    const otherLinkLabel = label();
     const otherHookLabel = label();
-    const configBox = document.createElement("details");
-    const summary = document.createElement("summary");
-    configBox.append(summary, other.row);
+    const configLabel = label();
     panels.get("other")!.append(
       otherIntro,
-      otherLinkLabel,
-      trackRow(copyRow(() => info().agentUrl, { ltr: true })).row,
       otherHookLabel,
       trackRow(copyRow(() => agentCloudHook(info().agentUrl), { block: true })).row,
-      configBox,
+      configLabel,
+      other.row,
     );
 
-    const h2 = document.createElement("h2");
-    const prompt = trackRow(copyRow(() => agentPrompt(), { block: true }));
-    const sideBySide = document.createElement("small");
+    guidesBox.append(guidesSummary, tabs, ...panels.values());
 
-    const notes = document.createElement("small");
     const status = document.createElement("span");
     status.className = "status";
     const dot = document.createElement("span");
@@ -337,13 +342,11 @@ export function createConnectCard(
       headRow,
       lead,
       h1,
-      tabs,
+      primaryLink.row,
       localWarn,
-      ...panels.values(),
       h2,
       prompt.row,
-      sideBySide,
-      notes,
+      guidesBox,
       footer,
     );
     root.append(card);
@@ -361,6 +364,10 @@ export function createConnectCard(
       populateLanguageSelect(langSelect);
       lead.textContent = t("connect.lead");
       h1.textContent = t("connect.step1");
+      h2.textContent = t("connect.step2");
+      guidesSummary.textContent = `${t("connect.tabClaude")} / ${t("connect.tabChatgpt")} / ${
+        t("connect.tabCode")
+      } / ${t("connect.tabOther")}`;
       for (const [tabId, key] of tabKeys) tabButtons.get(tabId)!.textContent = t(key);
       localWarn.textContent = t("connect.localWarn");
       for (const slot of chatTextSlots) slot.el.replaceChildren(renderBoldRuns(t(slot.key)));
@@ -369,11 +376,8 @@ export function createConnectCard(
       }
       codeLabel.textContent = t("connect.codeLabel");
       otherIntro.textContent = t("connect.otherIntro");
-      otherLinkLabel.textContent = t("connect.otherLink");
       otherHookLabel.textContent = t("connect.otherHookLabel");
-      summary.textContent = t("connect.otherConfig");
-      h2.textContent = t("connect.step2");
-      sideBySide.textContent = t("connect.sideBySide");
+      configLabel.textContent = t("connect.otherConfig");
       fresh.textContent = t("connect.newLink");
       fresh.title = t("connect.newLinkTitle");
       watch.textContent = t("connect.startWatching");
@@ -384,14 +388,11 @@ export function createConnectCard(
       const i = info();
       title.replaceChildren(bdi("agent-inception", "ltr"), " · ", bdi(i.worldName));
       for (const r of rows) r.set();
-      localWarn.style.display = current === "code" || reachableFromCloud(i.agentUrl) ? "none" : "";
+      localWarn.style.display = reachableFromCloud(i.agentUrl) || !i.paired ? "none" : "";
       fresh.style.display = i.paired ? "" : "none";
       const [cls, key] = STATES[i.state];
       dot.className = `dot ${cls}`;
       statusText.textContent = t(key);
-      notes.textContent = (i.paired ? t("connect.notePaired") : t("connect.noteLocal")) +
-        (i.ephemeral ? t("connect.noteEphemeral") : "") +
-        t("connect.noteWorlds");
     };
     applyLocale();
     select(current);
@@ -399,6 +400,7 @@ export function createConnectCard(
 
   return {
     show,
+    close,
     update: () => refresh(),
     get open() {
       return root !== null;

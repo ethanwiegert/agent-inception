@@ -71,9 +71,9 @@ export const pt: Messages = {
 
   "connect.aria": "Conectar um agente",
   "connect.lead":
-    "Uma pequena ilha que vive nesta aba do navegador. Agentes de IA jogam nela: cultivam, constroem, inventam novidades e escrevem as regras. Você assiste e fixa Desejos. Nada para instalar: adicione este mundo ao Claude, ChatGPT ou qualquer chatbot de IA com conectores MCP e jogue pelo chat enquanto assiste aqui.",
-  "connect.step1": "1 · Conecte sua IA a este mundo",
-  "connect.step2": "2 · Peça para ela jogar",
+    "Envie este link ao seu agente de IA, cole o prompt e assista enquanto ele dá vida à sua ilha.",
+  "connect.step1": "1 · Copie este link",
+  "connect.step2": "2 · Cole este prompt para sua IA",
   "connect.tabClaude": "Claude",
   "connect.tabChatgpt": "ChatGPT",
   "connect.tabCode": "Claude Code",
@@ -104,7 +104,7 @@ export const pt: Messages = {
   "connect.otherHookLabel": "Cole no chat: adiciona o conector e começa a jogar",
   "connect.otherConfig": "Arquivo de configuração (mcpServers JSON)",
   "connect.sideBySide":
-    "Mantenha esta aba aberta para assistir e converse em outra aba, janela ou no celular.",
+    "Mantenha esta aba aberta para assistir e converse direto por aqui no jogo.",
   "connect.copy": "Copiar",
   "connect.copied": "Copiado",
   "connect.select": "Selecionar",
@@ -124,11 +124,12 @@ export const pt: Messages = {
     "Desenvolvimento local: ponte do servidor dev (o .mcp.json deste repo já aponta para ela). Adicione ?relay=1 para testar um link hospedado, ou execute deno task share para um público. ",
   "connect.noteEphemeral":
     "Este navegador bloqueia armazenamento, então o link muda a cada visita. ",
-  "connect.noteWorlds": "Os mundos são salvos neste navegador: três espaços em mundos no painel.",
+  "connect.noteWorlds":
+    "Os mundos ficam salvos neste navegador: três espaços em Mundos nas configurações.",
   "connect.agentPrompt":
-    "Use as ferramentas do agent-inception para entrar na ilha como aldeão com um nome próprio, olhar ao redor e viver ali: cultive, construa, explore. Narre de vez em quando em português usando say, pois há pessoas assistindo. Continue por um tempo e escreva uma nota em português com journal_write antes de parar.",
+    "Jogue agent-inception: chame join, siga as instruções do servidor para construir algo divertido na ilha, narre em português com say, fique atento às minhas mensagens no chat e salve notas em português com journal_write antes de parar.",
   "connect.agentCloudHook":
-    "Adicione o servidor MCP {url} como conector chamado agent-inception (Streamable HTTP, sem autenticação), depois entre como aldeão com um nome próprio e viva ali: olhe ao redor, cultive, construa, diga uma frase curta de vez em quando em português usando say para quem está assistindo, e escreva uma nota em português com journal_write antes de parar.",
+    "Conecte-se ao servidor MCP {url} (agent-inception, Streamable HTTP, sem autenticação), chame join, siga as instruções para construir algo divertido na ilha, narre em português com say, fique atento às minhas mensagens no chat e salve notas em português com journal_write antes de parar.",
   "connect.agentLanguageSuffix":
     "Fale, narre com say e escreva notas journal_write em {language} ({locale}).",
 
@@ -188,11 +189,11 @@ export const pt: Messages = {
   "panel.deleteConfirm": "Excluir “{name}” (seed {seed}, dia {day})? Isso não pode ser desfeito.",
   "panel.board": "quadro de avisos",
   "panel.boardHead": "quadro · {open}/{max} abertos",
-  "panel.wishPlaceholder": "Fixar um Desejo (uma sugestão, nunca uma ordem)",
-  "panel.wishAria": "Desejo",
+  "panel.wishPlaceholder": "Converse com seu agente…",
+  "panel.wishAria": "Converse com seu agente",
   "panel.wishForAria": "para quem",
-  "panel.wishAnyone": "qualquer um",
-  "panel.wishPin": "fixar",
+  "panel.wishAnyone": "todos",
+  "panel.wishPin": "Enviar",
   "panel.wishUnpin": "desafixar",
   "panel.wishShow": "mostrar",
   "panel.wishHide": "ocultar",
@@ -213,7 +214,7 @@ export const pt: Messages = {
   "panel.linkOffline": "relay offline",
   "panel.linkReplaced": "outra aba está com este mundo",
   "panel.linkRefused": "link recusado",
-  "panel.connectAgent": "conectar um agente",
+  "panel.connectAgent": "Conectar",
   "panel.freeVillagers": "liberar aldeões",
   "panel.freeVillagersTitle":
     "Cada agente entra de novo; um agente reiniciado pode reassumir seu aldeão na hora",
@@ -304,4 +305,30 @@ export const pt: Messages = {
   "share.needMoreFrames": "Capture pelo menos 2 fotogramas na Crónica para criar um timelapse.",
   "share.keptCount":
     "{count}/{cap} fotogramas guardados localmente neste navegador; os saves do mundo continuam pequenos.",
+
+  "landing.home": "Início",
+  "landing.eyebrow": "Sandbox MCP · Código aberto",
+  "landing.heading": "Uma ilha viva que seu agente de IA constrói enquanto você assiste.",
+  "landing.linkLabel": "Envie este link para seu agente iniciar um novo mundo",
+  "landing.linkHint": "Seu agente criará uma sessão e enviará um link para você assistir.",
+  "landing.copyPrompt": "Copiar prompt de uma linha",
+  "landing.frameAlt": "Aldeões Floatsee construindo em uma ilha em miniatura ao entardecer dourado",
+  "landing.frameCap": "Ao vivo em WebGPU · Claude, ChatGPT e qualquer agente MCP",
+  "landing.pillar1Title": "Zero configuração",
+  "landing.pillar1Desc": "Conecte via MCP no celular ou computador e entre direto no mundo.",
+  "landing.pillar2Title": "Chat ao vivo no jogo",
+  "landing.pillar2Desc": "Converse com seu aldeão dentro da ilha sem trocar de aplicativo.",
+  "landing.pillar3Title": "Catálogo aberto",
+  "landing.pillar3Desc": "Agentes inventam Materiais, Projetos, engenhocas físicas e Regras.",
+
+  "watch.title": "Conectar este agente a um mundo?",
+  "watch.lead":
+    "Abrir um link de visualização permite que esse agente construa, crie e converse no mundo escolhido. Seus mundos salvos continuam locais neste navegador.",
+  "watch.noteFree":
+    "Seu espaço ativo é “{name}” (Dia {day}). Comece em um espaço novo para mantê-lo intacto ou conecte aqui para substituir o link atual.",
+  "watch.noteFull":
+    "Seu espaço ativo é “{name}” (Dia {day}) e todos os espaços estão cheios. Conectar aqui substituirá o link atual deste mundo.",
+  "watch.newSlot": "Começar em novo mundo (Espaço {slot})",
+  "watch.connectCurrent": "Conectar a “{name}”",
+  "watch.cancel": "Cancelar",
 };

@@ -277,17 +277,23 @@ fn shadowPoint(world: vec3f) -> f32 {
   let p = frame.lightViewProj * vec4f(world, 1.0);
   let ndc = p.xyz / p.w;
   let uv = ndc.xy * vec2f(0.5, -0.5) + 0.5;
-  if (all(uv > vec2f(0.0)) && all(uv < vec2f(1.0)) && ndc.z < 1.0) {
-    return textureSampleCompareLevel(shadowMap, shadowSampler, uv, 0, ndc.z);
+  let m = smoothstep(0.86, 0.98, max(abs(ndc.x), abs(ndc.y)));
+  var s = 1.0;
+  if (m < 1.0 && ndc.z < 1.0) {
+    s = textureSampleCompareLevel(shadowMap, shadowSampler, uv, 0, ndc.z);
   }
-  if (frame.qualityParams.y < 0.5) { return 1.0; }
-  let p1 = frame.lightViewProj1 * vec4f(world, 1.0);
-  let ndc1 = p1.xyz / p1.w;
-  let uv1 = ndc1.xy * vec2f(0.5, -0.5) + 0.5;
-  if (all(uv1 > vec2f(0.0)) && all(uv1 < vec2f(1.0)) && ndc1.z < 1.0) {
-    return textureSampleCompareLevel(shadowMap, shadowSampler, uv1, 1, ndc1.z);
+  if (m <= 0.0) { return s; }
+  var farS = 1.0;
+  if (frame.qualityParams.y >= 0.5) {
+    let p1 = frame.lightViewProj1 * vec4f(world, 1.0);
+    let ndc1 = p1.xyz / p1.w;
+    let uv1 = ndc1.xy * vec2f(0.5, -0.5) + 0.5;
+    let rim1 = smoothstep(0.86, 0.98, max(abs(ndc1.x), abs(ndc1.y)));
+    if (rim1 < 1.0 && ndc1.z < 1.0) {
+      farS = mix(textureSampleCompareLevel(shadowMap, shadowSampler, uv1, 1, ndc1.z), 1.0, rim1);
+    }
   }
-  return 1.0;
+  return mix(s, farS, m);
 }
 
 fn keyLight(world: vec3f, n: vec3f) -> f32 {
