@@ -15,7 +15,7 @@ function feedWindow(
 ) {
   const result = { qualityChanged: false, scaleChanged: false };
   let now = startMs;
-  while (now - startMs < 2050) {
+  while (now - startMs < 1250) {
     now += frameMs;
     const step = gov.sample(now, frameMs, gpuMs, softwareGpu, canUpgrade);
     if (step.qualityChanged) result.qualityChanged = true;
@@ -45,7 +45,7 @@ Deno.test("governor: low-end grass density is lighter than medium and high", () 
   assertEquals(grassForQuality("low", 0.5, false), 0.5);
 });
 
-Deno.test("governor: upgrades from low only after sustained headroom and never before sceneReady", () => {
+Deno.test("governor: upgrades briskly from low to high on fast GPUs once sceneReady", () => {
   const gov = new FrameGovernor(fakeCanvas(1280, 720), false, null, null, false);
   let now = 100;
   for (let i = 0; i < 4; i++) {
@@ -55,36 +55,43 @@ Deno.test("governor: upgrades from low only after sustained headroom and never b
   }
   assertEquals(gov.quality, "low");
 
+  const startUpgrade = now;
+  const first = feedWindow(gov, now, 16, 4, false, true);
+  now = first.now;
+  assertEquals(first.qualityChanged, false);
+
+  const second = feedWindow(gov, now, 16, 4, false, true);
+  now = second.now;
+  assertEquals(second.qualityChanged, true);
+  assertEquals(gov.quality, "medium");
+
   for (let i = 0; i < 2; i++) {
     const res = feedWindow(gov, now, 16, 4, false, true);
     now = res.now;
-    assertEquals(res.qualityChanged, false);
   }
-  const third = feedWindow(gov, now, 16, 4, false, true);
-  assertEquals(third.qualityChanged, true);
-  assertEquals(gov.quality, "medium");
+  assertEquals(gov.quality, "high");
+  assert(now - startUpgrade < 6000, `reached high in ${now - startUpgrade}ms`);
 });
 
-Deno.test("governor: untimed desktop GPUs upgrade cautiously and back off after slowdowns", () => {
+Deno.test("governor: untimed desktop GPUs upgrade briskly and back off after slowdowns", () => {
   const gov = new FrameGovernor(fakeCanvas(1280, 720), false, null, null, false);
   let now = 100;
-  for (let i = 0; i < 3; i++) {
-    const res = feedWindow(gov, now, 16, 0, false, true);
-    now = res.now;
-    assertEquals(gov.quality, "low");
-  }
+  const w1 = feedWindow(gov, now, 16, 0, false, true);
+  now = w1.now;
+  assertEquals(gov.quality, "low");
+
   const up = feedWindow(gov, now, 16, 0, false, true);
   now = up.now;
   assertEquals(gov.quality, "medium");
 
-  // Slow down back to low; untimed backoff should now require 8 windows instead of 4.
+  // Slow down back to low; untimed backoff should now require 4 windows instead of 2.
   for (let i = 0; i < 2; i++) {
     const res = feedWindow(gov, now, 28, 0, false, true);
     now = res.now;
   }
   assertEquals(gov.quality, "low");
 
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 2; i++) {
     const res = feedWindow(gov, now, 16, 0, false, true);
     now = res.now;
   }

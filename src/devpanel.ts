@@ -66,10 +66,11 @@ const QUALITY_KEY: Record<"auto" | "low" | "medium" | "high", MessageKey> = {
 
 const HUD_CSS = `
 .ai-hud{position:fixed;z-index:6;top:calc(12px + env(safe-area-inset-top));
-  right:calc(12px + env(safe-area-inset-right));display:flex;flex-direction:column;
+  inset-inline-end:calc(12px + env(safe-area-inset-right));display:flex;flex-direction:column;
   align-items:flex-end;gap:6px;font:13px/1.35 ui-sans-serif,system-ui,sans-serif;
-  color:#f5efe4;user-select:none;-webkit-user-select:none;pointer-events:none}
-.ai-hud-bar{display:flex;align-items:center;gap:6px;pointer-events:auto}
+  color:#f5efe4;user-select:none;-webkit-user-select:none;pointer-events:none;
+  max-width:calc(100vw - 20px)}
+.ai-hud-bar{display:flex;align-items:center;gap:6px;pointer-events:auto;max-width:100%}
 .ai-hud-btn{height:34px;min-width:34px;padding:0 11px;border-radius:999px;
   border:1px solid rgba(255,246,228,.24);background:rgba(20,19,26,.62);
   backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#faf4e8;
@@ -97,33 +98,41 @@ const HUD_CSS = `
   font:600 12px/1 ui-sans-serif,system-ui,sans-serif;cursor:pointer;
   -webkit-tap-highlight-color:transparent;touch-action:manipulation}
 .ai-villagers button.on{border-color:#b8df90;background:rgba(42,66,46,.78)}
-.ai-settings{pointer-events:auto;width:min(256px,calc(100vw - 24px));box-sizing:border-box;
-  background:rgba(20,19,26,.86);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+.ai-settings{pointer-events:auto;width:min(296px,calc(100vw - 24px));box-sizing:border-box;
+  background:rgba(20,19,26,.88);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
   border:1px solid rgba(255,244,218,.2);border-radius:14px;padding:12px 14px;
   box-shadow:0 10px 30px rgba(8,8,14,.42);display:grid;gap:10px;
-  font:12px/1.45 ui-monospace,monospace;max-height:min(68dvh,460px);overflow:auto;
-  overscroll-behavior:contain}
+  font:12px/1.45 ui-monospace,monospace;max-height:min(68dvh,460px);
+  overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain}
 .ai-settings[hidden]{display:none}
-.ai-settings .head{opacity:.68;color:#dfd4c2;margin-bottom:3px}
-.ai-settings button{margin:2px 4px 0 0;padding:4px 9px;border-radius:8px;
+.ai-settings>*{min-width:0}
+.ai-settings .head{opacity:.68;color:#dfd4c2;margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap}
+.ai-settings .btn-row{display:flex;flex-wrap:wrap;gap:5px;min-width:0}
+.ai-settings button{margin:0;padding:4px 9px;border-radius:8px;max-width:100%;
   border:1px solid rgba(255,244,218,.18);background:rgba(38,35,48,.78);color:inherit;
   font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .ai-settings button.on{border-color:#b8df90;background:rgba(56,82,56,.68)}
-.ai-settings button.small{padding:1px 6px;margin:0}
-.ai-settings select{width:100%;box-sizing:border-box;margin-top:3px;padding:5px 7px;
-  border-radius:8px;border:1px solid rgba(255,244,218,.2);background:rgba(14,13,20,.82);
-  color:inherit;font:inherit}
+.ai-settings button.small{padding:2px 6px;margin:0;flex:none}
+.ai-settings select{width:100%;max-width:100%;min-width:0;box-sizing:border-box;margin-top:3px;
+  padding:5px 7px;border-radius:8px;border:1px solid rgba(255,244,218,.2);
+  background:rgba(14,13,20,.82);color:inherit;font:inherit;text-overflow:ellipsis}
 @media (hover:hover){.ai-settings button:hover{background:rgba(56,52,70,.8)}}
 @media (pointer:coarse){
-  .ai-hud-btn{height:40px;min-width:40px;font-size:13px}
-  .ai-hud-btn.icon{width:40px}
-  .ai-villagers button{height:34px;padding:0 12px}
+  .ai-hud-btn{height:38px;min-width:38px;font-size:13px}
+  .ai-hud-btn.icon{width:38px}
+  .ai-villagers button{height:32px;padding:0 11px}
   .ai-settings button{min-height:36px;padding:5px 11px}
-  .ai-settings button.small{min-width:34px;min-height:32px;padding:0 8px}
+  .ai-settings button.small{min-width:32px;min-height:30px;padding:0 7px}
   .ai-settings select{font-size:16px;min-height:38px}
 }
-@media (max-width:460px){
-  .ai-hud-btn .lbl{max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:520px){
+  .ai-hud{top:calc(10px + env(safe-area-inset-top));
+    inset-inline-end:calc(10px + env(safe-area-inset-right))}
+  .ai-hud-bar{gap:5px}
+  .ai-hud-btn{height:36px;min-width:36px;padding:0 10px;font-size:12px}
+  .ai-hud-btn.icon{width:36px}
+  .ai-hud-btn .lbl{max-width:88px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 }`;
 
 export function createDevPanel(on: DevHandlers) {
@@ -224,6 +233,7 @@ export function createDevPanel(on: DevHandlers) {
   const mark = (btn: HTMLButtonElement, active: boolean) => btn.classList.toggle("on", active);
 
   const quality = section(t("panel.quality"));
+  quality.body.className = "btn-row";
   const qualityButtons = QUALITY_BUTTONS.map((id) =>
     makeButton(t(QUALITY_KEY[id]), () => on.quality(id))
   );

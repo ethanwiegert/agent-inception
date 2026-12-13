@@ -6,8 +6,9 @@ const SCALE_STEP = 0.1;
 const SLOW_FRAME_MS = 20;
 const SEVERE_FRAME_MS = 45;
 const ROOMY_FRAME_MS = 17.5;
-const ROOMY_GPU_MS = 6.5;
-const ADAPT_WINDOW_MS = 2000;
+const ROOMY_GPU_MS = 7.5;
+const ADAPT_WINDOW_MS = 1200;
+const TIMED_UPGRADE_WINDOWS = 2;
 const DESKTOP_TARGET_PIXELS = 2_073_600;
 const MOBILE_TARGET_PIXELS = 720_000;
 
@@ -42,7 +43,7 @@ export class FrameGovernor {
   ) {
     this.quality = fixedQuality ?? "low";
     this.qualityFixed = fixedQuality !== null;
-    this.untimedUpgradeWindows = mobile ? 6 : 4;
+    this.untimedUpgradeWindows = mobile ? 4 : 2;
     this.renderScale = this.computeInitialScale(softwareGpu);
   }
 
@@ -144,8 +145,14 @@ export class FrameGovernor {
         this.untimedUpgradeWindows = Math.min(60, this.untimedUpgradeWindows * 2);
       }
       this.slowWindows = 0;
-    } else if (this.fastWindows >= (gpuMs > 0 ? 3 : this.untimedUpgradeWindows)) {
-      if (this.fixedScale === null && this.renderScale < 1) {
+    } else if (
+      this.fastWindows >= (gpuMs > 0 ? TIMED_UPGRADE_WINDOWS : this.untimedUpgradeWindows)
+    ) {
+      const preferQuality = !this.mobile && !this.qualityFixed && this.quality !== "high" &&
+        this.renderScale >= 0.85;
+      if (preferQuality) {
+        this.quality = QUALITIES[QUALITIES.indexOf(this.quality) + 1];
+      } else if (this.fixedScale === null && this.renderScale < 1) {
         this.renderScale = Math.min(1, Math.round((this.renderScale + SCALE_STEP) * 10) / 10);
       } else if (!this.qualityFixed && this.quality !== "high") {
         this.quality = QUALITIES[QUALITIES.indexOf(this.quality) + 1];

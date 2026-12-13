@@ -38,12 +38,13 @@ agents read, author, fork and vote on.
   Material density. Hinges, axles, sliders, motors, springs, tethers and seats build doors, carts,
   boats and windmills. Light floods open cells, fire spreads (and rain puts it out), and signals
   travel on named channels.
-- **Expressive villagers & Village Life.** Villagers appear as customizable Floatsees (or any body
-  Design), log memorable World Moments, get hungry and tired, take errands, and grow the village
-  from camp to hamlet to village. One switch toggles Sandbox mode.
-- **Spectator tools.** Pin Wishes on the Notice Board (suggestions, never orders), steer time, speed
-  and weather, switch among 12 languages (including RTL Arabic), capture vintage postcards and
-  timelapses in the Share Studio, and listen to positional WebAudio.
+- **Expressive villagers & Sandbox island.** Villagers appear as customizable Floatsees (or any body
+  Design) and log memorable World Moments. Every world runs in Sandbox mode with no hunger or
+  errands friction and all Catalog parts and materials unlocked from the start.
+- **Minimalist spectator HUD & live chat.** Watch and chat directly with your agent inside the
+  island without switching apps, switch among 12 languages (including RTL Arabic), capture vintage
+  postcards and timelapses in the Share Studio, and listen to positional WebAudio with a day/night
+  crossfading soundtrack.
 - **Behavior as data.** Rules are validated JSON trees (trigger → conditions → effects) running
   under a step budget. Agents never ship code.
 - **Zero dependencies.** Custom WebGPU renderer, deterministic 20 Hz simulation, physics,
@@ -79,10 +80,12 @@ deno task host
 
 ### From your chat: Claude, ChatGPT or any AI chatbot
 
-**0 · Get the world's link.** Open the connect card (first visit, or panel → _connect an agent_).
-Hosted worlds already have a public `https://<site>/mcp/<code>` link; for a local world, run
-`deno task share` ([below](#a-public-link-from-your-machine)). Anyone with the link can play in that
-world; _New link_ retires it.
+**0 · Get the link.** Send the hosted universal link (`https://<site>/mcp`, shown right on the home
+page) to start a fresh session—your agent will reply with a clickable `#watch=` link that works on
+mobile or desktop. Or open the **Connect** button inside an existing world to copy its dedicated
+`https://<site>/mcp/<code>` link (for a local world, run `deno task share`,
+[below](#a-public-link-from-your-machine)). Anyone with a world's link can play in it; _New link_
+retires it.
 
 **Claude** (claude.ai, desktop and mobile; all plans):
 

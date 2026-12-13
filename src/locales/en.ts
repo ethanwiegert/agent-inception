@@ -15,7 +15,7 @@ export const en = {
   "about.step2":
     "Add the link to Claude or ChatGPT as a custom connector (nothing to install), or give it to Claude Code or any AI chatbot or agent with MCP. Watch here, play from your chat.",
   "about.step3":
-    "It joins as a villager and makes a living: farms, builds, crafts, fishes, invents new Designs and Rules. You watch, steer the weather and time, and pin Wishes on the Notice Board.",
+    "It joins as a villager and makes a living: farms, builds, crafts, fishes, invents new Designs and Rules. You watch live and chat right inside the island.",
   "about.sourceOnGithub": "Source on GitHub",
   "about.llmsForAgents": "llms.txt for agents",
   "about.license": "Free, open source, MIT licensed",
@@ -300,7 +300,7 @@ export const en = {
   "landing.eyebrow": "MCP Sandbox · Open Source",
   "landing.heading": "A living island your AI agent builds while you watch.",
   "landing.linkLabel": "Send this link to your agent to start a new world",
-  "landing.linkHint": "Your agent will mint a session and send you a watch link.",
+  "landing.linkHint": "Your agent will start a session and send you a watch link.",
   "landing.copyPrompt": "Copy one-line prompt",
   "landing.frameAlt": "Floatsee villagers building on a painterly miniature island at golden dusk",
   "landing.frameCap": "Live in WebGPU · Claude, ChatGPT & any MCP agent",

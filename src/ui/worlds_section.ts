@@ -16,6 +16,7 @@ export function createWorldsSection(
   on: WorldsSectionHandlers,
 ) {
   const slotList = document.createElement("div");
+  slotList.style.cssText = "display:grid;gap:4px;min-width:0";
   const fileInput = document.createElement("input");
   fileInput.type = "file";
   fileInput.accept = ".gz,.json,application/gzip,application/json";
@@ -27,9 +28,13 @@ export function createWorldsSection(
   };
   const note = document.createElement("div");
   note.style.cssText = "color:#e8c46a;margin-top:4px;display:none";
+  const btnRow = document.createElement("div");
+  btnRow.className = "btn-row";
+  btnRow.style.marginTop = "6px";
   const newWorldBtn = makeButton(t("panel.newWorld"), () => on.create());
   const importBtn = makeButton(t("panel.importWorld"), () => fileInput.click());
-  container.append(slotList, newWorldBtn, importBtn, fileInput, note);
+  btnRow.append(newWorldBtn, importBtn);
+  container.append(slotList, btnRow, fileInput, note);
 
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
   let lastSlots: { slots: SlotInfo[]; current: number } | null = null;
@@ -39,7 +44,8 @@ export function createWorldsSection(
     slotList.replaceChildren(
       ...slots.slice(0, SLOTS).map((w) => {
         const row = document.createElement("div");
-        row.style.cssText = "display:flex;align-items:center;gap:2px;margin-top:2px";
+        row.style.cssText =
+          "display:flex;align-items:center;gap:4px;min-width:0;max-width:100%;overflow:hidden";
         const label = document.createElement("span");
         label.style.cssText = "flex:1;min-width:0;white-space:nowrap;overflow:hidden;" +
           "text-overflow:ellipsis;" + (w.slot === current ? "color:#9fd36b" : "");

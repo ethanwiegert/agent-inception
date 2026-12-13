@@ -104,15 +104,15 @@ fn patternAlbedo(pattern: u32, base: vec3f, world: vec3f, face: u32, field: vec2
       let bu = uv.x * 1.5 + row * 0.45;
       let mortar = max(smoothstep(0.08, 0.0, fract(uv.y * 2.0)), smoothstep(0.06, 0.0, fract(bu)));
       let stoneTone = 0.86 + 0.2 * hash21(vec2f(floor(bu), row));
-      let carvedStone = vec3f(0.32, 0.27, 0.2) * stoneTone * dirtTone(uv) * (1.0 - 0.28 * mortar);
-      let earth = mix(vec3f(0.2, 0.11, 0.055) * dirtTone(uv), carvedStone, painterly * 0.85);
+      let carvedStone = vec3f(0.38, 0.32, 0.24) * stoneTone * dirtTone(uv) * (1.0 - 0.18 * mortar);
+      let earth = mix(vec3f(0.28, 0.18, 0.10) * dirtTone(uv), carvedStone, painterly * 0.85);
       let lipShadow = smoothstep(cutoff - 0.14, cutoff - 0.02, fract(world.y)) * (1.0 - fringe) * painterly;
       let mossCap = mix(
         green * 0.92,
         meadowColor(frame.grassTip.rgb, world.xz) * 0.95,
         smoothstep(cutoff, 1.0, fract(world.y)) * 0.55,
       );
-      return mix(earth * (1.0 - 0.28 * lipShadow), mossCap, fringe);
+      return mix(earth * (1.0 - 0.16 * lipShadow), mossCap, fringe);
     }
     case ${P.dirt}u: { return base * dirtTone(uv); }
     case ${P.farmland}u: {
@@ -283,18 +283,22 @@ fn wetnessFrom(world: vec3f, shore: f32) -> f32 {
     (h - 0.5) * 0.16 * (1.0 - smoothstep(0.2, 0.9, footprint)) + grain * 0.018,
   );
   let underWater = s.a > 0u && depth > 0.0;
+  let natural = isNaturalGround(block);
+  let naturalSide = in.face != 2u && natural;
   let needLight = frame.sunDir.w > 0.001 &&
-    (dot(n2, frame.sunDir.xyz) > 0.0 || underWater || (in.face != 2u && isNaturalGround(block)));
+    (dot(n2, frame.sunDir.xyz) > 0.0 || underWater || naturalSide);
   var light = 0.0;
   if (needLight) { light = keyLight(in.world, n2); }
+  let upMix = select(0.0, select(0.26, 0.38, in.face == 2u), natural);
   let lightingN = select(
     n2,
-    normalize(mix(n2, vec3f(0.0, 1.0, 0.0), 0.38)),
-    in.face == 2u && isNaturalGround(block),
+    normalize(mix(n2, vec3f(0.0, 1.0, 0.0), upMix)),
+    natural,
   );
-  let wrap = select(0.0, 0.22, in.face == 2u && isNaturalGround(block));
-  var color = shadeWith(albedo, lightingN, light, ao, wrap) +
-    albedo * (lampLight(in.world, n2) + groundBounce(n2)) * ao +
+  let wrap = select(0.0, 0.22, natural);
+  let shadeAo = select(ao, max(ao, 0.56), naturalSide);
+  var color = shadeWith(albedo, lightingN, light, shadeAo, wrap) +
+    albedo * (lampLight(in.world, n2) + groundBounce(n2)) * shadeAo +
     selfLit(albedo * fract(info.w) * EMISSIVE * mix(1.0, 1.8, frame.extra.x));
 
   let view = normalize(frame.cameraPos.xyz - in.world);
@@ -312,12 +316,12 @@ fn wetnessFrom(world: vec3f, shore: f32) -> f32 {
   }
 
   let painterly = frame.lookParams.y;
-  if (in.face != 2u && isNaturalGround(block)) {
+  if (naturalSide) {
     let col = hash21(floor(in.world.xz));
-    let strata = 0.9 + 0.1 * sin(in.world.y * 2.3 + col * 9.0) +
-      0.08 * valueNoise(vec2f(in.world.y * 1.4, col * 5.0));
+    let strata = 0.92 + 0.08 * sin(in.world.y * 2.3 + col * 9.0) +
+      0.06 * valueNoise(vec2f(in.world.y * 1.4, col * 5.0));
     let seam = smoothstep(0.85, 0.98, sin(in.world.y * 1.9 + col * 6.0));
-    color *= strata * (1.0 - 0.28 * seam);
+    color *= strata * (1.0 - 0.14 * seam);
     let mossBase = smoothstep(0.6 + 0.25 * painterly, 0.25, field.x) *
       smoothstep(0.6 + 0.2 * painterly, 0.3, field.y);
     let moss = mossBase * smoothstep(0.4 - 0.1 * painterly, 0.7, valueNoise(in.world.xz * 2.6 + in.world.y));
@@ -329,7 +333,7 @@ fn wetnessFrom(world: vec3f, shore: f32) -> f32 {
       moss * mix(0.7, 0.88, painterly),
     );
   }
-  if (painterly > 0.01 && (!isNaturalGround(block) || in.face != 2u)) {
+  if (painterly > 0.01 && !natural) {
     let fuv = fract(faceUV(in.world, in.face));
     let edge = min(min(fuv.x, 1.0 - fuv.x), min(fuv.y, 1.0 - fuv.y));
     let bevel = smoothstep(0.0, 0.08, edge);

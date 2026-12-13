@@ -51,12 +51,12 @@ const LANDING_CSS = `
 @media (prefers-reduced-motion:reduce){.ai-land-night i{animation:none;opacity:.7}}
 .ai-land-shell{width:min(1040px,100%);margin:0 auto;display:flex;flex-direction:column;
   flex:1;gap:28px;position:relative}
-.ai-land-nav{display:flex;align-items:center;justify-content:space-between;gap:12px;
-  flex-wrap:wrap;padding:4px 0}
+.ai-land-nav{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  flex-wrap:wrap;padding:4px 0;position:relative}
 .ai-land-brand{display:inline-flex;align-items:center;gap:10px;font-weight:700;font-size:16px;
   letter-spacing:-.015em;color:#faf4e8}
 .ai-land-brand .mark{width:28px;height:28px;display:block;flex:none}
-.ai-land-nav-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;position:relative}
+.ai-land-nav-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .ai-land-link{color:rgba(244,238,227,.78);text-decoration:none;font-size:13px;font-weight:500;
   padding:6px 10px;border-radius:999px;transition:background .15s,color .15s}
 @media (hover:hover){.ai-land-link:hover{background:rgba(255,246,228,.08);color:#fff}}
@@ -84,15 +84,18 @@ const LANDING_CSS = `
 .ai-land-lang{height:36px;padding:0 10px;border-radius:999px;border:1px solid rgba(255,244,218,.2);
   background:rgba(20,24,28,.82);color:#f4eee3;font:inherit;font-size:12px;max-width:140px}
 
-.ai-land-menu{position:absolute;inset-inline-end:0;top:44px;width:min(330px,calc(100vw - 36px));z-index:5;
-  background:#171c21;border:1px solid rgba(255,244,218,.22);border-radius:16px;padding:12px;
-  box-shadow:0 18px 48px rgba(0,0,0,.55);display:grid;gap:8px}
+.ai-land-menu{position:absolute;inset-inline-end:0;top:calc(100% + 6px);
+  width:min(336px,calc(100vw - 24px));max-width:100%;z-index:25;
+  background:#171c21;border:1px solid rgba(255,244,218,.24);border-radius:16px;padding:12px;
+  box-shadow:0 18px 48px rgba(0,0,0,.62);display:grid;gap:8px;overflow-x:hidden;overflow-y:auto;
+  max-height:min(72dvh,480px)}
 .ai-land-menu[hidden]{display:none}
+.ai-land-menu>*{min-width:0}
 .ai-land-menu-head{display:flex;align-items:center;justify-content:space-between;font-size:12px;
   text-transform:uppercase;letter-spacing:.06em;color:rgba(244,238,227,.64);padding:2px 4px}
-.ai-land-slots{display:grid;gap:6px}
+.ai-land-slots{display:grid;gap:6px;min-width:0}
 .ai-land-slot{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:11px;
-  background:rgba(255,248,236,.05);border:1px solid rgba(255,244,218,.1)}
+  background:rgba(255,248,236,.05);border:1px solid rgba(255,244,218,.1);min-width:0}
 .ai-land-slot.current{border-color:rgba(154,216,140,.45);background:rgba(52,84,58,.24)}
 .ai-land-slot.empty{opacity:.58}
 .ai-land-slot-meta{flex:1;min-width:0}
@@ -165,14 +168,18 @@ const LANDING_CSS = `
   .ai-land-night{background:linear-gradient(#05182522 10%,#051825c9 24%,#05182599 66%,#05182522),
     url("shore.png") 79% top/cover no-repeat}
   .ai-land-night i:nth-child(n+17){display:none}
-  .ai-land-shell{gap:38px;max-width:600px}
+  .ai-land-shell{gap:26px;max-width:600px}
   .ai-land-hero{grid-template-columns:minmax(0,1fr);gap:22px;margin:0;padding:0}
   .ai-land-pillars{grid-template-columns:1fr}
   .ai-land-pillar svg{float:inline-start;margin-inline-end:12px;margin-bottom:12px}
 }
+@media (max-width:640px){
+  .ai-land-menu{inset-inline:0;top:calc(100% + 8px);width:auto;max-width:none;
+    max-height:min(70dvh,460px)}
+}
 @media (max-width:520px){
   .ai-land-link{display:none}
-  .ai-land-lang{max-width:98px}
+  .ai-land-lang{max-width:104px}
   .ai-land-cta button{flex:1 1 auto}
   .ai-land-btn.primary{padding:0 14px}
   .ai-land-frame-cap{font-size:10.5px;white-space:normal;border-radius:12px}

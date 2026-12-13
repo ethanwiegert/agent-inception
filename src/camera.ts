@@ -20,8 +20,10 @@ const CAMERA_CSS = `
   box-shadow:0 2px 10px rgba(0,0,0,.22);transition:background .15s,border-color .15s;
   -webkit-tap-highlight-color:transparent;touch-action:manipulation}
 @media (hover:hover){.ai-cam button:hover{background:rgba(36,33,46,.78);border-color:rgba(255,244,218,.52)}}
-@media (pointer:coarse){.ai-cam{gap:8px}.ai-cam button{width:42px;height:42px;font-size:16px}}
-@media (max-width:640px){.ai-cam{bottom:calc(66px + env(safe-area-inset-bottom))}}
+@media (pointer:coarse){.ai-cam{gap:7px}.ai-cam button{width:40px;height:40px;font-size:15px}}
+@media (max-width:640px){.ai-cam{right:calc(10px + env(safe-area-inset-right));
+  bottom:calc(62px + env(safe-area-inset-bottom));gap:5px}
+  .ai-cam button{width:36px;height:36px;font-size:14px}}
 .ai-cam button.on{border-color:#b8df90;background:rgba(36,58,36,.78)}
 .ai-cam .needle{display:inline-block;transition:none;color:#f09c8a}
 `;
