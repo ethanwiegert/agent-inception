@@ -1,5 +1,5 @@
 import { createSynthBuffers, type LoopId, type SoundId } from "./audio_synth.ts";
-import { advanceMidday, freshMidday, type MiddayState } from "./midday.ts";
+import { dayMusicBlend, dayNightMix } from "./music.ts";
 import { Anim, type SimEvent } from "./sim/sim_types.ts";
 
 export type { SoundId };
@@ -8,7 +8,8 @@ export interface SoundManifest {
   music?: string[];
   sounds?: Partial<Record<SoundId | LoopId, string>>;
   voices?: string[];
-  midday?: string;
+  dayMusic?: string;
+  nightMusic?: string;
 }
 
 export interface Listener {
@@ -31,6 +32,14 @@ interface AmbientLoop {
   panner?: PannerNode;
 }
 
+interface MusicLayer {
+  buffer: AudioBuffer | null;
+  gain: GainNode;
+  source: AudioBufferSourceNode | null;
+  silentSince: number;
+  lastTarget: number;
+}
+
 const WORK_SOUNDS: Partial<Record<number, [SoundId, number]>> = {
   [Anim.Till]: ["dig", 0.7],
   [Anim.Plant]: ["plant", 0.8],
@@ -42,10 +51,10 @@ const STEP_STRIDE_BLOCKS = 0.8;
 const MAX_HEARING_DISTANCE = 70;
 const MAX_CONCURRENT_VOICES = 20;
 const MUTE_STORAGE_KEY = "ai-sound";
-const MIDDAY_GAIN = 2.0;
-const AMBIENCE_UNDER_SONG = 0.85;
-const MIDDAY_FADE_IN_SECONDS = 8;
-const MIDDAY_FADE_OUT_SECONDS = 10;
+const MUSIC_GAIN = 0.32;
+const MUSIC_FADE_TAU_S = 1.6;
+const MUSIC_STOP_SILENCE_S = 10;
+const AMBIENCE_UNDER_MUSIC = 0.88;
 const AMBIENT_NON_POSITIONAL_LOOPS: readonly LoopId[] = [
   "birds",
   "crickets",
@@ -66,10 +75,9 @@ export class SoundScape {
   private agents = new Map<number, { anim: number; stride: number; next: number }>();
   private ear: [number, number, number] = [0, 0, 0];
   private at: [number, number, number] = [0, 0, 0];
-  private song: MiddayState = freshMidday();
-  private songBuffer: AudioBuffer | null = null;
-  private songSource: AudioBufferSourceNode | null = null;
-  private songAt = -1;
+  private dayTrack: MusicLayer | null = null;
+  private nightTrack: MusicLayer | null = null;
+  private lastTimeOfDay = 0.35;
   muted: boolean;
 
   constructor() {
@@ -120,11 +128,19 @@ export class SoundScape {
     this.master.connect(compressor);
     this.ambience = new GainNode(ctx, { gain: 1 });
     this.ambience.connect(this.master);
+    this.dayTrack = this.createMusicLayer();
+    this.nightTrack = this.createMusicLayer();
     this.buffers = createSynthBuffers(ctx);
     for (const id of AMBIENT_NON_POSITIONAL_LOOPS) this.startLoop(id, false);
     this.startLoop("crackle", true);
     this.applyMute();
     void this.loadManifestRecordings();
+  }
+
+  private createMusicLayer(): MusicLayer {
+    const gain = new GainNode(this.ctx!, { gain: 0 });
+    gain.connect(this.master!);
+    return { buffer: null, gain, source: null, silentSince: -1, lastTarget: 0 };
   }
 
   private startLoop(id: LoopId, positional: boolean) {
@@ -211,11 +227,24 @@ export class SoundScape {
       }
     }
     if (music.length) this.playMusicTrack(music, 0);
-    if (manifest.midday) {
+
+    // Load whichever soundtrack matches the current time of day first so music blooms in right
+    // away, then decode the counterpart in the background ahead of dawn/dusk.
+    const order: readonly ["day" | "night", string | undefined][] =
+      dayMusicBlend(this.lastTimeOfDay) >= 0.5
+        ? [["day", manifest.dayMusic], ["night", manifest.nightMusic]]
+        : [["night", manifest.nightMusic], ["day", manifest.dayMusic]];
+    for (const [which, file] of order) {
+      if (!file) continue;
       try {
-        this.songBuffer = await decode(manifest.midday);
+        const buffer = await decode(file);
+        const layer = which === "day" ? this.dayTrack : this.nightTrack;
+        if (layer) {
+          layer.buffer = buffer;
+          this.updateMusic(this.lastTimeOfDay);
+        }
       } catch {
-        this.songBuffer = null;
+        continue;
       }
     }
   }
@@ -280,12 +309,14 @@ export class SoundScape {
     rain: number,
     windSpeed: number,
     nearestFire: [number, number, number] | null,
-    day: number,
-    world: string,
+    _day?: number,
+    _world?: string,
   ) {
-    this.advanceSong(now, day, timeOfDay, world);
+    this.lastTimeOfDay = timeOfDay;
     const ctx = this.ctx;
     if (!ctx || this.muted || document.hidden) return;
+    this.updateMusic(timeOfDay);
+
     const audioListener = ctx.listener;
     const eye = listener.eye;
     const target = listener.target;
@@ -361,49 +392,62 @@ export class SoundScape {
     this.loops.get(id)!.gain.gain.setTargetAtTime(gain, this.ctx!.currentTime, 0.8);
   }
 
-  private advanceSong(now: number, day: number, time: number, world: string) {
-    if (!world) return;
-    const gap = this.songAt < 0 ? 0 : now - this.songAt;
-    this.songAt = now;
-    const shouldStart = advanceMidday(
-      this.song,
-      { world, day, time },
-      now,
-      gap,
-      this.songSource !== null,
-      this.ctx !== null && !this.muted && !document.hidden,
-      this.songBuffer !== null,
-    );
-    if (shouldStart) this.beginSong();
+  private updateMusic(timeOfDay: number) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const mix = dayNightMix(timeOfDay);
+    const now = ctx.currentTime;
+    const dayActive = this.steerMusicLayer(this.dayTrack, mix.day * MUSIC_GAIN, now);
+    const nightActive = this.steerMusicLayer(this.nightTrack, mix.night * MUSIC_GAIN, now);
+    if (this.ambience) {
+      this.ambience.gain.setTargetAtTime(
+        dayActive || nightActive ? AMBIENCE_UNDER_MUSIC : 1,
+        now,
+        1.5,
+      );
+    }
   }
 
-  private beginSong() {
+  private steerMusicLayer(layer: MusicLayer | null, targetGain: number, now: number): boolean {
     const ctx = this.ctx;
-    const buffer = this.songBuffer;
-    const master = this.master;
-    const bed = this.ambience;
-    if (!ctx || !buffer || !master || !bed || this.songSource) return;
-    const duration = buffer.duration;
-    if (!(duration > 0)) return;
-    const source = new AudioBufferSourceNode(ctx, { buffer });
-    const gain = new GainNode(ctx, { gain: 0 });
-    source.connect(gain).connect(master);
-    const t0 = ctx.currentTime;
-    const fadeIn = Math.min(MIDDAY_FADE_IN_SECONDS, duration / 3);
-    const fadeOut = Math.min(MIDDAY_FADE_OUT_SECONDS, duration / 3);
-    gain.gain.setValueAtTime(0, t0);
-    gain.gain.linearRampToValueAtTime(MIDDAY_GAIN, t0 + fadeIn);
-    gain.gain.linearRampToValueAtTime(MIDDAY_GAIN, t0 + duration - fadeOut);
-    gain.gain.linearRampToValueAtTime(0, t0 + duration);
-    bed.gain.cancelScheduledValues(t0);
-    bed.gain.setValueAtTime(bed.gain.value, t0);
-    bed.gain.linearRampToValueAtTime(AMBIENCE_UNDER_SONG, t0 + fadeIn);
-    bed.gain.linearRampToValueAtTime(AMBIENCE_UNDER_SONG, t0 + duration - fadeOut);
-    bed.gain.linearRampToValueAtTime(1, t0 + duration);
-    this.songSource = source;
-    source.onended = () => {
-      if (this.songSource === source) this.songSource = null;
-    };
-    source.start();
+    if (!ctx || !layer || !layer.buffer) return false;
+    if (targetGain > 0.002) {
+      layer.silentSince = -1;
+      if (!layer.source) {
+        const source = new AudioBufferSourceNode(ctx, { buffer: layer.buffer, loop: true });
+        source.connect(layer.gain);
+        layer.gain.gain.cancelScheduledValues(now);
+        layer.gain.gain.setValueAtTime(0, now);
+        source.start();
+        layer.source = source;
+        layer.lastTarget = -1;
+      }
+      if (Math.abs(targetGain - layer.lastTarget) > 0.0005) {
+        layer.gain.gain.setTargetAtTime(targetGain, now, MUSIC_FADE_TAU_S);
+        layer.lastTarget = targetGain;
+      }
+      return true;
+    }
+    if (!layer.source) return false;
+    if (layer.lastTarget !== 0) {
+      layer.gain.gain.setTargetAtTime(0, now, MUSIC_FADE_TAU_S);
+      layer.lastTarget = 0;
+    }
+    if (layer.silentSince < 0) layer.silentSince = now;
+    if (now - layer.silentSince >= MUSIC_STOP_SILENCE_S) {
+      try {
+        layer.source.stop();
+        layer.source.disconnect();
+      } catch {
+        void 0;
+      }
+      layer.source = null;
+      layer.silentSince = -1;
+      layer.lastTarget = 0;
+      layer.gain.gain.cancelScheduledValues(now);
+      layer.gain.gain.setValueAtTime(0, now);
+      return false;
+    }
+    return true;
   }
 }
