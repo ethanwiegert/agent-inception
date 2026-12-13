@@ -1,5 +1,5 @@
 import { createSynthBuffers, type LoopId, type SoundId } from "./audio_synth.ts";
-import { dayMusicBlend, dayNightMix } from "./music.ts";
+import { dayNightMix, loopCrossfadeGains } from "./music.ts";
 import { Anim, type SimEvent } from "./sim/sim_types.ts";
 
 export type { SoundId };
@@ -32,10 +32,20 @@ interface AmbientLoop {
   panner?: PannerNode;
 }
 
-interface MusicLayer {
-  buffer: AudioBuffer | null;
+interface StreamDeck {
+  el: HTMLAudioElement;
+  source: MediaElementAudioSourceNode;
   gain: GainNode;
-  source: AudioBufferSourceNode | null;
+  starting: boolean;
+}
+
+interface MusicLayer {
+  url: string | null;
+  gain: GainNode;
+  decks: [StreamDeck | null, StreamDeck | null];
+  active: 0 | 1;
+  playing: boolean;
+  crossfading: boolean;
   silentSince: number;
   lastTarget: number;
 }
@@ -90,7 +100,10 @@ export class SoundScape {
     this.muted = stored === "off";
     const unlock = () => {
       if (!this.ctx) this.start();
-      else if (this.ctx.state === "suspended") this.applyMute();
+      else {
+        if (this.ctx.state === "suspended") this.applyMute();
+        if (!this.muted && !document.hidden) this.updateMusic(this.lastTimeOfDay);
+      }
     };
     addEventListener("pointerdown", unlock);
     addEventListener("keydown", unlock);
@@ -115,8 +128,22 @@ export class SoundScape {
   private applyMute() {
     const ctx = this.ctx;
     if (!ctx) return;
-    if (this.muted || document.hidden) void ctx.suspend();
-    else void ctx.resume();
+    if (this.muted || document.hidden) {
+      this.pauseMusicDecks();
+      void ctx.suspend();
+    } else {
+      void ctx.resume();
+      this.updateMusic(this.lastTimeOfDay);
+    }
+  }
+
+  private pauseMusicDecks() {
+    for (const layer of [this.dayTrack, this.nightTrack]) {
+      if (!layer) continue;
+      for (const deck of layer.decks) {
+        if (deck && !deck.el.paused) deck.el.pause();
+      }
+    }
   }
 
   private start() {
@@ -140,7 +167,16 @@ export class SoundScape {
   private createMusicLayer(): MusicLayer {
     const gain = new GainNode(this.ctx!, { gain: 0 });
     gain.connect(this.master!);
-    return { buffer: null, gain, source: null, silentSince: -1, lastTarget: 0 };
+    return {
+      url: null,
+      gain,
+      decks: [null, null],
+      active: 0,
+      playing: false,
+      crossfading: false,
+      silentSince: -1,
+      lastTarget: 0,
+    };
   }
 
   private startLoop(id: LoopId, positional: boolean) {
@@ -228,25 +264,14 @@ export class SoundScape {
     }
     if (music.length) this.playMusicTrack(music, 0);
 
-    // Load whichever soundtrack matches the current time of day first so music blooms in right
-    // away, then decode the counterpart in the background ahead of dawn/dusk.
-    const order: readonly ["day" | "night", string | undefined][] =
-      dayMusicBlend(this.lastTimeOfDay) >= 0.5
-        ? [["day", manifest.dayMusic], ["night", manifest.nightMusic]]
-        : [["night", manifest.nightMusic], ["day", manifest.dayMusic]];
-    for (const [which, file] of order) {
-      if (!file) continue;
-      try {
-        const buffer = await decode(file);
-        const layer = which === "day" ? this.dayTrack : this.nightTrack;
-        if (layer) {
-          layer.buffer = buffer;
-          this.updateMusic(this.lastTimeOfDay);
-        }
-      } catch {
-        continue;
-      }
+    // Stream day/night soundtracks via HTMLAudioElement rather than decoding full PCM buffers
+    // into RAM (~116 MiB saved on low-end/mobile devices). Decks attach their URL lazily when first
+    // played and crossfade seamlessly across loop boundaries.
+    if (manifest.dayMusic && this.dayTrack) this.dayTrack.url = `audio/${manifest.dayMusic}`;
+    if (manifest.nightMusic && this.nightTrack) {
+      this.nightTrack.url = `audio/${manifest.nightMusic}`;
     }
+    if (!this.muted && !document.hidden) this.updateMusic(this.lastTimeOfDay);
   }
 
   private playMusicTrack(tracks: AudioBuffer[], index: number) {
@@ -408,40 +433,163 @@ export class SoundScape {
     }
   }
 
+  private ensureDeck(layer: MusicLayer, index: 0 | 1): StreamDeck | null {
+    const existing = layer.decks[index];
+    if (existing) return existing;
+    const ctx = this.ctx;
+    if (!ctx || !layer.url || typeof Audio === "undefined") return null;
+    const el = new Audio();
+    el.preload = "auto";
+    el.loop = false;
+    el.src = layer.url;
+    const tickMusic = () => {
+      if (!this.muted && !document.hidden) this.updateMusic(this.lastTimeOfDay);
+    };
+    el.addEventListener("timeupdate", tickMusic);
+    el.addEventListener("ended", tickMusic);
+    const source = ctx.createMediaElementSource(el);
+    const gain = new GainNode(ctx, { gain: 0 });
+    source.connect(gain).connect(layer.gain);
+    const deck: StreamDeck = { el, source, gain, starting: false };
+    layer.decks[index] = deck;
+    return deck;
+  }
+
+  private playDeck(deck: StreamDeck, onFail?: () => void) {
+    if (!deck.el.paused || deck.starting) return;
+    deck.starting = true;
+    const p = deck.el.play();
+    if (!p || typeof p.then !== "function") {
+      deck.starting = false;
+      return;
+    }
+    p.then(
+      () => {
+        deck.starting = false;
+      },
+      () => {
+        deck.starting = false;
+        onFail?.();
+      },
+    );
+  }
+
   private steerMusicLayer(layer: MusicLayer | null, targetGain: number, now: number): boolean {
     const ctx = this.ctx;
-    if (!ctx || !layer || !layer.buffer) return false;
+    if (!ctx || !layer || !layer.url) return false;
     if (targetGain > 0.002) {
       layer.silentSince = -1;
-      if (!layer.source) {
-        const source = new AudioBufferSourceNode(ctx, { buffer: layer.buffer, loop: true });
-        source.connect(layer.gain);
+      const activeIdx = layer.active;
+      const standbyIdx = (1 - activeIdx) as 0 | 1;
+      const active = this.ensureDeck(layer, activeIdx);
+      if (!active) return false;
+
+      if (!layer.playing) {
+        active.el.loop = false;
+        active.gain.gain.cancelScheduledValues(now);
+        active.gain.gain.setValueAtTime(1, now);
+        const other = layer.decks[standbyIdx];
+        if (other) {
+          other.el.pause();
+          other.el.currentTime = 0;
+          other.gain.gain.cancelScheduledValues(now);
+          other.gain.gain.setValueAtTime(0, now);
+        }
         layer.gain.gain.cancelScheduledValues(now);
         layer.gain.gain.setValueAtTime(0, now);
-        source.start();
-        layer.source = source;
+        this.playDeck(active);
+        layer.playing = true;
+        layer.crossfading = false;
         layer.lastTarget = -1;
+      } else {
+        if (active.el.paused && !active.el.ended) this.playDeck(active);
+        const xf = loopCrossfadeGains(active.el.currentTime, active.el.duration);
+        if (xf.active && !layer.crossfading && !active.el.loop) {
+          const standby = this.ensureDeck(layer, standbyIdx);
+          if (standby) {
+            standby.el.loop = false;
+            try {
+              standby.el.currentTime = 0;
+            } catch {
+              void 0;
+            }
+            standby.gain.gain.cancelScheduledValues(now);
+            standby.gain.gain.setValueAtTime(0, now);
+            layer.crossfading = true;
+            this.playDeck(standby, () => {
+              // Autoplay fallback if the browser blocks starting a second media element.
+              layer.crossfading = false;
+              active.el.loop = true;
+              active.gain.gain.setTargetAtTime(1, ctx.currentTime, 0.08);
+            });
+          } else {
+            active.el.loop = true;
+          }
+        }
+        if (layer.crossfading) {
+          const standby = layer.decks[standbyIdx];
+          if (standby) {
+            if (standby.el.paused) this.playDeck(standby);
+            if (xf.done || active.el.ended) {
+              active.el.pause();
+              try {
+                active.el.currentTime = 0;
+              } catch {
+                void 0;
+              }
+              active.gain.gain.cancelScheduledValues(now);
+              active.gain.gain.setValueAtTime(0, now);
+              standby.gain.gain.cancelScheduledValues(now);
+              standby.gain.gain.setValueAtTime(1, now);
+              layer.active = standbyIdx;
+              layer.crossfading = false;
+            } else {
+              active.gain.gain.setTargetAtTime(xf.out, now, 0.08);
+              standby.gain.gain.setTargetAtTime(xf.inc, now, 0.08);
+            }
+          } else {
+            layer.crossfading = false;
+          }
+        } else if (active.el.ended) {
+          // Safety net if a frame stall skipped past the crossfade window.
+          try {
+            active.el.currentTime = 0;
+          } catch {
+            void 0;
+          }
+          active.gain.gain.cancelScheduledValues(now);
+          active.gain.gain.setValueAtTime(1, now);
+          this.playDeck(active);
+        }
       }
+
       if (Math.abs(targetGain - layer.lastTarget) > 0.0005) {
         layer.gain.gain.setTargetAtTime(targetGain, now, MUSIC_FADE_TAU_S);
         layer.lastTarget = targetGain;
       }
       return true;
     }
-    if (!layer.source) return false;
+
+    if (!layer.playing) return false;
     if (layer.lastTarget !== 0) {
       layer.gain.gain.setTargetAtTime(0, now, MUSIC_FADE_TAU_S);
       layer.lastTarget = 0;
     }
     if (layer.silentSince < 0) layer.silentSince = now;
     if (now - layer.silentSince >= MUSIC_STOP_SILENCE_S) {
-      try {
-        layer.source.stop();
-        layer.source.disconnect();
-      } catch {
-        void 0;
+      for (const deck of layer.decks) {
+        if (!deck) continue;
+        deck.el.pause();
+        try {
+          deck.el.currentTime = 0;
+        } catch {
+          void 0;
+        }
+        deck.gain.gain.cancelScheduledValues(now);
+        deck.gain.gain.setValueAtTime(0, now);
       }
-      layer.source = null;
+      layer.playing = false;
+      layer.crossfading = false;
       layer.silentSince = -1;
       layer.lastTarget = 0;
       layer.gain.gain.cancelScheduledValues(now);

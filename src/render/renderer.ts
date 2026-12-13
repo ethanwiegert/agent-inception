@@ -723,6 +723,7 @@ export class Renderer {
       camera.worldSize[0],
       camera.worldSize[1],
       bladesPerBlock,
+      this.lightweightTier,
     );
     this.stats.grassBlades = grassCandidates;
     this.pushers.fill(fd, scene.agents, scene.animals, scene.bodies, camera.target);

@@ -35,6 +35,47 @@ export function dayMusicBlend(timeOfDay: number): number {
   return 1 - smoothstep((t - DUSK_START) / (DUSK_END - DUSK_START));
 }
 
+export const LOOP_XFADE_S = 5.0;
+
+export interface LoopCrossfade {
+  /** Whether the track is inside its end-of-loop crossfade window. */
+  active: boolean;
+  /** True once the outgoing deck has reached the end of the crossfade. */
+  done: boolean;
+  /** Equal-power gain for the outgoing deck `[0, 1]`. */
+  out: number;
+  /** Equal-power gain for the incoming deck `[0, 1]`. */
+  inc: number;
+}
+
+/**
+ * Equal-power crossfade curve for seamless looping over the final `fadeSec` seconds of a track.
+ * Outside the window returns `{ active: false, done: false, out: 1, inc: 0 }`.
+ */
+export function loopCrossfadeGains(
+  currentTime: number,
+  duration: number,
+  fadeSec = LOOP_XFADE_S,
+): LoopCrossfade {
+  if (
+    !Number.isFinite(currentTime) || !Number.isFinite(duration) ||
+    duration <= fadeSec * 2 || fadeSec <= 0
+  ) {
+    return { active: false, done: false, out: 1, inc: 0 };
+  }
+  const remaining = duration - currentTime;
+  if (remaining > fadeSec) return { active: false, done: false, out: 1, inc: 0 };
+  if (remaining <= 0.05) return { active: true, done: true, out: 0, inc: 1 };
+  const p = smoothstep(1 - remaining / fadeSec);
+  const angle = p * Math.PI * 0.5;
+  return {
+    active: true,
+    done: false,
+    out: Math.cos(angle),
+    inc: Math.sin(angle),
+  };
+}
+
 /**
  * Equal-power crossfade gains `{ day, night }` satisfying `day^2 + night^2 = 1`.
  */

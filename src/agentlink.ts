@@ -47,7 +47,7 @@ export async function connectLink(o: LinkOptions & { socketUrl?: string }): Prom
     o.onState(next);
   };
   const socketUrl = () =>
-    o.socketUrl ?? (code ? `${o.socketBase}/tab/${code}` : `${o.socketBase}/bridge`);
+    code ? `${o.socketBase}/tab/${code}` : (o.socketUrl ?? `${o.socketBase}/bridge`);
   const agentUrl = () => (code ? `${o.httpBase}/mcp/${code}` : `${o.httpBase}/mcp`);
 
   const open = () => {
@@ -108,7 +108,9 @@ export async function connectLink(o: LinkOptions & { socketUrl?: string }): Prom
     get state() {
       return state;
     },
-    paired: secret !== null,
+    get paired() {
+      return secret !== null;
+    },
     async renew(next: string) {
       secret = next;
       code = await pairingCode(next);

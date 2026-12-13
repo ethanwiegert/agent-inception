@@ -3,7 +3,7 @@ import { SoundScape } from "./audio.ts";
 import { Camera } from "./camera.ts";
 import { attachReverseCaptcha } from "./captcha.ts";
 import { type CameraPose, createCapturer } from "./capture.ts";
-import { parseAppConfig } from "./config.ts";
+import { parseAppConfig, parseWatchSecret } from "./config.ts";
 import { createConnectCard } from "./connect.ts";
 import { createDevPanel } from "./devpanel.ts";
 import { FrameGovernor, grassForQuality } from "./governor.ts";
@@ -411,19 +411,21 @@ function linkSecret(slot: number, fresh = false): string {
   return secret;
 }
 
-let pendingWatchSecret = config.watchSecret;
-if (pendingWatchSecret) {
+function stripWatchFromUrl() {
   const cleanUrl = new URL(location.href);
   cleanUrl.searchParams.delete("watch");
   if (cleanUrl.hash.includes("watch=")) cleanUrl.hash = "";
   history.replaceState(null, "", cleanUrl);
 }
 
+let pendingWatchSecret = config.watchSecret;
+if (pendingWatchSecret) stripWatchFromUrl();
+
 const connectCard = createConnectCard(
   () => ({
     agentUrl: link?.agentUrl ?? "…",
     state: linkState,
-    paired: config.paired,
+    paired: link?.paired ?? config.paired,
     ephemeral,
     worldName: client.name,
   }),
@@ -435,89 +437,136 @@ const connectCard = createConnectCard(
 );
 
 let linkStarted = false;
+let linkReady: Promise<void> | null = null;
+let inviteAnnouncePending = false;
+let inviteChain: Promise<void> = Promise.resolve();
 
-async function startLink() {
-  if (linkStarted) return;
+type WatchResolution =
+  | { kind: "navigated" }
+  | { kind: "claim"; secret: string }
+  | { kind: "cancel" };
+
+async function resolveWatchInvite(fromInvite: string): Promise<WatchResolution> {
+  const { slots } = await client.slots({ op: "list" });
+  const matchingSlot = slots.find((s) => pref(`link.${s.slot}`) === fromInvite);
+  if (matchingSlot && matchingSlot.slot !== client.slot) {
+    await client.slots({ op: "save" });
+    setPref("slot", String(matchingSlot.slot));
+    const url = new URL(location.href);
+    url.searchParams.delete("seed");
+    url.searchParams.delete("slot");
+    url.searchParams.set("play", "1");
+    location.href = url.href;
+    return { kind: "navigated" };
+  }
+  const savedSecret = pref(`link.${client.slot}`);
+  const currentInfo = slots[client.slot];
+  const alreadySame = savedSecret === fromInvite;
+  const freshSlot = !savedSecret && (!currentInfo || currentInfo.empty);
+  if (alreadySame || freshSlot || config.headless) {
+    ephemeral = !setPref(`link.${client.slot}`, fromInvite);
+    return { kind: "claim", secret: fromInvite };
+  }
+  const free = slots.find((s) => s.empty && !pref(`link.${s.slot}`)) ??
+    slots.find((s) => s.empty) ?? null;
+  const occupied = currentInfo && !currentInfo.empty ? currentInfo : null;
+  const choice = await askWatchTarget({
+    worldName: client.name || occupied?.name || `World ${client.slot + 1}`,
+    day: client.day || occupied?.day || 1,
+    freeSlot: free ? free.slot : null,
+  });
+  if (choice.action === "new-slot") {
+    await client.slots({ op: "save" });
+    setPref(`link.${choice.slot}`, fromInvite);
+    setPref("slot", String(choice.slot));
+    const url = new URL(location.href);
+    url.searchParams.delete("seed");
+    url.searchParams.delete("slot");
+    url.searchParams.set("play", "1");
+    url.searchParams.set("seed", String((Math.random() * 1e6) | 0));
+    location.href = url.href;
+    return { kind: "navigated" };
+  }
+  if (choice.action === "replace") {
+    ephemeral = !setPref(`link.${client.slot}`, fromInvite);
+    return { kind: "claim", secret: fromInvite };
+  }
+  return { kind: "cancel" };
+}
+
+function startLink() {
+  if (linkStarted) return linkReady;
   linkStarted = true;
-  const fromInvite = pendingWatchSecret;
-  pendingWatchSecret = null;
-  let secret: string | null = null;
-  let claimedInvite = false;
-  if (fromInvite) {
-    const { slots } = await client.slots({ op: "list" });
-    const matchingSlot = slots.find((s) => pref(`link.${s.slot}`) === fromInvite);
-    if (matchingSlot && matchingSlot.slot !== client.slot) {
-      await client.slots({ op: "save" });
-      setPref("slot", String(matchingSlot.slot));
-      const url = new URL(location.href);
-      url.searchParams.delete("seed");
-      url.searchParams.delete("slot");
-      url.searchParams.set("play", "1");
-      location.href = url.href;
-      return;
-    }
-    const savedSecret = pref(`link.${client.slot}`);
-    const currentInfo = slots[client.slot];
-    const alreadySame = savedSecret === fromInvite;
-    const freshSlot = !savedSecret && (!currentInfo || currentInfo.empty);
-    if (alreadySame || freshSlot || config.headless) {
-      secret = fromInvite;
-      claimedInvite = true;
-      ephemeral = !setPref(`link.${client.slot}`, fromInvite);
-    } else {
-      const free = slots.find((s) => s.empty && !pref(`link.${s.slot}`)) ??
-        slots.find((s) => s.empty) ?? null;
-      const occupied = currentInfo && !currentInfo.empty ? currentInfo : null;
-      const choice = await askWatchTarget({
-        worldName: client.name || occupied?.name || `World ${client.slot + 1}`,
-        day: client.day || occupied?.day || 1,
-        freeSlot: free ? free.slot : null,
-      });
-      if (choice.action === "new-slot") {
-        await client.slots({ op: "save" });
-        setPref(`link.${choice.slot}`, fromInvite);
-        setPref("slot", String(choice.slot));
-        const url = new URL(location.href);
-        url.searchParams.delete("seed");
-        url.searchParams.delete("slot");
-        url.searchParams.set("play", "1");
-        url.searchParams.set("seed", String((Math.random() * 1e6) | 0));
-        location.href = url.href;
-        return;
-      }
-      if (choice.action === "replace") {
-        secret = fromInvite;
+  linkReady = (async () => {
+    const fromInvite = pendingWatchSecret;
+    pendingWatchSecret = null;
+    let secret: string | null = null;
+    let claimedInvite = false;
+    if (fromInvite) {
+      const res = await resolveWatchInvite(fromInvite);
+      if (res.kind === "navigated") return;
+      if (res.kind === "claim") {
+        secret = res.secret;
         claimedInvite = true;
-        ephemeral = !setPref(`link.${client.slot}`, fromInvite);
       } else if (config.paired) {
         secret = linkSecret(client.slot);
       }
+    } else if (config.paired) {
+      secret = linkSecret(client.slot);
     }
-  } else if (config.paired) {
-    secret = linkSecret(client.slot);
-  }
-  let announcedInvite = false;
-  link = await connectLink({
-    socketBase: relay.socket,
-    httpBase: config.shareBase ?? relay.http,
-    socketUrl: config.bridgeUrl,
-    secret,
-    tools: mcpTools(),
-    handle: handleTool,
-    onState: (state) => {
-      linkState = state;
-      connectCard.update();
-      if (claimedInvite && state === "connected" && !announcedInvite) {
-        announcedInvite = true;
-        overlay.log(t("feed.world"), t("connect.stateConnected"));
-      }
-    },
-  });
-  if (!claimedInvite && !landing?.open && !pref("welcomed") && !config.headless) {
-    connectCard.show();
-    setPref("welcomed", "1");
-  }
+    inviteAnnouncePending = claimedInvite;
+    link = await connectLink({
+      socketBase: relay.socket,
+      httpBase: config.shareBase ?? relay.http,
+      socketUrl: config.bridgeUrl,
+      secret,
+      tools: mcpTools(),
+      handle: handleTool,
+      onState: (state) => {
+        linkState = state;
+        connectCard.update();
+        if (inviteAnnouncePending && state === "connected") {
+          inviteAnnouncePending = false;
+          overlay.log(t("feed.world"), t("connect.stateConnected"));
+        }
+      },
+    });
+    if (!claimedInvite && !landing?.open && !pref("welcomed") && !config.headless) {
+      connectCard.show();
+      setPref("welcomed", "1");
+    }
+  })();
+  return linkReady;
 }
+
+function applyHashWatchInvite(invite: string) {
+  landing?.hide();
+  setPref("welcomed", "1");
+  connectCard.close();
+  if (!linkStarted) {
+    pendingWatchSecret = invite;
+    return;
+  }
+  inviteChain = inviteChain.then(async () => {
+    await linkReady;
+    const res = await resolveWatchInvite(invite);
+    if (res.kind !== "claim") return;
+    client.send({ type: "forgetSessions" });
+    sessionAgents.clear();
+    inviteAnnouncePending = true;
+    if (link) {
+      await link.renew(res.secret);
+      connectCard.update();
+    }
+  });
+}
+
+addEventListener("hashchange", () => {
+  const invite = parseWatchSecret(location.search, location.hash);
+  if (!invite) return;
+  stripWatchFromUrl();
+  applyHashWatchInvite(invite);
+});
 
 const panel = createDevPanel({
   quality: (q) => {
